@@ -40,9 +40,14 @@ json="$(codedeck run --role general --worktree "<briefing>" --bg --json)"
 id="$(jq -er '.id' <<<"$json")"
 ```
 
-`--bg --json` prints the session object and exits, so capture `.id` at once. Always dispatch workers in the background with `--bg --json` so your turn stays free. Launch independent workers in one message so they actually run in parallel. If other workers or orchestration work can make progress, run `codedeck wait <id> --json &` in the background and keep the turn moving. A background shell job does not wake the chat when it finishes, so use `codedeck ps` or `codedeck show <id>` to check progress, then run a foreground wait when you are ready to reconcile that worker.
+`--bg --json` prints the session object and exits, so capture `.id` at once. Always dispatch workers in the background with `--bg --json` so your turn stays free. Launch independent workers in one message so they actually run in parallel.
 
-`wait` loops until a terminal state, so it blocks straight through `needs_input`, which is not terminal. A worker parked on input hangs the waiter indefinitely. When a wait returns, take one `codedeck ps` snapshot (or `codedeck show <id>`) to catch any other worker stuck on input, answer it with `codedeck send <id> "<reply>"`, then wait again. That snapshot is discovery, not a polling loop.
+How you wait depends on whether your harness can wake you:
+
+- **Claude Code (terminal or desktop app):** run `codedeck wait <id> --json` through the Bash tool with `run_in_background: true`, one per worker, and keep working. The harness wakes you with the wait's output when it exits. Use the tool's background flag, never a shell `&`: a job detached with `&` never reports back.
+- **Any other harness:** a background shell job does not wake the chat. Run `codedeck wait <id> --json &` only to keep the turn moving, check progress with one `codedeck ps` or `codedeck show <id>`, then run a foreground wait when you are ready to reconcile that worker.
+
+`wait` loops until a terminal state, so it blocks straight through `needs_input`, which is not terminal. A worker parked on input hangs the waiter indefinitely, and a background wait does not wake you for it either. When a wait returns, or a background wait runs longer than its task should take, take one `codedeck ps` snapshot (or `codedeck show <id>`) to catch any worker stuck on input, answer it with `codedeck send <id> "<reply>"`, then wait again. That snapshot is discovery, not a polling loop.
 
 ## Completion contract
 
@@ -97,6 +102,7 @@ A success message is a claim, the diff is the fact. `codedeck diff <id> --stat` 
 - Dispatching a worker with no `--role`, paying more for less direction.
 - `--worktree` on a task that needs uncommitted edits or a different repo.
 - Waiting in the foreground when other workers or orchestration work can make progress, or polling `ps` or `show` in a `while` loop.
+- In Claude Code, backgrounding `wait` with a shell `&` instead of the Bash tool's `run_in_background`, so the finish never reaches you.
 - Treating `run --bg` returning, or exit code 0, as task success.
 - Reading terminal state from the exit code instead of `.status`.
 - Forgetting `interrupted`, or letting a worker parked on `needs_input` hang the waiter.
@@ -105,4 +111,4 @@ A success message is a claim, the diff is the fact. `codedeck diff <id> --stat` 
 - Dispatching via `open <role>` instead of `run --role ... --bg --json`.
 - `--worktree` on a briefing that names gitignored/untracked files.
 
-To decide what to parallelize and how to slice ownership, see the parallel-workers skill.
+Slice parallel work by ownership: one worker owns its files end to end, and two workers in one file is a merge you will pay for. A worker starts with none of your context, so its briefing carries the goal, the files it owns, the interface it must produce, what is out of scope, and how it verifies itself. Never write "see the conversation".
