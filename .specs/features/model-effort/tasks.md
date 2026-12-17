@@ -83,10 +83,11 @@ T8 → T9
 
 **Done when**:
 
-- [ ] `clampEffort(["low","medium","high"], "max")` is `"high"`; `clampEffort(["high","xhigh"], "low")` is `"high"`; a listed level returns itself
-- [ ] `EFFORT_SUFFIX` matches `gemini-4-neon-xhigh` and not `gemini-pro-orchestrator-neon`
-- [ ] Gate check passes: `npx vitest run tests/model-effort.test.ts`
+- [x] `clampEffort(["low","medium","high"], "max")` is `"high"`; `clampEffort(["high","xhigh"], "low")` is `"high"`; a listed level returns itself
+- [x] `EFFORT_SUFFIX` matches `gemini-4-neon-xhigh` and not `gemini-pro-orchestrator-neon`
+- [x] Gate check passes: `npx vitest run tests/model-effort.test.ts`
 
+**Status**: ✅ Complete
 **Tests**: unit
 **Gate**: quick
 

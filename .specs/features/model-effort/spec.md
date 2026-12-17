@@ -162,7 +162,7 @@ models read correctly.
 | EFF-06 | P1: Resolve before spawn | Tasks | In Tasks |
 | EFF-07 | P1: Resolve before spawn | Tasks | In Tasks |
 | EFF-08 | P1: Resolve before spawn | Tasks | In Tasks |
-| EFF-09 | P1: Resolve before spawn | Tasks | In Tasks |
+| EFF-09 | P1: Resolve before spawn | Execute | Implementing |
 | EFF-10 | P1: Resolve before spawn | Tasks | In Tasks |
 | EFF-11 | P2: Opencode variant | Tasks | In Tasks |
 | EFF-12 | P2: Opencode variant | Tasks | In Tasks |

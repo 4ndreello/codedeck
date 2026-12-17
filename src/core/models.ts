@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { AgentId } from "./session.js";
+import { REASONING_EFFORTS } from "./driver.js";
 import type { AgentDriver, DriverRegistry, ReasoningEffort } from "./driver.js";
 import { getPaths } from "../config/paths.js";
 
@@ -427,6 +428,30 @@ export function levenshtein(a: string, b: string): number {
  */
 export function flattenModels(harness: HarnessModels): ModelInfo[] {
   return harness.providers.flatMap((provider) => provider.models);
+}
+
+/**
+ * A model id that ends in an effort level: antigravity lists one row per level
+ * (`gemini-4-neon-medium`) for a base id it accepts with `--effort`. The
+ * catalog parser, the resolver and the antigravity args builder all split on
+ * this one pattern so they cannot disagree.
+ */
+export const EFFORT_SUFFIX = /-(low|medium|high|xhigh|max)$/;
+
+/**
+ * Fit a requested level to the levels a model lists: the highest listed level
+ * at or below the request, or the lowest listed level when none is lower.
+ * `levels` must be non-empty.
+ */
+export function clampEffort(
+  levels: readonly (ReasoningEffort | string)[],
+  requested: ReasoningEffort,
+): ReasoningEffort {
+  const rank = (level: string) => (REASONING_EFFORTS as readonly string[]).indexOf(level);
+  const known = levels.filter((level) => rank(level) >= 0).sort((a, b) => rank(a) - rank(b)) as ReasoningEffort[];
+  if (known.length === 0) return requested;
+  const atOrBelow = known.filter((level) => rank(level) <= rank(requested));
+  return atOrBelow.length > 0 ? atOrBelow[atOrBelow.length - 1] : known[0];
 }
 
 /** Every string a user could reasonably type to mean one of these models. */
