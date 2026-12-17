@@ -110,13 +110,14 @@ T8 → T9
 
 **Done when**:
 
-- [ ] Unknown entry passes the pair through unchanged (EFF-10)
-- [ ] Alias with no effort resolves to base id + alias level; alias with an effort keeps the given effort (EFF-08)
-- [ ] `reasoningEfforts: []` returns no effort; with a given effort it also returns a warning naming the model (EFF-06, EFF-07)
-- [ ] Absent `reasoningEfforts` returns the effort unchanged with no warning
-- [ ] Unlisted effort is clamped with a warning naming both levels (EFF-09)
-- [ ] Gate check passes: `npx vitest run tests/model-effort.test.ts`
+- [x] Unknown entry passes the pair through unchanged (EFF-10)
+- [x] Alias with no effort resolves to base id + alias level; alias with an effort keeps the given effort (EFF-08)
+- [x] `reasoningEfforts: []` returns no effort; with a given effort it also returns a warning naming the model (EFF-06, EFF-07)
+- [x] Absent `reasoningEfforts` returns the effort unchanged with no warning
+- [x] Unlisted effort is clamped with a warning naming both levels (EFF-09)
+- [x] Gate check passes: `npx vitest run tests/model-effort.test.ts`
 
+**Status**: ✅ Complete
 **Tests**: unit
 **Gate**: quick
 

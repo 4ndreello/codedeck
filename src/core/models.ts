@@ -454,6 +454,68 @@ export function clampEffort(
   return atOrBelow.length > 0 ? atOrBelow[atOrBelow.length - 1] : known[0];
 }
 
+/** The catalog entry a harness lists for `model`, matched by id or alias. */
+export function findCatalogModel(
+  catalog: readonly HarnessModels[] | null | undefined,
+  harness: AgentId,
+  model: string,
+): ModelInfo | undefined {
+  const entry = catalog?.find((item) => item.agent === harness);
+  if (!entry) return undefined;
+  return flattenModels(entry).find((candidate) => candidate.id === model || candidate.aliases?.includes(model));
+}
+
+export interface ModelEffortResolution {
+  /** The base id when `model` was an effort alias, otherwise `model` as given. */
+  model: string;
+  /** Undefined: the harness gets no effort. */
+  effort?: ReasoningEffort;
+  /** One line for stderr when the effort was changed or dropped. */
+  warning?: string;
+}
+
+/**
+ * Fit a (model, effort) pair to what the catalog says the model takes, before a
+ * session exists, so the session row stores the level that is applied.
+ * `reasoningEfforts: []` means the model takes no effort; an absent field means
+ * the catalog does not say, and the effort passes as given.
+ */
+export function resolveModelEffort(
+  entry: ModelInfo | undefined,
+  model: string,
+  effort: ReasoningEffort | undefined,
+): ModelEffortResolution {
+  const pass = (m: string, e: ReasoningEffort | undefined): ModelEffortResolution =>
+    e === undefined ? { model: m } : { model: m, effort: e };
+  if (!entry) return pass(model, effort);
+
+  let resolvedModel = model;
+  let resolvedEffort = effort;
+  const suffix = model.match(EFFORT_SUFFIX);
+  if (suffix && model !== entry.id && entry.aliases?.includes(model) && model.slice(0, suffix.index) === entry.id) {
+    resolvedModel = entry.id;
+    resolvedEffort ??= suffix[1] as ReasoningEffort;
+  }
+
+  const levels = entry.reasoningEfforts;
+  if (levels === undefined || resolvedEffort === undefined) return pass(resolvedModel, resolvedEffort);
+  if (levels.length === 0) {
+    return {
+      model: resolvedModel,
+      ...(effort === undefined
+        ? {}
+        : { warning: `Warning: model "${resolvedModel}" takes no effort; ignoring effort "${effort}".` }),
+    };
+  }
+  const applied = clampEffort(levels, resolvedEffort);
+  if (applied === resolvedEffort) return pass(resolvedModel, applied);
+  return {
+    model: resolvedModel,
+    effort: applied,
+    warning: `Warning: model "${resolvedModel}" has no "${resolvedEffort}" effort (levels: ${levels.join(", ")}); using "${applied}".`,
+  };
+}
+
 /** Every string a user could reasonably type to mean one of these models. */
 export function modelNames(harness: HarnessModels): string[] {
   return flattenModels(harness).flatMap((model) => [model.id, ...(model.aliases ?? [])]);

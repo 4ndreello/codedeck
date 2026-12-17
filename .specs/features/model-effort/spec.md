@@ -159,11 +159,11 @@ models read correctly.
 | EFF-03 | P1: Antigravity levels | Tasks | In Tasks |
 | EFF-04 | P1: Antigravity levels | Tasks | In Tasks |
 | EFF-05 | P1: Antigravity levels | Tasks | In Tasks |
-| EFF-06 | P1: Resolve before spawn | Tasks | In Tasks |
-| EFF-07 | P1: Resolve before spawn | Tasks | In Tasks |
-| EFF-08 | P1: Resolve before spawn | Tasks | In Tasks |
+| EFF-06 | P1: Resolve before spawn | Execute | Implementing |
+| EFF-07 | P1: Resolve before spawn | Execute | Implementing |
+| EFF-08 | P1: Resolve before spawn | Execute | Implementing |
 | EFF-09 | P1: Resolve before spawn | Execute | Implementing |
-| EFF-10 | P1: Resolve before spawn | Tasks | In Tasks |
+| EFF-10 | P1: Resolve before spawn | Execute | Implementing |
 | EFF-11 | P2: Opencode variant | Tasks | In Tasks |
 | EFF-12 | P2: Opencode variant | Tasks | In Tasks |
 | EFF-13 | P2: Opencode variant | Tasks | In Tasks |
