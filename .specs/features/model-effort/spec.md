@@ -26,15 +26,17 @@ harnesses"):
   (`gemini-4-carbon` stops at `high`). The driver's `xhigh`/`max` to `high`
   clamp is stale.
 - `opencode run -m opencode-go/gpt-5.6-luna#high` runs. An unknown variant
-  exits 0 with a `provider.no-route` error event, and `opencode models` cannot
-  list variants.
+  exits 0 with a `provider.no-route` error event. `opencode models` prints bare
+  ids, but `opencode api model.list` lists each model's variants (found after
+  validation, when `opencode-go/deepseek-v4.1-flash-fast#xhigh` failed live:
+  that model lists `low, high, max`).
 
 ## Goals
 
 - [ ] The antigravity catalog shows one model per base, with its levels, and every
   (model, level) pair a user can pick in setup starts without a harness
   conflict.
-- [ ] Opencode receives the bound effort as `#<effort>` in both `run` and `open`.
+- [ ] Opencode receives the bound effort as `#<effort>` in both `run` and `open`, fitted to the variants `opencode api model.list` reports.
 - [ ] No stored config needs rewriting: old suffixed bindings keep working.
 
 ## Out of Scope
@@ -43,7 +45,6 @@ harnesses"):
 | --- | --- |
 | Changing `REASONING_EFFORTS` or how claude, codex, omp and grok spell effort | They already take effort as a flag; nothing is broken there |
 | Rewriting existing `config.json` files | Read-time resolution (EFF-08) makes a migration unnecessary |
-| An opencode variant catalog | No CLI source for it; `opencode models` prints bare ids |
 | `none` as an effort level | No measured model accepts it (O4) |
 | Effort for antigravity under `codedeck open` | `open` does not launch antigravity (`src/open/launchers/` has claude, codex, opencode) |
 
@@ -54,7 +55,7 @@ harnesses"):
 | Assumption / decision | Chosen default | Rationale | Confirmed? |
 | --- | --- | --- | --- |
 | O1: an effort above or below a model's levels | Clamp to the highest listed level not above the request; when the request is below every listed level, use the lowest. Print one warning; store the applied level | A role bound once keeps working when its model changes; matches grok's existing `max` to `xhigh` | y |
-| O2: opencode effort | Append `#<effort>` when the model id has no `#`; a model id that already has `#` passes untouched and the effort is dropped with a warning | Opencode's own variant channel; an unknown variant already fails through the parser's `session.failed` | y |
+| O2: opencode effort | Append `#<effort>` when the model id has no `#`; a model id that already has `#` passes untouched and the effort is dropped with a warning. The catalog takes each model's levels from `opencode api model.list` variants, keeping only CodeDeck levels | Opencode's own variant channel; with the levels in the catalog, EFF-09 clamps before spawn; an unknown variant still fails through the parser's `session.failed` | y |
 | O3: `codedeck models` output | One row per base; the existing `[effort: …]` suffix (`src/cli/commands/models.ts:124`) prints the levels | Falls out of the grouped catalog, no new printing code | y |
 | O4: `none` | Not added to `REASONING_EFFORTS` | No measured model accepts it | y |
 | Known-no-levels vs unknown levels | `reasoningEfforts: []` means the model takes no effort; an absent field means the catalog does not say | Grok, opencode and some omp models list no levels and must keep working with any level | y |
@@ -136,7 +137,7 @@ models read correctly.
 **Acceptance Criteria**:
 
 1. WHEN the selected model lists `reasoningEfforts: []` THEN the setup meter SHALL disable every level and show the note "This model takes no effort". <!-- EFF-15 -->
-2. WHEN the selected model is on opencode THEN the setup meter SHALL enable every level and save the chosen effort. <!-- EFF-16 -->
+2. WHEN the selected model is on opencode THEN the setup meter SHALL enable the model's listed levels (every level when the catalog lists none) and save the chosen effort. <!-- EFF-16 -->
 
 **Independent Test**: in `codedeck setup --web`, pick `antigravity / Orchestrator (Carbon)`: the meter greys out with the note; pick an opencode model: the meter is live and the saved binding carries the effort.
 
@@ -146,6 +147,8 @@ models read correctly.
 
 - IF a suffixed id's base is not otherwise known (stale cache, hand-typed) THEN the antigravity driver SHALL still split it by the suffix pattern (EFF-04).
 - WHEN `agy models` lists a base with a single suffixed row THEN the catalog SHALL group it into a base with one level (EFF-01).
+- WHEN `opencode api model.list` lists a model THEN the opencode catalog SHALL give it `reasoningEfforts` equal to its variants that are CodeDeck levels, `[]` when none are (EFF-16, EFF-09).
+- IF `opencode api model.list` fails or omits a model THEN that model SHALL have no `reasoningEfforts` field (EFF-10).
 - IF opencode rejects the variant THEN the session SHALL fail through the existing `type: "error"` mapping in `src/drivers/opencode/parser.ts:21`, with no new handling.
 
 ---

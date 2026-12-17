@@ -376,8 +376,13 @@ before a turn and costs no tokens.
 (`opencode-go/gpt-5.6-luna#high` runs). An unknown variant does not fail the
 process: it exits 0 after one stream event,
 `{"type":"error","error":{"type":"provider.no-route","message":"Variant unavailable for opencode-go/gpt-5.6-luna: bogus"}}`.
-`opencode models` prints bare ids only, and v2 dropped `--verbose`, so the CLI
-cannot list which variants a model has.
+`opencode models` prints bare ids only, and v2 dropped `--verbose`. The
+variants come from `opencode api model.list` instead: a JSON `data` array whose
+entries carry `providerID`, `id` and `variants: [{ id, settings }]`. Each
+model's set differs: `opencode-go/deepseek-v4.1-flash-fast` and
+`opencode-go/glm-5.4` list `low, high, max`, while `opencode-go/gpt-5.6-luna`
+lists `none, low, medium, high, xhigh, max`. So `#xhigh` on the deepseek model
+fails with `Variant unavailable`.
 
 Reproduce, with `<m>` and `<e>` from the tables:
 
