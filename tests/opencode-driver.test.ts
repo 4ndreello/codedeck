@@ -8,7 +8,7 @@ vi.mock("../src/drivers/helpers.js", async (importOriginal) => {
   return { ...mod, detectBinary: vi.fn() };
 });
 
-import { OpencodeDriver } from "../src/drivers/opencode/driver.js";
+import { OpencodeDriver, withOpencodeVariant } from "../src/drivers/opencode/driver.js";
 import { detectBinary } from "../src/drivers/helpers.js";
 
 const mockedDetect = vi.mocked(detectBinary);
@@ -67,5 +67,32 @@ describe("OpencodeDriver", () => {
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
     }
+  });
+});
+
+describe("opencode effort as model variant", () => {
+  const start = { sessionId: "s", prompt: "hi", cwd: "/w" };
+  const args = (options: Record<string, unknown>): string[] =>
+    (new OpencodeDriver() as unknown as { buildArgs(o: unknown): string[] }).buildArgs({ ...start, ...options });
+  const model = (a: string[]) => a[a.indexOf("--model") + 1];
+
+  it("EFF-11: appends the effort as #variant to a model with no #", () => {
+    expect(model(args({ model: "opencode-go/gpt-5.6-luna", effort: "high" }))).toBe("opencode-go/gpt-5.6-luna#high");
+  });
+
+  it("EFF-13: leaves a model that already names a variant unchanged and reports the effort dropped", () => {
+    expect(model(args({ model: "opencode-go/gpt-5.6-luna#low", effort: "high" }))).toBe("opencode-go/gpt-5.6-luna#low");
+    expect(withOpencodeVariant("opencode-go/gpt-5.6-luna#low", "high")).toEqual({
+      model: "opencode-go/gpt-5.6-luna#low",
+      dropped: true,
+    });
+  });
+
+  it("EFF-14: leaves the model unchanged with no effort", () => {
+    expect(model(args({ model: "opencode-go/gpt-5.6-luna" }))).toBe("opencode-go/gpt-5.6-luna");
+    expect(withOpencodeVariant("opencode-go/gpt-5.6-luna", undefined)).toEqual({
+      model: "opencode-go/gpt-5.6-luna",
+      dropped: false,
+    });
   });
 });

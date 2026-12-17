@@ -197,11 +197,12 @@ T8 → T9
 
 **Done when**:
 
-- [ ] Effort `high` with `opencode-go/gpt-5.6-luna` yields `--model opencode-go/gpt-5.6-luna#high` (EFF-11)
-- [ ] A `#`-bearing id passes unchanged and reports `dropped` (EFF-13)
-- [ ] No effort leaves the id unchanged (EFF-14)
-- [ ] Gate check passes: `npx vitest run tests/opencode-driver.test.ts`
+- [x] Effort `high` with `opencode-go/gpt-5.6-luna` yields `--model opencode-go/gpt-5.6-luna#high` (EFF-11)
+- [x] A `#`-bearing id passes unchanged and reports `dropped` (EFF-13)
+- [x] No effort leaves the id unchanged (EFF-14)
+- [x] Gate check passes: `npx vitest run tests/opencode-driver.test.ts`
 
+**Status**: ✅ Complete
 **Tests**: unit
 **Gate**: quick
 

@@ -18,6 +18,19 @@ function resolveOpencodeCommand(homeDir: string = os.homedir()): string {
   return findLocalBinary(localBin) ?? "opencode";
 }
 
+/**
+ * Opencode selects reasoning effort through the model variant,
+ * `provider/model#variant` (docs/harness-behaviour.md). A model that already
+ * names a variant keeps it, and the effort is reported as dropped so the caller
+ * can say so. An unknown variant fails at the first stream event, through the
+ * parser's existing `type: "error"` mapping.
+ */
+export function withOpencodeVariant(model: string, effort: string | undefined): { model: string; dropped: boolean } {
+  if (effort === undefined) return { model, dropped: false };
+  if (model.includes("#")) return { model, dropped: true };
+  return { model: `${model}#${effort}`, dropped: false };
+}
+
 export class OpencodeDriver extends SessionDriver {
   readonly id = "opencode" as const;
   private detectedPath?: string;
@@ -36,7 +49,7 @@ export class OpencodeDriver extends SessionDriver {
 
   protected buildArgs(options: StartOptions): string[] {
     const args: string[] = ["run", "--format", "json"];
-    if (options.model) args.push("--model", options.model);
+    if (options.model) args.push("--model", withOpencodeVariant(options.model, options.effort).model);
     if (options.resumeSessionId) args.push("--session", options.resumeSessionId);
     // opencode run --dir <cwd> is not standard; rely on spawn cwd.
     args.push(options.prompt);
