@@ -252,10 +252,11 @@ T8 → T9
 
 **Done when**:
 
-- [ ] A role bound to `opencode:prov/m:high` opens with `--model prov/m#high` and the adopted session carries `effort: "high"`
-- [ ] An opencode role with no effort opens without error (EFF-14)
-- [ ] Gate check passes: `npm run build && npx vitest run`
+- [x] A role bound to `opencode:prov/m:high` opens with `--model prov/m#high` and the adopted session carries `effort: "high"`
+- [x] An opencode role with no effort opens without error (EFF-14)
+- [x] Gate check passes: `npm run build && npx vitest run`
 
+**Status**: ✅ Complete
 **Tests**: unit
 **Gate**: build
 

@@ -380,43 +380,55 @@ describe("opencode session name", () => {
 });
 
 describe("opencode effort", () => {
-  // probe-effort-2026-09-07 came back negative: no reader on the TUI, so
-  // an explicit flag warns with the exact string and the banner stays
-  // on "default" (OP-16, OP-23).
-  it("warns on explicit --effort and keeps banner default", async () => {
-    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+  // Opencode takes effort as the model variant, provider/model#effort
+  // (docs/harness-behaviour.md, measured 2026-12-17).
+  const spawnedModel = () => {
+    const [, args] = vi.mocked(runtime.spawnHarness).mock.calls[0];
+    return (args as string[])[(args as string[]).indexOf("--model") + 1];
+  };
+  const adoptParams = () =>
+    vi.mocked(IpcClient.prototype.request).mock.calls.find(([method]) => method === "session.adopt")?.[1];
 
+  it("EFF-12: sends an explicit --effort as the model variant and names it in the banner", async () => {
     await runOpen(["reviewer", "--no-theme", "--effort", "high"]);
 
-    expect(err).toHaveBeenCalledWith(
-      'Warning: --effort has no effect on opencode (no mapped reader); continuing with "default".',
-    );
-    expect(vi.mocked(runtime.renderBanner)).toHaveBeenCalledWith(
-      "reviewer",
-      "prov/m",
-      "default",
-    );
+    expect(spawnedModel()).toBe("prov/m#high");
+    expect(adoptParams()).toHaveProperty("effort", "high");
+    expect(vi.mocked(runtime.renderBanner)).toHaveBeenCalledWith("reviewer", "prov/m", "high");
   });
 
-  it("stays silent without an explicit --effort", async () => {
-    const err = vi.spyOn(console, "error").mockImplementation(() => {});
-
-    await runOpen(["reviewer", "--no-theme"]);
-
-    expect(err).not.toHaveBeenCalled();
-  });
-
-  it("warns on a role-bound effort and persists none", async () => {
+  it("EFF-12: sends a role-bound effort as the model variant and persists it", async () => {
     writeConfig({ agents: { reviewer: { harness: "opencode", model: "prov/m", effort: "high" } } });
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
 
     await runOpen(["reviewer", "--no-theme"]);
 
-    expect(err).toHaveBeenCalledWith(
-      'Warning: role "reviewer" effort "high" has no effect on opencode (no mapped reader); continuing with "default".',
-    );
-    const adopt = vi.mocked(IpcClient.prototype.request).mock.calls.find(([method]) => method === "session.adopt");
-    expect(adopt?.[1]).not.toHaveProperty("effort");
+    expect(spawnedModel()).toBe("prov/m#high");
+    expect(adoptParams()).toHaveProperty("effort", "high");
+    expect(err).not.toHaveBeenCalled();
+  });
+
+  it("EFF-14: opens without an effort, unchanged and silent", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await runOpen(["reviewer", "--no-theme"]);
+
+    expect(spawnedModel()).toBe("prov/m");
+    expect(adoptParams()).not.toHaveProperty("effort");
+    expect(vi.mocked(runtime.renderBanner)).toHaveBeenCalledWith("reviewer", "prov/m", "default");
+    expect(err).not.toHaveBeenCalled();
+  });
+
+  it("EFF-13: keeps a model that names a variant, drops the effort with one warning", async () => {
+    writeConfig({ agents: { reviewer: { harness: "opencode", model: "prov/m#low", effort: "high" } } });
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await runOpen(["reviewer", "--no-theme"]);
+
+    expect(spawnedModel()).toBe("prov/m#low");
+    expect(adoptParams()).not.toHaveProperty("effort");
+    expect(err).toHaveBeenCalledTimes(1);
+    expect(String(err.mock.calls[0][0])).toContain('"prov/m#low"');
   });
 });
 
