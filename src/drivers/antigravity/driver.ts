@@ -99,15 +99,24 @@ export function buildAntigravityArgs(options: StartOptions): string[] {
     args.push("--conversation", options.resumeSessionId);
   }
 
-  if (options.model) {
-    args.push("--model", options.model);
+  // agy rejects a suffixed id (`gemini-4-neon-medium`) paired with a different
+  // --effort, so a suffixed id from an old binding or a stale catalog is split
+  // into its base and level; a given effort wins over the suffix. Which levels a
+  // model takes is decided before spawn (resolveModelEffort), not here.
+  let model = options.model;
+  let effort: string | undefined = options.effort;
+  const suffix = model?.match(EFFORT_SUFFIX);
+  if (model && suffix) {
+    model = model.slice(0, suffix.index);
+    effort ??= suffix[1];
   }
 
-  if (options.effort) {
-    // Antigravity validates strictly: (low|medium|high). Clamp xhigh and max to high.
-    const clampedEffort =
-      options.effort === "xhigh" || options.effort === "max" ? "high" : options.effort;
-    args.push("--effort", clampedEffort);
+  if (model) {
+    args.push("--model", model);
+  }
+
+  if (effort) {
+    args.push("--effort", effort);
   }
 
   // -p/--print takes the prompt as its value, so a bare -p up front swallows

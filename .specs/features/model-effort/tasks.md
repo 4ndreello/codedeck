@@ -168,12 +168,13 @@ T8 → T9
 
 **Done when**:
 
-- [ ] `{ model: "gemini-4-neon", effort: "xhigh" }` yields `--model gemini-4-neon --effort xhigh` (EFF-03)
-- [ ] `{ model: "gemini-4-neon-medium", effort: "high" }` yields `--model gemini-4-neon --effort high`; with no effort yields `--effort medium` (EFF-04)
-- [ ] `{ model: "gemini-pro-orchestrator" }` yields no `--effort` (EFF-05)
-- [ ] The tests that pinned the clamp and the suffixed `--model` (`tests/antigravity-driver.test.ts:59-66`) assert the spec outcomes instead
-- [ ] Gate check passes: `npm run build && npx vitest run`
+- [x] `{ model: "gemini-4-neon", effort: "xhigh" }` yields `--model gemini-4-neon --effort xhigh` (EFF-03)
+- [x] `{ model: "gemini-4-neon-medium", effort: "high" }` yields `--model gemini-4-neon --effort high`; with no effort yields `--effort medium` (EFF-04)
+- [x] `{ model: "gemini-pro-orchestrator" }` yields no `--effort` (EFF-05)
+- [x] The tests that pinned the clamp and the suffixed `--model` (`tests/antigravity-driver.test.ts:59-66`) assert the spec outcomes instead
+- [x] Gate check passes: `npm run build && npx vitest run`
 
+**Status**: ✅ Complete
 **Tests**: unit
 **Gate**: build
 

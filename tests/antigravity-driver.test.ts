@@ -55,23 +55,42 @@ describe("buildAntigravityArgs", () => {
     expect(args[args.indexOf("--conversation") + 1]).toBe("conv-1234");
   });
 
+  const flag = (args: string[], name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+
   it("adds --model when specified", () => {
-    const args = buildAntigravityArgs({ ...base, model: "gemini-3.8-flash-high" });
-    expect(args).toContain("--model");
-    expect(args[args.indexOf("--model") + 1]).toBe("gemini-3.8-flash-high");
+    const args = buildAntigravityArgs({ ...base, model: "gemini-pro-orchestrator" });
+    expect(flag(args, "--model")).toBe("gemini-pro-orchestrator");
   });
 
   it("forwards low and medium effort verbatim", () => {
-    expect(buildAntigravityArgs({ ...base, effort: "low" })).toContain("low");
-    expect(buildAntigravityArgs({ ...base, effort: "medium" })).toContain("medium");
+    expect(flag(buildAntigravityArgs({ ...base, effort: "low" }), "--effort")).toBe("low");
+    expect(flag(buildAntigravityArgs({ ...base, effort: "medium" }), "--effort")).toBe("medium");
   });
 
-  it("clamps xhigh and max reasoning effort to high for agy validation", () => {
-    const argsXHigh = buildAntigravityArgs({ ...base, effort: "xhigh" });
-    expect(argsXHigh[argsXHigh.indexOf("--effort") + 1]).toBe("high");
+  it("EFF-03: sends the base id and the effort as separate flags, xhigh and max included", () => {
+    const args = buildAntigravityArgs({ ...base, model: "gemini-4-neon", effort: "xhigh" });
+    expect(flag(args, "--model")).toBe("gemini-4-neon");
+    expect(flag(args, "--effort")).toBe("xhigh");
+    expect(flag(buildAntigravityArgs({ ...base, model: "gemini-4-neon", effort: "max" }), "--effort")).toBe("max");
+  });
 
-    const argsMax = buildAntigravityArgs({ ...base, effort: "max" });
-    expect(argsMax[argsMax.indexOf("--effort") + 1]).toBe("high");
+  it("EFF-04: splits a suffixed id and lets the given effort win over the suffix", () => {
+    const args = buildAntigravityArgs({ ...base, model: "gemini-4-neon-medium", effort: "high" });
+    expect(flag(args, "--model")).toBe("gemini-4-neon");
+    expect(flag(args, "--effort")).toBe("high");
+    expect(args).not.toContain("gemini-4-neon-medium");
+  });
+
+  it("EFF-04: takes the effort from the suffix when none is given", () => {
+    const args = buildAntigravityArgs({ ...base, model: "gemini-4-neon-medium" });
+    expect(flag(args, "--model")).toBe("gemini-4-neon");
+    expect(flag(args, "--effort")).toBe("medium");
+  });
+
+  it("EFF-05: sends no --effort for a model with no suffix and no effort", () => {
+    const args = buildAntigravityArgs({ ...base, model: "gemini-pro-orchestrator" });
+    expect(args).not.toContain("--effort");
+    expect(args.some((arg) => arg.startsWith("--effort"))).toBe(false);
   });
 });
 

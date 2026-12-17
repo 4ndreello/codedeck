@@ -156,9 +156,9 @@ models read correctly.
 | --- | --- | --- | --- |
 | EFF-01 | P1: Antigravity levels | Execute | Implementing |
 | EFF-02 | P1: Antigravity levels | Execute | Implementing |
-| EFF-03 | P1: Antigravity levels | Tasks | In Tasks |
-| EFF-04 | P1: Antigravity levels | Tasks | In Tasks |
-| EFF-05 | P1: Antigravity levels | Tasks | In Tasks |
+| EFF-03 | P1: Antigravity levels | Execute | Implementing |
+| EFF-04 | P1: Antigravity levels | Execute | Implementing |
+| EFF-05 | P1: Antigravity levels | Execute | Implementing |
 | EFF-06 | P1: Resolve before spawn | Execute | Implementing |
 | EFF-07 | P1: Resolve before spawn | Execute | Implementing |
 | EFF-08 | P1: Resolve before spawn | Execute | Implementing |
