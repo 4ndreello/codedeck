@@ -331,3 +331,57 @@ $ : | script -qec "stty size" /dev/null
 is for — Node has no ioctl, so the size can only be set by a binary that does
 the call. Writing it on the slave also raises SIGWINCH on the foreground
 group, so the TUI redraws without knowing the shim is there.
+
+## Effort and model ids outside the flag harnesses
+
+Claude, codex, omp and grok take reasoning effort as a flag next to a plain
+model id, and their catalogs list the levels each model accepts. Antigravity
+and opencode do not, and both reject a mismatch loudly. Measured on
+2026-12-17 against `agy 1.5.28` and `opencode v2.5.1`.
+
+### Antigravity: one base id, one effort flag
+
+`agy models` lists every effort as its own row (`gemini-4-neon-low` …
+`gemini-4-neon-xhigh`, `claude-opus-5-5-high`), plus ids with no variant
+(`gemini-pro-orchestrator`). Behind the rows sits a base id that the
+catalog never prints. `init.model` in the stream-json output echoes whatever
+`--model` was given.
+
+| `--model` | `--effort` | Result |
+| --- | --- | --- |
+| `gemini-4-neon-medium` | (none) | runs |
+| `gemini-4-neon-medium` | `medium` | runs |
+| `gemini-4-neon-medium` | `high`, `max` | exit 1: `--model gemini-4-neon-medium conflicts with --effort=high` |
+| `gemini-4-neon-low` | `none` | exit 1: same conflict |
+| `gemini-4-neon` | (none) | runs |
+| `gemini-4-neon` | `high`, `xhigh` | runs |
+| `gemini-4-neon` | `max`, `none` | exit 1: `gemini-4-neon has no "max" effort (available: low, medium, high, xhigh)` |
+| `gemini-4-carbon` | `xhigh` | exit 1: `available: low, medium, high` |
+| `claude-opus-5-5` | `high` | runs |
+| `claude-opus-5-5` | `xhigh` | exit 1: `available: low, medium, high` |
+| `gemini-pro-orchestrator` | (none) | runs |
+| `gemini-pro-orchestrator` | `high` | exit 1: `--effort is not supported for model "gemini-pro-orchestrator"` |
+| `gemini-4-neon-ultra` | (none) | exit 1: `not recognized as a known model` |
+
+So the suffix is not a separate model: it is the base id with the effort
+fixed. Each base has its own set of levels, the set can be read back from
+the rows that share a base, and a model with no rows of its own takes no
+effort at all. `agy --help` advertises `none|low|medium|high|xhigh|max`, but
+that is the union, not what a given model accepts. Every rejection happens
+before a turn and costs no tokens.
+
+### Opencode: `provider/model#variant`
+
+`opencode run -m provider/model#variant` selects a variant
+(`opencode-go/gpt-5.6-luna#high` runs). An unknown variant does not fail the
+process: it exits 0 after one stream event,
+`{"type":"error","error":{"type":"provider.no-route","message":"Variant unavailable for opencode-go/gpt-5.6-luna: bogus"}}`.
+`opencode models` prints bare ids only, and v2 dropped `--verbose`, so the CLI
+cannot list which variants a model has.
+
+Reproduce, with `<m>` and `<e>` from the tables:
+
+```console
+$ agy --output-format stream-json --dangerously-skip-permissions --model <m> --effort <e> "-p=Reply with just: ok"
+$ opencode run --format json -m "<provider/model>#<variant>" "Reply with just: ok"
+```
