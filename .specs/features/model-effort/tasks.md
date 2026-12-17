@@ -279,13 +279,14 @@ T8 → T9
 
 **Done when**:
 
-- [ ] A bound `antigravity:gemini-4-carbon:max` run sends `gemini-4-carbon` + `high` and prints one warning (EFF-09)
-- [ ] `antigravity:gemini-pro-orchestrator` with no effort starts; with `--effort high` it warns and sends none (EFF-06, EFF-07)
-- [ ] `antigravity:gemini-4-neon-medium` with no effort sends `gemini-4-neon` + `medium` (EFF-08)
-- [ ] An opencode run with effort sends that effort to the daemon (EFF-11); one without effort still starts (EFF-14)
-- [ ] A model missing from the cache passes through unchanged (EFF-10)
-- [ ] Gate check passes: `npx vitest run tests/run-`
+- [x] A bound `antigravity:gemini-4-carbon:max` run sends `gemini-4-carbon` + `high` and prints one warning (EFF-09)
+- [x] `antigravity:gemini-pro-orchestrator` with no effort starts; with `--effort high` it warns and sends none (EFF-06, EFF-07)
+- [x] `antigravity:gemini-4-neon-medium` with no effort sends `gemini-4-neon` + `medium` (EFF-08)
+- [x] An opencode run with effort sends that effort to the daemon (EFF-11); one without effort still starts (EFF-14)
+- [x] A model missing from the cache passes through unchanged (EFF-10)
+- [x] Gate check passes: `npx vitest run tests/run-`
 
+**Status**: ✅ Complete
 **Tests**: unit
 **Gate**: full
 
