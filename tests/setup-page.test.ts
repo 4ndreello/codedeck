@@ -224,7 +224,7 @@ describe("setup page controller", () => {
     // EFF-16: opencode takes effort through its model variant, so its meter is live.
     expect(el("effort-orchestrator").className).not.toContain("none");
     expect(el("effort-note-orchestrator").textContent).toBe("");
-    expect(el("effort-orchestrator-high").disabled).toBe(false);
+    for (const effort of REASONING_EFFORTS) expect(el(`effort-orchestrator-${effort}`).disabled).toBe(false);
     expect(el("effort-general").className).toContain("unbound");
     expect(el("effort-reviewer-xhigh").disabled).toBe(true);
     expect(el("effort-reviewer-medium").disabled).toBe(false);
@@ -608,6 +608,20 @@ describe("setup page effort meter per model", () => {
     expect(el("effort-auditor").className).toContain("none");
     expect(el("effort-note-auditor").textContent).toBe("This model takes no effort");
     for (const effort of REASONING_EFFORTS) expect(el(`effort-auditor-${effort}`).disabled).toBe(true);
+  });
+
+  it("EFF-15: switching from a model with an effort to one that takes none saves no effort", async () => {
+    const { controller } = makeController({}, handler, state);
+    await controller.start();
+
+    controller.selectBinding("general", "antigravity", "gemini-pro-orchestrator");
+
+    expect(controller.readForm().roles.general).toEqual({
+      skip: false,
+      binding: "antigravity:gemini-pro-orchestrator",
+      effort: "keep",
+    });
+    expect(controller.buildSelection().agents?.general).toEqual({ harness: "antigravity", model: "gemini-pro-orchestrator" });
   });
 
   it("keeps the meter live, within the model's levels, for a model that lists them on the same harness", async () => {
