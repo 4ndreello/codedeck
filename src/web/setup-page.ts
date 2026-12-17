@@ -54,9 +54,7 @@ export function buildSetupSelection(
     const sameBinding = previous?.harness === harness && previous.model === model;
     let effort: string | undefined;
     const effortValue = selected.effort.trim();
-    if (harness === "opencode") {
-      if (sameBinding) effort = previous?.effort;
-    } else if (effortValue === "" || effortValue === "keep") {
+    if (effortValue === "" || effortValue === "keep") {
       if (sameBinding) effort = previous?.effort;
     } else if (options.efforts.includes(effortValue)) {
       effort = effortValue;
@@ -429,7 +427,7 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
   }
 
   function effortOf(binding: SetupDraftBinding | undefined): string {
-    return !binding || binding.harness === "opencode" ? "" : binding.effort;
+    return !binding || takesNoEffort(binding.harness, binding.model) ? "" : binding.effort;
   }
 
   function modelChanged(role: Role, saved: SetupDraft): boolean {
@@ -489,6 +487,12 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
 
   function catalogModel(harness: string, model: string) {
     return catalogModels(harness).find((candidate) => candidate.id === model || candidate.aliases?.includes(model));
+  }
+
+  // `reasoningEfforts: []` is the catalog saying the model takes no effort; an
+  // absent field only means the catalog does not say, so every level stays on.
+  function takesNoEffort(harness: string, model: string): boolean {
+    return catalogModel(harness, model)?.reasoningEfforts?.length === 0;
   }
 
   function supportedEfforts(harness: string, model: string): string[] | undefined {
@@ -853,9 +857,7 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
         harness,
         note: models.length === 0
           ? "No models listed"
-          : harness === "opencode"
-            ? `${models.length} models, sets its own effort`
-            : `${models.length} ${models.length === 1 ? "model" : "models"}`,
+          : `${models.length} ${models.length === 1 ? "model" : "models"}`,
         off: false,
         items: matching.map((model) => ({
           harness,
@@ -945,7 +947,7 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
       setDisabled(`binding-${role}`, !ready);
       setAttr(`binding-${role}`, "aria-expanded", String(ui.pickerRole === role));
 
-      const noEffort = current?.harness === "opencode";
+      const noEffort = Boolean(current && takesNoEffort(current.harness, current.model));
       const supported = current ? supportedEfforts(current.harness, current.model) : undefined;
       const level = current && !noEffort ? efforts.indexOf(current.effort) + 1 : 0;
       const effortMark = ready && (effortChanged(role, saved) || (modelChanged(role, saved) && effortOf(current) !== effortOf(saved.agents[role])));
@@ -955,7 +957,7 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
         setAttr(`effort-${role}-${effort}`, "aria-checked", String(current?.effort === effort));
       }
       swapText(`effort-label-${role}`, "meter-label", !ready || !current || noEffort ? "" : current.effort || "default");
-      swapText(`effort-note-${role}`, "meter-note", !ready ? "" : !current ? "No model yet" : noEffort ? "opencode sets its own effort" : "");
+      swapText(`effort-note-${role}`, "meter-note", !ready ? "" : !current ? "No model yet" : noEffort ? "This model takes no effort" : "");
       setHtml(`role-state-${role}`, roleStateHtml(role, saved));
     }
 
@@ -1120,6 +1122,8 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     let effort = previous?.effort ?? "";
     if (saved && saved.harness === harness && saved.model === model) {
       effort = saved.effort;
+    } else if (takesNoEffort(harness, model)) {
+      effort = "";
     } else {
       const supported = supportedEfforts(harness, model);
       if (effort && supported && !supported.includes(effort)) {

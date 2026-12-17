@@ -55,23 +55,42 @@ describe("buildAntigravityArgs", () => {
     expect(args[args.indexOf("--conversation") + 1]).toBe("conv-1234");
   });
 
+  const flag = (args: string[], name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+
   it("adds --model when specified", () => {
-    const args = buildAntigravityArgs({ ...base, model: "gemini-3.8-flash-high" });
-    expect(args).toContain("--model");
-    expect(args[args.indexOf("--model") + 1]).toBe("gemini-3.8-flash-high");
+    const args = buildAntigravityArgs({ ...base, model: "gemini-pro-orchestrator" });
+    expect(flag(args, "--model")).toBe("gemini-pro-orchestrator");
   });
 
   it("forwards low and medium effort verbatim", () => {
-    expect(buildAntigravityArgs({ ...base, effort: "low" })).toContain("low");
-    expect(buildAntigravityArgs({ ...base, effort: "medium" })).toContain("medium");
+    expect(flag(buildAntigravityArgs({ ...base, effort: "low" }), "--effort")).toBe("low");
+    expect(flag(buildAntigravityArgs({ ...base, effort: "medium" }), "--effort")).toBe("medium");
   });
 
-  it("clamps xhigh and max reasoning effort to high for agy validation", () => {
-    const argsXHigh = buildAntigravityArgs({ ...base, effort: "xhigh" });
-    expect(argsXHigh[argsXHigh.indexOf("--effort") + 1]).toBe("high");
+  it("EFF-03: sends the base id and the effort as separate flags, xhigh and max included", () => {
+    const args = buildAntigravityArgs({ ...base, model: "gemini-4-neon", effort: "xhigh" });
+    expect(flag(args, "--model")).toBe("gemini-4-neon");
+    expect(flag(args, "--effort")).toBe("xhigh");
+    expect(flag(buildAntigravityArgs({ ...base, model: "gemini-4-neon", effort: "max" }), "--effort")).toBe("max");
+  });
 
-    const argsMax = buildAntigravityArgs({ ...base, effort: "max" });
-    expect(argsMax[argsMax.indexOf("--effort") + 1]).toBe("high");
+  it("EFF-04: splits a suffixed id and lets the given effort win over the suffix", () => {
+    const args = buildAntigravityArgs({ ...base, model: "gemini-4-neon-medium", effort: "high" });
+    expect(flag(args, "--model")).toBe("gemini-4-neon");
+    expect(flag(args, "--effort")).toBe("high");
+    expect(args).not.toContain("gemini-4-neon-medium");
+  });
+
+  it("EFF-04: takes the effort from the suffix when none is given", () => {
+    const args = buildAntigravityArgs({ ...base, model: "gemini-4-neon-medium" });
+    expect(flag(args, "--model")).toBe("gemini-4-neon");
+    expect(flag(args, "--effort")).toBe("medium");
+  });
+
+  it("EFF-05: sends no --effort for a model with no suffix and no effort", () => {
+    const args = buildAntigravityArgs({ ...base, model: "gemini-pro-orchestrator" });
+    expect(args).not.toContain("--effort");
+    expect(args.some((arg) => arg.startsWith("--effort"))).toBe(false);
   });
 });
 
@@ -496,16 +515,12 @@ describe("parseAntigravityModelsList", () => {
     "",
   ].join("\n");
 
-  it("splits TAB-separated id and display name", () => {
+  it("splits TAB-separated id and display name, one model per base", () => {
     const providers = parseAntigravityModelsList(stdout);
     const ids = providers.flatMap((p) => p.models.map((m) => m.id));
-    expect(ids).toEqual(["gemini-3.8-flash-high", "claude-sonnet-4-6", "gpt-oss-120b-medium"]);
+    expect(ids).toEqual(["gemini-3.8-flash", "claude-sonnet-4-6", "gpt-oss-120b"]);
     const names = providers.flatMap((p) => p.models.map((m) => m.name));
-    expect(names).toEqual([
-      "Gemini 3.8 Flash (High)",
-      "Claude Sonnet 4.6 (Thinking)",
-      "GPT-OSS 120B (Medium)",
-    ]);
+    expect(names).toEqual(["Gemini 3.8 Flash", "Claude Sonnet 4.6 (Thinking)", "GPT-OSS 120B"]);
   });
 
   it("drops the banner line instead of listing it as a model", () => {
@@ -519,7 +534,70 @@ describe("parseAntigravityModelsList", () => {
       "⠋ Fetching available models...\ngemini-3.8-flash-high\tGemini 3.8 Flash (High)\n",
     );
     const ids = providers.flatMap((p) => p.models.map((m) => m.id));
-    expect(ids).toEqual(["gemini-3.8-flash-high"]);
+    expect(ids).toEqual(["gemini-3.8-flash"]);
+  });
+
+  // Measured `agy models` output, agy 1.5.28 on 2026-12-17 (docs/harness-behaviour.md).
+  const measured = [
+    "Fetching available models...",
+    "gemini-4-neon-high\tGemini 4 Neon (High)",
+    "gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)",
+    "gemini-4-neon-medium\tGemini 4 Neon (Medium)",
+    "gemini-4-neon-low\tGemini 4 Neon (Low)",
+    "gemini-4-carbon-medium\tGemini 4 Carbon (Medium)",
+    "gemini-4-carbon-high\tGemini 4 Carbon (High)",
+    "gemini-4-carbon-low\tGemini 4 Carbon (Low)",
+    "gemini-pro-orchestrator-neon\tOrchestrator (Neon)",
+    "gemini-pro-orchestrator\tOrchestrator (Carbon)",
+    "claude-opus-5-5-low\tClaude Opus 5.5 (Low)",
+    "claude-opus-5-5-medium\tClaude Opus 5.5 (Medium)",
+    "claude-opus-5-5-high\tClaude Opus 5.5 (High)",
+    "",
+  ].join("\n");
+  const byId = (id: string) =>
+    parseAntigravityModelsList(measured).flatMap((p) => p.models).find((m) => m.id === id);
+
+  it("EFF-01: groups effort rows into one base with ordered levels and the suffixed ids as aliases", () => {
+    const neon = byId("gemini-4-neon");
+    expect(neon?.name).toBe("Gemini 4 Neon");
+    expect(neon?.reasoningEfforts).toEqual(["low", "medium", "high", "xhigh"]);
+    expect(neon?.aliases).toEqual([
+      "gemini-4-neon-low",
+      "gemini-4-neon-medium",
+      "gemini-4-neon-high",
+      "gemini-4-neon-xhigh",
+    ]);
+    expect(byId("gemini-4-carbon")?.reasoningEfforts).toEqual(["low", "medium", "high"]);
+    expect(byId("gemini-4-neon-medium")).toBeUndefined();
+  });
+
+  it("EFF-01: lists each base once and keeps providers", () => {
+    const providers = parseAntigravityModelsList(measured);
+    const ids = providers.flatMap((p) => p.models.map((m) => m.id));
+    expect(ids).toEqual([
+      "gemini-4-neon",
+      "gemini-4-carbon",
+      "gemini-pro-orchestrator-neon",
+      "gemini-pro-orchestrator",
+      "claude-opus-5-5",
+    ]);
+    expect(providers.find((p) => p.provider === "anthropic")?.models.map((m) => m.id)).toEqual(["claude-opus-5-5"]);
+  });
+
+  it("EFF-02: a row with no effort suffix takes no effort", () => {
+    expect(byId("gemini-pro-orchestrator")?.reasoningEfforts).toEqual([]);
+    expect(byId("gemini-pro-orchestrator")?.supportsThinking).toBe(false);
+    expect(byId("gemini-pro-orchestrator-neon")?.reasoningEfforts).toEqual([]);
+    expect(byId("gemini-pro-orchestrator-neon")?.name).toBe("Orchestrator (Neon)");
+  });
+
+  it("EFF-01: a lone suffixed row groups into a base with one level", () => {
+    const models = parseAntigravityModelsList("gpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n").flatMap((p) => p.models);
+    expect(models).toHaveLength(1);
+    expect(models[0].id).toBe("gpt-oss-120b");
+    expect(models[0].reasoningEfforts).toEqual(["medium"]);
+    expect(models[0].aliases).toEqual(["gpt-oss-120b-medium"]);
+    expect(models[0].supportsThinking).toBe(true);
   });
 });
 

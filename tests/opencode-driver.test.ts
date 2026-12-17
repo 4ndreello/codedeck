@@ -8,7 +8,7 @@ vi.mock("../src/drivers/helpers.js", async (importOriginal) => {
   return { ...mod, detectBinary: vi.fn() };
 });
 
-import { OpencodeDriver } from "../src/drivers/opencode/driver.js";
+import { OpencodeDriver, withOpencodeVariant } from "../src/drivers/opencode/driver.js";
 import { detectBinary } from "../src/drivers/helpers.js";
 
 const mockedDetect = vi.mocked(detectBinary);
@@ -41,6 +41,40 @@ describe("OpencodeDriver", () => {
     }
   });
 
+  it("reads each model's effort levels from its variants in `opencode api model.list`", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "codedeck-opencode-variants-"));
+    const binary = path.join(dir, "opencode");
+    const api = JSON.stringify({
+      data: [
+        { providerID: "opencode-go", id: "deepseek-v4.1-flash-fast", variants: [{ id: "low" }, { id: "high" }, { id: "max" }] },
+        { providerID: "opencode-go", id: "gpt-5.6-luna", variants: [{ id: "none" }, { id: "low" }, { id: "xhigh" }] },
+        { providerID: "opencode-go", id: "plain", variants: [] },
+      ],
+    });
+    fs.writeFileSync(path.join(dir, "api.json"), api);
+    fs.writeFileSync(
+      binary,
+      `#!/bin/sh\nif [ "$1" = "api" ]; then cat "${path.join(dir, "api.json")}"; exit 0; fi\nprintf "opencode-go/deepseek-v4.1-flash-fast\\nopencode-go/gpt-5.6-luna\\nopencode-go/plain\\nopencode-go/unlisted\\n"\n`,
+      { mode: 0o755 },
+    );
+    mockedDetect.mockResolvedValue({ installed: true, path: binary, version: "opencode v2.5.1" });
+
+    try {
+      const models = (await new OpencodeDriver().listModels()).flatMap((provider) => provider.models);
+      const levels = (id: string) => models.find((model) => model.id === id)?.reasoningEfforts;
+
+      expect(levels("opencode-go/deepseek-v4.1-flash-fast")).toEqual(["low", "high", "max"]);
+      // `none` is no CodeDeck level (O4), so it is not offered.
+      expect(levels("opencode-go/gpt-5.6-luna")).toEqual(["low", "xhigh"]);
+      // Listed with no variants: takes no effort.
+      expect(levels("opencode-go/plain")).toEqual([]);
+      // Not in the api listing: the catalog does not say.
+      expect(levels("opencode-go/unlisted")).toBeUndefined();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("detects and launches the managed OpenCode v2 binary when PATH is stale", async () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "codedeck-opencode-"));
     const binary = path.join(home, ".opencode", "bin", "opencode");
@@ -67,5 +101,32 @@ describe("OpencodeDriver", () => {
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
     }
+  });
+});
+
+describe("opencode effort as model variant", () => {
+  const start = { sessionId: "s", prompt: "hi", cwd: "/w" };
+  const args = (options: Record<string, unknown>): string[] =>
+    (new OpencodeDriver() as unknown as { buildArgs(o: unknown): string[] }).buildArgs({ ...start, ...options });
+  const model = (a: string[]) => a[a.indexOf("--model") + 1];
+
+  it("EFF-11: appends the effort as #variant to a model with no #", () => {
+    expect(model(args({ model: "opencode-go/gpt-5.6-luna", effort: "high" }))).toBe("opencode-go/gpt-5.6-luna#high");
+  });
+
+  it("EFF-13: leaves a model that already names a variant unchanged and reports the effort dropped", () => {
+    expect(model(args({ model: "opencode-go/gpt-5.6-luna#low", effort: "high" }))).toBe("opencode-go/gpt-5.6-luna#low");
+    expect(withOpencodeVariant("opencode-go/gpt-5.6-luna#low", "high")).toEqual({
+      model: "opencode-go/gpt-5.6-luna#low",
+      dropped: true,
+    });
+  });
+
+  it("EFF-14: leaves the model unchanged with no effort", () => {
+    expect(model(args({ model: "opencode-go/gpt-5.6-luna" }))).toBe("opencode-go/gpt-5.6-luna");
+    expect(withOpencodeVariant("opencode-go/gpt-5.6-luna", undefined)).toEqual({
+      model: "opencode-go/gpt-5.6-luna",
+      dropped: false,
+    });
   });
 });

@@ -221,8 +221,10 @@ describe("setup page controller", () => {
     expect(el("role-state-general").innerHTML).toContain("Not set");
     expect(el("effort-reviewer").className).toBe("meter lvl-3");
     expect(el("effort-label-reviewer").textContent).toBe("high");
-    expect(el("effort-orchestrator").className).toContain("none");
-    expect(el("effort-note-orchestrator").textContent).toBe("opencode sets its own effort");
+    // EFF-16: opencode takes effort through its model variant, so its meter is live.
+    expect(el("effort-orchestrator").className).not.toContain("none");
+    expect(el("effort-note-orchestrator").textContent).toBe("");
+    for (const effort of REASONING_EFFORTS) expect(el(`effort-orchestrator-${effort}`).disabled).toBe(false);
     expect(el("effort-general").className).toContain("unbound");
     expect(el("effort-reviewer-xhigh").disabled).toBe(true);
     expect(el("effort-reviewer-medium").disabled).toBe(false);
@@ -570,6 +572,69 @@ describe("setup page controller", () => {
   });
 });
 
+describe("setup page effort meter per model", () => {
+  const catalog = {
+    ...CATALOG,
+    models: [
+      ...CATALOG.models,
+      {
+        agent: "antigravity",
+        available: true,
+        providers: [{
+          provider: "google",
+          models: [
+            { id: "gemini-pro-orchestrator", name: "Orchestrator (Carbon)", provider: "google", reasoningEfforts: [] },
+            { id: "gemini-4-carbon", name: "Gemini 4 Carbon", provider: "google", reasoningEfforts: ["low", "medium", "high"] },
+          ],
+        }],
+      },
+    ],
+  };
+  const state: SetupPageTargetState = {
+    ...STATE,
+    bindings: {
+      ...STATE.bindings,
+      auditor: { harness: "antigravity", model: "gemini-pro-orchestrator" },
+      general: { harness: "antigravity", model: "gemini-4-carbon", effort: "high" },
+    },
+    efforts: { ...STATE.efforts, general: "high" },
+  };
+  const handler: Handler = (path) => (path === "/api/setup/catalog" ? response(catalog) : undefined);
+
+  it("EFF-15: disables every level and says so for a model that takes no effort", async () => {
+    const { controller, el } = makeController({}, handler, state);
+    await controller.start();
+
+    expect(el("effort-auditor").className).toContain("none");
+    expect(el("effort-note-auditor").textContent).toBe("This model takes no effort");
+    for (const effort of REASONING_EFFORTS) expect(el(`effort-auditor-${effort}`).disabled).toBe(true);
+  });
+
+  it("EFF-15: switching from a model with an effort to one that takes none saves no effort", async () => {
+    const { controller } = makeController({}, handler, state);
+    await controller.start();
+
+    controller.selectBinding("general", "antigravity", "gemini-pro-orchestrator");
+
+    expect(controller.readForm().roles.general).toEqual({
+      skip: false,
+      binding: "antigravity:gemini-pro-orchestrator",
+      effort: "keep",
+    });
+    expect(controller.buildSelection().agents?.general).toEqual({ harness: "antigravity", model: "gemini-pro-orchestrator" });
+  });
+
+  it("keeps the meter live, within the model's levels, for a model that lists them on the same harness", async () => {
+    const { controller, el } = makeController({}, handler, state);
+    await controller.start();
+
+    expect(el("effort-general").className).not.toContain("none");
+    expect(el("effort-general-high").disabled).toBe(false);
+    expect(el("effort-general-xhigh").disabled).toBe(true);
+    expect(el("effort-note-general").textContent).toBe("");
+  });
+});
+
 describe("setup page selection", () => {
   it("preserves skipped bindings and unchanged effort, and leaves an omitted orchestrator untouched", () => {
     const values = form({
@@ -585,9 +650,10 @@ describe("setup page selection", () => {
       auditor: { harness: "opencode", model: "code-model", effort: "low" },
     });
 
+    // EFF-16: an opencode effort chosen on the page is saved like any other.
     expect(selection.agents).toEqual({
       reviewer: { harness: "codex", model: "typed-model", effort: "high" },
-      auditor: { harness: "opencode", model: "code-model", effort: "low" },
+      auditor: { harness: "opencode", model: "code-model", effort: "high" },
     });
     expect(Object.hasOwn(selection, "orchestrator")).toBe(false);
   });

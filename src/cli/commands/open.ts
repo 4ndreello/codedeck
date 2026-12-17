@@ -4,6 +4,7 @@ import path from "node:path";
 import * as readline from "node:readline";
 import type { Command } from "commander";
 
+import { withOpencodeVariant } from "../../drivers/opencode/driver.js";
 import { IpcClient } from "../../daemon/ipc.js";
 import type { SessionAdoptResult } from "../../daemon/protocol.js";
 import {
@@ -288,6 +289,20 @@ export function resolveOpenEffort(
   throw new Error(
     `No effort bound to role "${role}". Run ${getCliName()} setup to choose one or pass --effort (${REASONING_EFFORTS.join(" | ")}).`,
   );
+}
+
+/**
+ * Effort for an opencode open: --effort wins, then the role's own opencode
+ * binding. Unlike claude and codex, none is fine: opencode then picks its own.
+ */
+export function resolveOpencodeEffort(
+  role: Role,
+  explicit: string | undefined,
+  config: CodedeckConfig = {},
+): ReasoningEffort | undefined {
+  if (explicit !== undefined) return parseEffort(explicit);
+  const binding = resolveRoleBinding(role, config);
+  return binding?.harness === "opencode" ? binding.effort : undefined;
 }
 
 export interface OpenWorktree {
@@ -641,13 +656,20 @@ export function registerOpenCommand(program: Command): void {
       }
 
       const initialModel = passthroughModel ?? boundModel ?? (launcher === "claude" ? DEFAULT_MODEL : undefined);
-      // Opencode has no effort channel: nothing is resolved or persisted, the
-      // branch below warns. Claude and codex always launch with an explicit
-      // level -- --effort wins, then the role binding, then the global setup
-      // default.
-      const openEffort = launcher === "opencode"
-        ? undefined
+      // Claude and codex always launch with an explicit level -- --effort
+      // wins, then the role binding. Opencode takes effort as the model
+      // variant and may launch without one; a model that already names a
+      // variant keeps it and the effort is dropped, so the session row never
+      // claims a level that was not applied.
+      let openEffort = launcher === "opencode"
+        ? resolveOpencodeEffort(role, opts.effort, config)
         : resolveOpenEffort(role, opts.effort, config);
+      if (launcher === "opencode" && openEffort !== undefined && withOpencodeVariant(initialModel!, openEffort).dropped) {
+        console.error(
+          `Warning: model "${initialModel}" already names a variant; ignoring effort "${openEffort}".`,
+        );
+        openEffort = undefined;
+      }
       const adoptRes = await client.request<SessionAdoptResult>("session.adopt", {
         agent: launcher,
         model: initialModel,
@@ -687,25 +709,7 @@ export function registerOpenCommand(program: Command): void {
           const model = passthroughModel ?? boundModel!;
           await preflightOpencode(model, fromConfig);
           const opencodeBin = await resolveOpencodeBinary();
-          // No opencode effort reader (probe-effort-2026-09-07): any effort
-          // value warns instead of dying silently, and the banner keeps
-          // naming "default" (OP-16, OP-23). Nothing is persisted: the
-          // session row stays without effort so the UI never claims a level
-          // that was never applied.
-          const effort = "default";
-          if (opts.effort !== undefined) {
-            parseEffort(opts.effort);
-            console.error(
-              'Warning: --effort has no effect on opencode (no mapped reader); continuing with "default".',
-            );
-          } else {
-            const roleEffort = binding?.effort;
-            if (roleEffort !== undefined) {
-              console.error(
-                `Warning: role "${role}" effort "${roleEffort}" has no effect on opencode (no mapped reader); continuing with "default".`,
-              );
-            }
-          }
+          const effort = openEffort ?? "default";
 
           // --no-theme asks for no CodeDeck styling, and an animation is styling.
           if (opts.theme === false) {
@@ -750,7 +754,7 @@ export function registerOpenCommand(program: Command): void {
 
           await spawnHarness(
             opencodeBin,
-            buildOpencodeArgs(role, { ...opts, model: boundModel! }, invocation.passthrough),
+            buildOpencodeArgs(role, { ...opts, model: boundModel!, effort: openEffort }, invocation.passthrough),
             {
               cwd: openCwd,
               envExtra: {
