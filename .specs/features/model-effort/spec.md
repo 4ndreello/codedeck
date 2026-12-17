@@ -1,6 +1,6 @@
 # Model and effort as separate choices on every harness
 
-Status: approved (2026-12-17), O1–O4 resolved with the recommended options.
+Status: done (2026-12-17), verified PASS; O1–O4 resolved with the recommended options.
 
 ## Problem Statement
 
@@ -154,22 +154,22 @@ models read correctly.
 
 | Requirement ID | Story | Phase | Status |
 | --- | --- | --- | --- |
-| EFF-01 | P1: Antigravity levels | Execute | Implementing |
-| EFF-02 | P1: Antigravity levels | Execute | Implementing |
-| EFF-03 | P1: Antigravity levels | Execute | Implementing |
-| EFF-04 | P1: Antigravity levels | Execute | Implementing |
-| EFF-05 | P1: Antigravity levels | Execute | Implementing |
-| EFF-06 | P1: Resolve before spawn | Execute | Implementing |
-| EFF-07 | P1: Resolve before spawn | Execute | Implementing |
-| EFF-08 | P1: Resolve before spawn | Execute | Implementing |
-| EFF-09 | P1: Resolve before spawn | Execute | Implementing |
-| EFF-10 | P1: Resolve before spawn | Execute | Implementing |
-| EFF-11 | P2: Opencode variant | Execute | Implementing |
-| EFF-12 | P2: Opencode variant | Execute | Implementing |
-| EFF-13 | P2: Opencode variant | Execute | Implementing |
-| EFF-14 | P2: Opencode variant | Execute | Implementing |
-| EFF-15 | P2: Setup meter | Execute | Implementing |
-| EFF-16 | P2: Setup meter | Execute | Implementing |
+| EFF-01 | P1: Antigravity levels | Validate | Verified |
+| EFF-02 | P1: Antigravity levels | Validate | Verified |
+| EFF-03 | P1: Antigravity levels | Validate | Verified |
+| EFF-04 | P1: Antigravity levels | Validate | Verified |
+| EFF-05 | P1: Antigravity levels | Validate | Verified |
+| EFF-06 | P1: Resolve before spawn | Validate | Verified |
+| EFF-07 | P1: Resolve before spawn | Validate | Verified |
+| EFF-08 | P1: Resolve before spawn | Validate | Verified |
+| EFF-09 | P1: Resolve before spawn | Validate | Verified |
+| EFF-10 | P1: Resolve before spawn | Validate | Verified |
+| EFF-11 | P2: Opencode variant | Validate | Verified |
+| EFF-12 | P2: Opencode variant | Validate | Verified |
+| EFF-13 | P2: Opencode variant | Validate | Verified |
+| EFF-14 | P2: Opencode variant | Validate | Verified |
+| EFF-15 | P2: Setup meter | Validate | Verified |
+| EFF-16 | P2: Setup meter | Validate | Verified |
 
 **Coverage:** 16 total, 16 mapped to tasks, 0 unmapped.
 

@@ -10,7 +10,7 @@ Implement these tasks with the `tlc-spec-driven` skill: **activate it by name an
 
 **Spec**: `.specs/features/model-effort/spec.md`
 **Design**: `.specs/features/model-effort/design.md`
-**Status**: In Progress
+**Status**: Done
 
 ---
 
