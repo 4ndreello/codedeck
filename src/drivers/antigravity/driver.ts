@@ -4,9 +4,11 @@ import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { detectBinary, runCommandWithTimeout } from "../helpers.js";
 import { findLocalBinary } from "../../utils/command.js";
-import type { AgentInstallation, DriverSession, ReattachRequest, StartOptions } from "../../core/driver.js";
+import { REASONING_EFFORTS } from "../../core/driver.js";
+import type { AgentInstallation, DriverSession, ReasoningEffort, ReattachRequest, StartOptions } from "../../core/driver.js";
 import type { AgentCapabilities } from "../../core/capabilities.js";
 import type { AgentEvent } from "../../core/events.js";
+import { EFFORT_SUFFIX } from "../../core/models.js";
 import type { ListModelsOptions, ModelInfo, ProviderModels } from "../../core/models.js";
 import { createRuntimeHooks, SessionDriver } from "../session-driver.js";
 import { sessionLogPaths } from "../session-runtime.js";
@@ -117,9 +119,15 @@ export function buildAntigravityArgs(options: StartOptions): string[] {
 }
 
 // Pure so the TAB-separated `agy models` table is testable without the binary.
+// `agy models` prints one row per effort (`gemini-4-neon-medium`) for a base id
+// it never prints but accepts with `--effort`, and rejects a suffixed id paired
+// with a different `--effort` (docs/harness-behaviour.md). So rows are grouped
+// by base: the base carries the levels, the suffixed ids become aliases, and a
+// row with no suffix takes no effort (`reasoningEfforts: []`).
 export function parseAntigravityModelsList(stdout: string): ProviderModels[] {
   const lines = stdout.split("\n");
   const providerMap = new Map<string, ModelInfo[]>();
+  const byBase = new Map<string, ModelInfo>();
 
   for (const rawLine of lines) {
     // Strip spinner prefix if present (e.g. ⠋ Fetching available models...)
@@ -136,20 +144,38 @@ export function parseAntigravityModelsList(stdout: string): ProviderModels[] {
     const name = parts[1]?.trim() || id;
     if (!id || id.startsWith("#") || id.startsWith("Usage")) continue;
 
-    let provider = "google";
-    if (id.startsWith("claude-")) provider = "anthropic";
-    else if (id.startsWith("gpt-")) provider = "openai";
+    const suffix = id.match(EFFORT_SUFFIX);
+    const baseId = suffix ? id.slice(0, suffix.index) : id;
+    const level = suffix?.[1] as ReasoningEffort | undefined;
 
-    if (!providerMap.has(provider)) {
-      providerMap.set(provider, []);
+    let model = byBase.get(baseId);
+    if (!model) {
+      let provider = "google";
+      if (baseId.startsWith("claude-")) provider = "anthropic";
+      else if (baseId.startsWith("gpt-")) provider = "openai";
+
+      model = {
+        id: baseId,
+        name: level ? name.replace(/\s*\((?:low|medium|high|xhigh|max)\)$/i, "") : name,
+        provider,
+        reasoningEfforts: [],
+      };
+      byBase.set(baseId, model);
+      if (!providerMap.has(provider)) providerMap.set(provider, []);
+      providerMap.get(provider)!.push(model);
     }
+    if (level && !model.reasoningEfforts!.includes(level)) {
+      model.reasoningEfforts!.push(level);
+      model.aliases = [...(model.aliases ?? []), id];
+    }
+  }
 
-    providerMap.get(provider)!.push({
-      id,
-      name,
-      provider,
-      supportsThinking: id.includes("thinking") || id.includes("high") || id.includes("medium"),
-    });
+  const rank = (level: string) => (REASONING_EFFORTS as readonly string[]).indexOf(level);
+  for (const model of byBase.values()) {
+    const levels = model.reasoningEfforts!;
+    levels.sort((a, b) => rank(a) - rank(b));
+    model.aliases?.sort((a, b) => rank(a.match(EFFORT_SUFFIX)![1]) - rank(b.match(EFFORT_SUFFIX)![1]));
+    model.supportsThinking = levels.length > 0;
   }
 
   const result: ProviderModels[] = [];

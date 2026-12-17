@@ -140,11 +140,12 @@ T8 → T9
 
 **Done when**:
 
-- [ ] The measured `agy models` output (2026-12-17, in `docs/harness-behaviour.md`) parses to `gemini-4-neon` with `low, medium, high, xhigh` and four aliases, and `gemini-pro-orchestrator` with `[]`
-- [ ] A lone suffixed row groups into a base with one level
-- [ ] Existing provider grouping (google / anthropic / openai) still holds
-- [ ] Gate check passes: `npx vitest run tests/antigravity-driver.test.ts`
+- [x] The measured `agy models` output (2026-12-17, in `docs/harness-behaviour.md`) parses to `gemini-4-neon` with `low, medium, high, xhigh` and four aliases, and `gemini-pro-orchestrator` with `[]`
+- [x] A lone suffixed row groups into a base with one level
+- [x] Existing provider grouping (google / anthropic / openai) still holds
+- [x] Gate check passes: `npx vitest run tests/antigravity-driver.test.ts`
 
+**Status**: ✅ Complete
 **Tests**: unit
 **Gate**: quick
 
