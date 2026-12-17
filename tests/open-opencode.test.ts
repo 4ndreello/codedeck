@@ -234,6 +234,16 @@ describe("buildInlineConfig", () => {
 });
 
 describe("buildArgs", () => {
+  it("EFF-12: appends the effort as #variant to the model", () => {
+    const args = buildArgs("general", { model: "prov/m", effort: "high" }, []);
+    expect(args[args.indexOf("--model") + 1]).toBe("prov/m#high");
+  });
+
+  it("EFF-14: leaves the model unchanged with no effort", () => {
+    const args = buildArgs("general", { model: "prov/m" }, []);
+    expect(args[args.indexOf("--model") + 1]).toBe("prov/m");
+  });
+
   it("emits agent, model, auto, session, and passthrough in order", () => {
     expect(
       buildArgs("reviewer", { model: "prov/m", resume: "sess-1" }, ["--log-level", "debug"]),

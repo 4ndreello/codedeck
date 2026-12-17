@@ -225,10 +225,11 @@ T8 → T9
 
 **Done when**:
 
-- [ ] `buildArgs("general", { model: "prov/m", effort: "high" }, [])` contains `--model prov/m#high` (EFF-12)
-- [ ] With no effort the model is unchanged (EFF-14)
-- [ ] Gate check passes: `npx vitest run tests/open-opencode.test.ts`
+- [x] `buildArgs("general", { model: "prov/m", effort: "high" }, [])` contains `--model prov/m#high` (EFF-12)
+- [x] With no effort the model is unchanged (EFF-14)
+- [x] Gate check passes: `npx vitest run tests/open-opencode.test.ts`
 
+**Status**: ✅ Complete
 **Tests**: unit
 **Gate**: quick
 

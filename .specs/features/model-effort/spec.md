@@ -165,7 +165,7 @@ models read correctly.
 | EFF-09 | P1: Resolve before spawn | Execute | Implementing |
 | EFF-10 | P1: Resolve before spawn | Execute | Implementing |
 | EFF-11 | P2: Opencode variant | Execute | Implementing |
-| EFF-12 | P2: Opencode variant | Tasks | In Tasks |
+| EFF-12 | P2: Opencode variant | Execute | Implementing |
 | EFF-13 | P2: Opencode variant | Execute | Implementing |
 | EFF-14 | P2: Opencode variant | Execute | Implementing |
 | EFF-15 | P2: Setup meter | Tasks | In Tasks |

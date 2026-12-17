@@ -4,6 +4,7 @@ import path from "node:path";
 import { detectBinary } from "../../drivers/helpers.js";
 import { getRegistry } from "../../drivers/registry.js";
 import { getCachedOrDiscoverModels } from "../../core/models.js";
+import { withOpencodeVariant } from "../../drivers/opencode/driver.js";
 import type { AutocompactExplicit } from "../../core/autocompact.js";
 import {
   catalogWarning,
@@ -134,9 +135,9 @@ export function buildArgs(
     "--agent",
     agentName(role),
     "--model",
-    flags.model,
-    // --auto mirrors the claude bypass default; --no-bypass drops it. Effort
-    // has no opencode equivalent in this scope and stays unmapped.
+    // Effort rides on the model variant, `provider/model#effort`.
+    withOpencodeVariant(flags.model, flags.effort).model,
+    // --auto mirrors the claude bypass default; --no-bypass drops it.
     ...(flags.bypass !== false ? ["--auto"] : []),
     ...(flags.resume ? ["--session", flags.resume] : []),
     ...passthrough,
