@@ -168,8 +168,8 @@ models read correctly.
 | EFF-12 | P2: Opencode variant | Execute | Implementing |
 | EFF-13 | P2: Opencode variant | Execute | Implementing |
 | EFF-14 | P2: Opencode variant | Execute | Implementing |
-| EFF-15 | P2: Setup meter | Tasks | In Tasks |
-| EFF-16 | P2: Setup meter | Tasks | In Tasks |
+| EFF-15 | P2: Setup meter | Execute | Implementing |
+| EFF-16 | P2: Setup meter | Execute | Implementing |
 
 **Coverage:** 16 total, 16 mapped to tasks, 0 unmapped.
 

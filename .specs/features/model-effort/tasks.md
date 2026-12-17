@@ -309,10 +309,11 @@ T8 → T9
 
 **Done when**:
 
-- [ ] Selecting a model with `[]` disables every level and shows the note (EFF-15)
-- [ ] Selecting an opencode model enables every level and the saved binding carries the effort (EFF-16)
-- [ ] Gate check passes: `npm run build && npx vitest run`
+- [x] Selecting a model with `[]` disables every level and shows the note (EFF-15)
+- [x] Selecting an opencode model enables every level and the saved binding carries the effort (EFF-16)
+- [x] Gate check passes: `npm run build && npx vitest run`
 
+**Status**: ✅ Complete
 **Tests**: unit
 **Gate**: build
 
