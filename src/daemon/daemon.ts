@@ -1138,7 +1138,10 @@ class Daemon {
         if (!stored) { sendSessionNotFound(p.id); return; }
         const s = withLiveStatus(stored);
         const evCount = this.events.count(s.id);
-        const recent = this.events.list(s.id, 10);
+        const tail = Number(p.recent);
+        const recent = Number.isInteger(tail) && tail > 0
+          ? this.events.listRecent(s.id, Math.min(tail, 200))
+          : this.events.list(s.id, 10);
         send({ result: { session: s, events: recent, eventCount: evCount } });
         break;
       }

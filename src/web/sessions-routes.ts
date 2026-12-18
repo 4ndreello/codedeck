@@ -1,0 +1,313 @@
+import type { ServerResponse } from "node:http";
+import type { AgentEvent } from "../core/events.js";
+import { isActiveStatus, type Session, type SessionStatus } from "../core/session.js";
+import { IpcClient } from "../daemon/ipc.js";
+import type { WebPageLink } from "./brand.js";
+import type { WebRoute } from "./server.js";
+import { renderSessionsPage } from "./sessions-page.js";
+
+/** Events fetched per active session to derive what it is doing now. */
+export const RECENT_EVENTS = 12;
+
+export interface SessionNode {
+  id: string;
+  runId: string;
+  parentId: string | null;
+  origin: string | null;
+  role: string | null;
+  name: string | null;
+  agent: string;
+  model: string | null;
+  effort: string | null;
+  status: string;
+  active: boolean;
+  path: string | null;
+  branch: string | null;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
+  tokens: number;
+  cost: number | null;
+  activity: string;
+  children: SessionNode[];
+}
+
+export interface SessionRun {
+  runId: string;
+  /** Set when the run groups unlinked sessions by working directory. */
+  directory: string | null;
+  active: number;
+  total: number;
+  updatedAt: string;
+  roots: SessionNode[];
+}
+
+export interface SessionsSnapshot {
+  generatedAt: string;
+  active: number;
+  runs: SessionRun[];
+}
+
+export interface SessionsRoutesOptions {
+  listSessions?: () => Promise<Session[]>;
+  recentEvents?: (id: string) => Promise<AgentEvent[]>;
+  now?: () => Date;
+  pages?: WebPageLink[];
+}
+
+type SessionLike = Omit<Session, "createdAt" | "updatedAt" | "completedAt"> & {
+  createdAt: string | Date;
+  updatedAt: string | Date;
+  completedAt?: string | Date;
+};
+
+const ACTIVITY_WIDTH = 120;
+
+function iso(value: string | Date | undefined | null): string {
+  if (value == null) return "";
+  return value instanceof Date ? value.toISOString() : String(value);
+}
+
+function clip(value: string, width = ACTIVITY_WIDTH): string {
+  const flat = value.replace(/\s+/g, " ").trim();
+  return flat.length <= width ? flat : `${flat.slice(0, width - 1)}…`;
+}
+
+function shortPath(value: string): string {
+  const parts = value.split(/[\\/]/).filter(Boolean);
+  return parts.length <= 3 ? value : `…/${parts.slice(-3).join("/")}`;
+}
+
+/** The argument that says most about a tool call: a path, a command, a query. */
+export function toolArgument(input: unknown): string {
+  if (typeof input === "string") return input;
+  if (input == null || typeof input !== "object") return "";
+  const record = input as Record<string, unknown>;
+  for (const key of ["file_path", "filePath", "path", "notebook_path"]) {
+    const value = record[key];
+    if (typeof value === "string" && value) return shortPath(value);
+  }
+  for (const key of ["command", "cmd", "pattern", "query", "url", "description", "prompt"]) {
+    const value = record[key];
+    if (typeof value === "string" && value) return value;
+    if (Array.isArray(value) && value.every((part) => typeof part === "string")) return value.join(" ");
+  }
+  return "";
+}
+
+/** What a session is doing, read from its latest events (oldest first). */
+export function describeActivity(session: Pick<SessionLike, "status" | "lastEvent" | "failure">, events: readonly AgentEvent[]): string {
+  const status = session.status as SessionStatus;
+  if (!isActiveStatus(status)) {
+    if (session.failure?.code) return clip(`${session.failure.code}: ${session.lastEvent ?? ""}`);
+    return clip(session.lastEvent ?? status);
+  }
+  if (status === "needs_input") return "waiting for input";
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index];
+    switch (event.type) {
+      case "permission.requested":
+        return clip(`waiting for permission${event.tool ? `: ${event.tool}` : ""}`);
+      case "tool.started": {
+        const argument = toolArgument(event.tool.input);
+        return clip(argument ? `${event.tool.name} ${argument}` : event.tool.name);
+      }
+      case "tool.completed":
+        // Some parsers put the call id in tool.name here, so the call that
+        // matters is the tool.started before it.
+        continue;
+      case "file.changed":
+        return clip(`${event.change} ${shortPath(event.path)}`);
+      case "message":
+        return "writing a reply";
+      case "message.queued":
+        return clip(`queued: ${event.prompt}`);
+      case "turn.completed":
+        return status === "idle" ? "idle, turn done" : "turn done";
+      case "turn.started":
+      case "session.started":
+        return "thinking";
+      default:
+        break;
+    }
+  }
+  if (status === "idle") return "idle";
+  return clip(session.lastEvent ?? (status === "starting" ? "starting" : "working"));
+}
+
+function toNode(session: SessionLike, activity: string): SessionNode {
+  const usage = session.usage ?? {};
+  return {
+    id: session.id,
+    runId: session.runId || session.id,
+    parentId: session.parentId ?? null,
+    origin: session.origin ?? null,
+    role: session.role ?? null,
+    name: session.name ?? null,
+    agent: session.agent,
+    model: session.model ?? null,
+    effort: session.effort ?? null,
+    status: session.status,
+    active: isActiveStatus(session.status),
+    path: session.worktree || session.cwd || null,
+    branch: session.branch ?? null,
+    createdAt: iso(session.createdAt),
+    updatedAt: iso(session.updatedAt),
+    completedAt: session.completedAt ? iso(session.completedAt) : null,
+    tokens: (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0),
+    cost: typeof usage.cost === "number" ? usage.cost : null,
+    activity,
+    children: [],
+  };
+}
+
+function compareNodes(a: SessionNode, b: SessionNode): number {
+  if (a.active !== b.active) return a.active ? -1 : 1;
+  return b.createdAt.localeCompare(a.createdAt);
+}
+
+function sortTree(nodes: SessionNode[]): void {
+  nodes.sort(compareNodes);
+  for (const node of nodes) sortTree(node.children);
+}
+
+function latest(node: SessionNode): string {
+  return node.children.reduce((max, child) => {
+    const value = latest(child);
+    return value > max ? value : max;
+  }, node.updatedAt);
+}
+
+/**
+ * Group sessions by run and hang each one from its dispatcher. A session whose
+ * parent is not in the list hangs from the run's root (the session whose id is
+ * the runId) or, failing that, becomes a root of its run.
+ */
+export function buildSessionTree(sessions: readonly SessionLike[], activities: ReadonlyMap<string, string> = new Map(), now: Date = new Date()): SessionsSnapshot {
+  const nodes = new Map<string, SessionNode>();
+  const linked = new Set<string>();
+  for (const session of sessions) {
+    if (!session?.id || nodes.has(session.id)) continue;
+    if (session.runId || session.parentId || session.origin === "open") linked.add(session.id);
+    nodes.set(session.id, toNode(session, activities.get(session.id) ?? describeActivity(session, [])));
+  }
+
+  const runs = new Map<string, SessionNode[]>();
+  for (const node of nodes.values()) {
+    const parent = node.parentId && node.parentId !== node.id ? nodes.get(node.parentId) : undefined;
+    const runRoot = node.runId !== node.id ? nodes.get(node.runId) : undefined;
+    const host = parent ?? runRoot;
+    if (host && !createsCycle(node, host, nodes)) {
+      host.children.push(node);
+      continue;
+    }
+    // A worker dispatched outside `codedeck open` (from the Claude desktop app,
+    // say) carries no run link. Group those by the directory they work in.
+    const key = !linked.has(node.id) && node.path ? `dir:${node.path}` : `run:${node.runId}`;
+    const roots = runs.get(key) ?? [];
+    roots.push(node);
+    runs.set(key, roots);
+  }
+
+  const result: SessionRun[] = [];
+  for (const [key, roots] of runs) {
+    const directory = key.startsWith("dir:") ? key.slice(4) : null;
+    const runId = directory === null ? key.slice(4) : roots[0].runId;
+    sortTree(roots);
+    const all = flatten(roots);
+    result.push({
+      runId,
+      directory,
+      active: all.filter((node) => node.active).length,
+      total: all.length,
+      updatedAt: roots.map(latest).reduce((max, value) => (value > max ? value : max), ""),
+      roots,
+    });
+  }
+  result.sort((a, b) => {
+    if ((a.active > 0) !== (b.active > 0)) return a.active > 0 ? -1 : 1;
+    return b.updatedAt.localeCompare(a.updatedAt);
+  });
+
+  return {
+    generatedAt: now.toISOString(),
+    active: result.reduce((sum, run) => sum + run.active, 0),
+    runs: result,
+  };
+}
+
+function createsCycle(node: SessionNode, host: SessionNode, nodes: Map<string, SessionNode>): boolean {
+  const seen = new Set<string>([node.id]);
+  let cursor: SessionNode | undefined = host;
+  while (cursor) {
+    if (seen.has(cursor.id)) return true;
+    seen.add(cursor.id);
+    const parent: SessionNode | undefined = cursor.parentId ? nodes.get(cursor.parentId) : undefined;
+    cursor = parent ?? (cursor.runId !== cursor.id ? nodes.get(cursor.runId) : undefined);
+  }
+  return false;
+}
+
+function flatten(nodes: SessionNode[]): SessionNode[] {
+  return nodes.flatMap((node) => [node, ...flatten(node.children)]);
+}
+
+/** Fetch every listed session plus the latest events of the active ones. */
+export async function loadSessionsSnapshot(options: Required<Pick<SessionsRoutesOptions, "listSessions" | "recentEvents">> & { now?: () => Date }): Promise<SessionsSnapshot> {
+  const sessions = await options.listSessions();
+  const activities = new Map<string, string>();
+  await Promise.all(sessions.filter((session) => isActiveStatus(session.status)).map(async (session) => {
+    try {
+      activities.set(session.id, describeActivity(session, await options.recentEvents(session.id)));
+    } catch {
+      // One unreadable session keeps its fallback activity (AC7).
+    }
+  }));
+  return buildSessionTree(sessions, activities, options.now?.() ?? new Date());
+}
+
+async function ipcListSessions(): Promise<Session[]> {
+  const result = await new IpcClient().request<{ sessions: Session[] }>("session.list", { all: false });
+  return result.sessions ?? [];
+}
+
+async function ipcRecentEvents(id: string): Promise<AgentEvent[]> {
+  const result = await new IpcClient().request<{ events?: AgentEvent[] }>("session.get", { id, recent: RECENT_EVENTS });
+  return result.events ?? [];
+}
+
+export function createSessionsRoutes(options: SessionsRoutesOptions = {}): WebRoute[] {
+  const listSessions = options.listSessions ?? ipcListSessions;
+  const recentEvents = options.recentEvents ?? ipcRecentEvents;
+  return [
+    {
+      path: "/sessions",
+      kind: "page",
+      label: "Sessions",
+      handler: (_request, response) => {
+        response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        response.end(renderSessionsPage({ pages: options.pages }));
+      },
+    },
+    {
+      path: "/api/sessions",
+      kind: "api",
+      handler: async (request, response) => {
+        if (request.method !== "GET") {
+          writeJson(response, 405, { error: "method not allowed" });
+          return;
+        }
+        try {
+          writeJson(response, 200, await loadSessionsSnapshot({ listSessions, recentEvents, now: options.now }));
+        } catch (error) {
+          writeJson(response, 500, { error: error instanceof Error ? error.message : String(error) });
+        }
+      },
+    },
+  ];
+}
+
+function writeJson(response: ServerResponse, status: number, body: unknown): void {
+  response.writeHead(status, { "content-type": "application/json; charset=utf-8" });
+  response.end(JSON.stringify(body));
+}

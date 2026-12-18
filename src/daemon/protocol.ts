@@ -102,7 +102,9 @@ export interface ListSessionsRequest {
 
 export interface GetSessionRequest {
   method: "session.get";
-  params: { id: string };
+  // recent: return the last n events (without text deltas and usage ticks)
+  // instead of the first 10.
+  params: { id: string; recent?: number };
 }
 
 export interface RenameSessionRequest {

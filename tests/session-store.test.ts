@@ -259,3 +259,25 @@ describe("SessionStore ps 24h window", () => {
     });
   });
 });
+
+describe("EventStore.listRecent", () => {
+  it("returns the last n events in order, skipping deltas and usage ticks", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "event-recent-"));
+    const db = new Database(path.join(dir, "test.db"));
+    const store = new SessionStore(db.getHandle());
+    const now = new Date("2026-12-18T00:00:00.000Z");
+    store.create({ id: "s1", agent: "codex", status: "working", cwd: dir, createdAt: now, updatedAt: now });
+    const events = new EventStore(db.getHandle());
+    const base = { sessionId: "s1", timestamp: now.toISOString() };
+    events.append("s1", { ...base, type: "turn.started" } as AgentEvent);
+    events.append("s1", { ...base, type: "tool.started", tool: { name: "Read" } } as AgentEvent);
+    events.append("s1", { ...base, type: "tool.started", tool: { name: "Edit" } } as AgentEvent);
+    events.append("s1", { ...base, type: "text.delta", text: "x" } as unknown as AgentEvent);
+    events.append("s1", { ...base, type: "usage.updated", usage: {} } as AgentEvent);
+
+    const recent = events.listRecent("s1", 2);
+    expect(recent.map((event) => event.type === "tool.started" ? event.tool.name : event.type)).toEqual(["Read", "Edit"]);
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});

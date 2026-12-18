@@ -6,6 +6,7 @@ import { renderHomePage } from "../../web/home-page.js";
 import { createSetupRoutes, type SetupRoutesDependencies } from "../../web/setup-routes.js";
 import { parseOptionalWebPort, type WebRoute } from "../../web/server.js";
 import { createUsageRoutes, type UsageRoutesOptions } from "../../web/usage-routes.js";
+import { createSessionsRoutes, type SessionsRoutesOptions } from "../../web/sessions-routes.js";
 import type { WebPageLink } from "../../web/brand.js";
 import { launchWebPage } from "../web-launch.js";
 
@@ -18,6 +19,7 @@ export interface UiCommandOptions {
 export interface UiRoutesDependencies {
   setup?: SetupRoutesDependencies;
   usage?: UsageRoutesOptions;
+  sessions?: SessionsRoutesOptions;
 }
 
 export interface UiCommandDependencies {
@@ -28,7 +30,8 @@ export function createUiRoutes(dependencies: UiRoutesDependencies = {}): WebRout
   const reviewRoutes = createReviewRoutes().filter((route) => route.path !== "/");
   const pages: WebPageLink[] = [];
   const setupRoutes = createSetupRoutes({ ...dependencies.setup, pages });
-  const routes = [...reviewRoutes, ...setupRoutes];
+  const sessionsRoutes = createSessionsRoutes({ ...dependencies.sessions, pages });
+  const routes = [...sessionsRoutes, ...reviewRoutes, ...setupRoutes];
   const usageOptions = dependencies.usage ?? { fetchUsageQuery };
   const labeledUsageRoutes = createUsageRoutes(usageOptions).map((route) =>
     route.path === "/usage" ? { ...route, label: "Usage" } : route,
