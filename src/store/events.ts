@@ -45,6 +45,17 @@ export class EventStore {
     return rows.map((r) => JSON.parse(r.normalized_payload) as AgentEvent);
   }
 
+  // The last `limit` events in sequence order. Streaming noise (text deltas,
+  // usage ticks) is skipped so a short window still reaches the latest tool
+  // call or message.
+  listRecent(sessionId: string, limit: number): AgentEvent[] {
+    const rows = this.db.prepare(
+      `SELECT * FROM events WHERE session_id = ? AND type NOT IN ('text.delta', 'usage.updated')
+       ORDER BY sequence DESC LIMIT ?`,
+    ).all(sessionId, limit) as unknown as EventRow[];
+    return rows.reverse().map((r) => JSON.parse(r.normalized_payload) as AgentEvent);
+  }
+
   listRaw(sessionId: string): EventRow[] {
     return this.db.prepare(`SELECT * FROM events WHERE session_id = ? ORDER BY sequence ASC`).all(sessionId) as unknown as EventRow[];
   }
