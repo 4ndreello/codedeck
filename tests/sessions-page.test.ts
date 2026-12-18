@@ -9,7 +9,7 @@ import {
   describeActivity,
   loadSessionsSnapshot,
 } from "../src/web/sessions-routes.js";
-import { renderSessionsBody, renderSessionsPage, startSessionsPage } from "../src/web/sessions-page.js";
+import { renderSessionsBody, renderSessionsPage, sessionsSharedPrefix, startSessionsPage } from "../src/web/sessions-page.js";
 import { createUiRoutes } from "../src/cli/commands/ui.js";
 import { sessionFetch } from "./helpers/web-session.js";
 
@@ -92,7 +92,7 @@ describe("buildSessionTree", () => {
     expect(group.roots.map((node) => node.id)).toEqual(["a", "b"]);
     expect(group).toMatchObject({ active: 1, total: 2 });
     const html = renderSessionsBody(snapshot, { showFinished: false }, Date.parse(T));
-    expect(html).toContain("<h2>adoring-goldberg</h2>");
+    expect(html).toContain("adoring-goldberg · a");
     expect(html).not.toContain('class="where"');
   });
 
@@ -160,6 +160,92 @@ describe("sessions page rendering", () => {
     expect(fetch).toHaveBeenCalledWith("/api/sessions");
     expect(elements["sessions-summary"].textContent).toBe("2 agents running");
     expect(elements["sessions-body"].innerHTML).toContain("gpt-5.5");
+  });
+});
+
+describe("sessions page views", () => {
+  const now = Date.parse("2026-12-18T18:00:00.000Z");
+  const snapshot = buildSessionTree([
+    session({ id: "live1", name: "backend-arch-survey", worktree: "/wt/contab", createdAt: new Date(now - 84_000), usage: { inputTokens: 29_000 } as never }),
+    session({ id: "fail1", name: "meg-624-flow-spans", worktree: "/wt/musing", status: "failed", lastEvent: "quota reached", failure: { code: "UNKNOWN", blame: "harness", retryable: false }, createdAt: new Date(now - 110 * 60_000), updatedAt: new Date(now - 8 * 60_000), completedAt: new Date(now - 8 * 60_000) } as never),
+    session({ id: "done1", name: "review-pasteleiro-security", worktree: "/wt/musing", status: "completed", createdAt: new Date(now - 52 * 60_000), updatedAt: new Date(now - 46 * 60_000), completedAt: new Date(now - 46 * 60_000) } as never),
+    session({ id: "done2", name: "review-pasteleiro-flow", worktree: "/wt/musing", status: "completed", createdAt: new Date(now - 52 * 60_000), updatedAt: new Date(now - 45 * 60_000), completedAt: new Date(now - 45 * 60_000) } as never),
+    session({ id: "old1", name: "ancient", worktree: "/wt/musing", status: "stopped", createdAt: new Date(now - 300 * 60_000), updatedAt: new Date(now - 290 * 60_000), completedAt: new Date(now - 290 * 60_000) } as never),
+  ]);
+
+  it("sorts sessions into running, needs-attention and done columns", () => {
+    const html = renderSessionsBody(snapshot, { showFinished: true }, now);
+    const column = (key: string) => html.slice(html.indexOf(`column-${key}`), html.indexOf("</section>", html.indexOf(`column-${key}`)));
+    expect(column("running")).toContain("backend-arch-survey");
+    expect(column("attention")).toContain("meg-624-flow-spans");
+    expect(column("attention")).toContain("UNKNOWN: quota reached");
+    expect(html).toMatch(/column-done[\s\S]*review-pasteleiro-security/);
+    expect(html).toMatch(/column-done[\s\S]*ancient <span class="muted">stopped<\/span>/);
+  });
+
+  it("collapses a long done list until the run is expanded", () => {
+    const many = buildSessionTree(Array.from({ length: 6 }, (_, index) => session({ id: `d${index}`, name: `job-${index}`, worktree: "/wt/x", status: "completed" })));
+    const collapsed = renderSessionsBody(many, { showFinished: true }, now);
+    expect(collapsed).toContain("+2 more");
+    expect(collapsed).not.toContain("job-5");
+    const open = renderSessionsBody(many, { showFinished: true, expanded: { [many.runs[0].runId]: true } }, now);
+    expect(open).toContain("job-5");
+    expect(open).toContain("Show less");
+  });
+
+  it("draws a graph with one node per session and strips a shared name prefix", () => {
+    const html = renderSessionsBody(snapshot, { showFinished: true, view: "map" }, now);
+    expect(html.match(/data-select="/g)).toHaveLength(5);
+    expect(html).toContain(">security</text>");
+    expect(html).toContain(">flow</text>");
+    expect(html).toContain('class="mnode tone-working selected"');
+    expect(html).toContain("<h2>backend-arch-survey</h2>");
+    const picked = renderSessionsBody(snapshot, { showFinished: true, view: "map", selected: "fail1" }, now);
+    expect(picked).toContain("<h2>meg-624-flow-spans</h2>");
+  });
+
+  it("places bars on one clock and counts sessions older than the window", () => {
+    const html = renderSessionsBody(snapshot, { showFinished: true, view: "timeline", windowMinutes: 60 }, now);
+    expect(html).toContain('class="tl-bar clipped" style="left:0.00%;width:86.67%"');
+    expect(html).toContain('style="left:13.33%;width:10.00%"');
+    expect(html).toContain("1 older than this window");
+    expect(html).not.toContain("ancient");
+    expect(html).toContain('data-window="60" aria-pressed="true"');
+    const stale = buildSessionTree([session({ id: "gone", name: "gone", worktree: "/wt/old", status: "completed", createdAt: new Date(now - 300 * 60_000), updatedAt: new Date(now - 290 * 60_000), completedAt: new Date(now - 290 * 60_000) } as never)]);
+    const empty = renderSessionsBody(stale, { showFinished: true, view: "timeline", windowMinutes: 60 }, now);
+    expect(empty).toContain("Nothing ran in this window.");
+    expect(empty).toContain("1 run finished before this window.");
+    expect(empty).not.toContain("tl-group");
+  });
+
+  it("shares the prefix only at a dash boundary", () => {
+    expect(sessionsSharedPrefix(["review-a-x", "review-a-y"])).toBe("review-a-");
+    expect(sessionsSharedPrefix(["review-x", "other"])).toBe("");
+    expect(sessionsSharedPrefix(["solo-one"])).toBe("");
+    expect(sessionsSharedPrefix(["abc-", "abc-d"])).toBe("");
+  });
+
+  it("switches views from a click and remembers the choice", async () => {
+    const stored = new Map<string, string>();
+    const element = () => ({ innerHTML: "", textContent: "", hidden: true, setAttribute: () => {}, addEventListener: () => {} });
+    const elements: Record<string, ReturnType<typeof element>> = { "sessions-body": element(), "sessions-views": element() };
+    const controller = startSessionsPage({
+      fetch: async () => ({ ok: true, json: async () => snapshot }),
+      setInterval: () => 0,
+      now: () => now,
+      document: { getElementById: (id) => elements[id] ?? null },
+      storage: { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => { stored.set(key, value); } },
+    });
+    expect(elements["sessions-views"].innerHTML).toContain('data-view="board" aria-selected="true"');
+    await controller.refresh();
+    const target = (attribute: string, value: string) => ({ closest: (selector: string) => selector === `[${attribute}]` ? { getAttribute: () => value } : null });
+    expect(controller.act({ target: target("data-view", "timeline") })).toBe(true);
+    expect(stored.get("codedeck.sessions.view")).toBe("timeline");
+    expect(elements["sessions-body"].innerHTML).toContain('class="timeline"');
+    controller.act({ target: target("data-window", "15") });
+    expect(stored.get("codedeck.sessions.window")).toBe("15");
+    expect(elements["sessions-body"].innerHTML).toContain('data-window="15" aria-pressed="true"');
+    expect(controller.act({ target: {} })).toBe(false);
   });
 });
 

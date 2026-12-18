@@ -40,6 +40,16 @@ page opens in the desktop's browser pane next to the chat.
 - AC7: If fetching events for one session fails, that node SHALL still render
   with the fallback activity; if listing fails the API SHALL answer 500.
 
+- AC8: The page SHALL offer three views, remembered across visits: Board
+  (default; columns Running, Needs attention for failed or input-waiting
+  sessions, and Done grouped by run with more than four rows collapsed), Map
+  (each run a cluster of nodes sized by tokens and joined to their dispatcher,
+  with a detail panel for the selected node) and Timeline (bars on one clock
+  over a 15m, 1h, 6h or 24h window; runs that ended before it collapse into one
+  line).
+- AC9: A selection, expanded run or window choice SHALL survive the 2 s
+  repaint.
+
 ## Out of scope
 
 - Actions (stop, send) from the page. Read-only for now.
