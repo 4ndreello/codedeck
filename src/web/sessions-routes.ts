@@ -220,7 +220,7 @@ export function buildSessionTree(sessions: readonly SessionLike[], activities: R
       directory,
       active: all.filter((node) => node.active).length,
       total: all.length,
-      updatedAt: roots.map(latest).sort().at(-1) ?? "",
+      updatedAt: roots.map(latest).reduce((max, value) => (value > max ? value : max), ""),
       roots,
     });
   }
