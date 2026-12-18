@@ -38,6 +38,14 @@ describe("describeActivity", () => {
     expect(describeActivity({ status: "working" }, events)).toBe("Read …/src/chat/chat.service.ts");
   });
 
+  it("reads past a completed tool call to the call that started it", () => {
+    const events = [
+      ev({ type: "tool.started", tool: { name: "Bash", id: "toolu_1", input: { command: "ls src/web" } } }),
+      ev({ type: "tool.completed", tool: { name: "toolu_1", id: "toolu_1", success: true } }),
+    ];
+    expect(describeActivity({ status: "working" }, events)).toBe("Bash ls src/web");
+  });
+
   it("prefers a pending permission and reports input waits", () => {
     expect(describeActivity({ status: "working" }, [ev({ type: "permission.requested", tool: "Bash" })]))
       .toBe("waiting for permission: Bash");

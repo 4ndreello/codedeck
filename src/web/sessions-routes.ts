@@ -113,7 +113,9 @@ export function describeActivity(session: Pick<SessionLike, "status" | "lastEven
         return clip(argument ? `${event.tool.name} ${argument}` : event.tool.name);
       }
       case "tool.completed":
-        return clip(`${event.tool.name} ${event.tool.success === false ? "failed" : "done"}`);
+        // Some parsers put the call id in tool.name here, so the call that
+        // matters is the tool.started before it.
+        continue;
       case "file.changed":
         return clip(`${event.change} ${shortPath(event.path)}`);
       case "message":
