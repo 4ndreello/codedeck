@@ -66,6 +66,7 @@ export class Database {
         last_event TEXT,
         pending_message TEXT,
         pending_at TEXT,
+        dismissed_at TEXT,
         effort TEXT,
         fast INTEGER NOT NULL DEFAULT 0,
         sandbox TEXT,
@@ -170,6 +171,7 @@ export class Database {
       ["origin", "TEXT"],
       ["pending_message", "TEXT"],
       ["pending_at", "TEXT"],
+      ["dismissed_at", "TEXT"],
       ["parent_id", "TEXT"],
       ["role", "TEXT"],
     ];

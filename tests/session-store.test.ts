@@ -281,3 +281,44 @@ describe("EventStore.listRecent", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });
+
+describe("SessionStore dismissedAt", () => {
+  function open(dir: string) {
+    const db = new Database(path.join(dir, "test.db"));
+    return { db, store: new SessionStore(db.getHandle()) };
+  }
+
+  function seed(store: SessionStore, id: string, dir: string) {
+    const at = new Date("2026-12-19T10:00:00.000Z");
+    store.create({ id, runId: id, agent: "claude", status: "completed", cwd: dir, createdAt: at, updatedAt: at });
+  }
+
+  it("is undefined on a new session, persists when set and clears with null", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "session-dismiss-"));
+    const { store } = open(dir);
+    seed(store, "s1", dir);
+    expect(store.get("s1")?.dismissedAt).toBeUndefined();
+
+    store.update("s1", { dismissedAt: "2026-12-19T11:00:00.000Z" });
+    expect(store.get("s1")?.dismissedAt).toBe("2026-12-19T11:00:00.000Z");
+
+    store.update("s1", { dismissedAt: null });
+    expect(store.get("s1")?.dismissedAt).toBeUndefined();
+  });
+
+  it("adds the column to a database created before it existed and keeps the rows", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "session-dismiss-"));
+    const first = open(dir);
+    seed(first.store, "old", dir);
+    first.db.getHandle().exec("ALTER TABLE sessions DROP COLUMN dismissed_at");
+    const columns = () => (new DatabaseSync(path.join(dir, "test.db")).prepare("PRAGMA table_info(sessions)").all() as { name: string }[]).map((c) => c.name);
+    expect(columns()).not.toContain("dismissed_at");
+    first.db.close();
+
+    const second = open(dir);
+    expect(columns()).toContain("dismissed_at");
+    expect(second.store.get("old")?.status).toBe("completed");
+    second.store.update("old", { dismissedAt: "2026-12-19T12:00:00.000Z" });
+    expect(second.store.get("old")?.dismissedAt).toBe("2026-12-19T12:00:00.000Z");
+  });
+});

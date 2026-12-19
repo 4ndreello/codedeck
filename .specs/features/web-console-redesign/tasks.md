@@ -242,12 +242,12 @@ T14 → T15 → T16 → T17 → T18
 
 **Done when**:
 
-- [ ] A store opened on a database created before this change gains the column and keeps its rows
-- [ ] `update(id, { dismissedAt })` persists and `get(id)` returns it
-- [ ] `update(id, { dismissedAt: null })` clears it
-- [ ] A new session has `dismissedAt` undefined
-- [ ] Gate check passes: `npx vitest run tests/session-store.test.ts` + `npx tsc --noEmit`
-- [ ] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
+- [x] A store opened on a database created before this change gains the column and keeps its rows
+- [x] `update(id, { dismissedAt })` persists and `get(id)` returns it
+- [x] `update(id, { dismissedAt: null })` clears it
+- [x] A new session has `dismissedAt` undefined
+- [x] Gate check passes: `npx vitest run tests/session-store.test.ts` + `npx tsc --noEmit`
+- [x] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
 
 **Tests**: unit
 **Gate**: quick

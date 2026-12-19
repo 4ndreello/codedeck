@@ -39,6 +39,7 @@ export interface SessionRow {
   role: string | null;
   pending_message: string | null;
   pending_at: string | null;
+  dismissed_at: string | null;
 }
 
 interface UsageLegacyRow {
@@ -107,6 +108,7 @@ function rowToSession(row: SessionRow): Session {
     failure,
     pendingMessage: row.pending_message ?? undefined,
     pendingAt: row.pending_at ?? undefined,
+    dismissedAt: row.dismissed_at ?? undefined,
     logOffset: row.log_offset ?? undefined,
     stderrOffset: row.stderr_offset ?? undefined,
   };
@@ -309,6 +311,7 @@ export class SessionStore {
       origin: patch.origin,
       pending_message: patch.pendingMessage === undefined ? undefined : (patch.pendingMessage ?? null),
       pending_at: patch.pendingAt === undefined ? undefined : (patch.pendingAt ?? null),
+      dismissed_at: patch.dismissedAt === undefined ? undefined : (patch.dismissedAt ?? null),
     };
 
     for (const [col, val] of Object.entries(map)) {
