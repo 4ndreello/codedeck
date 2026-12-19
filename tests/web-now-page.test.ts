@@ -265,6 +265,20 @@ describe("Now page script", () => {
     expect(page.field()!.value).toBe("half an ans");
   });
 
+  it("leaves the rows in place when a poll brings nothing new", async () => {
+    const page = open(snapshot([need({ id: "q", kind: "question" }), need({ id: "f", kind: "failed" })]));
+    await page.settle();
+    const rows = page.rows();
+    page.page.now = snapshot([need({ id: "q", kind: "question" }), need({ id: "f", kind: "failed" })]);
+    await page.poll();
+    expect(page.rows()).toEqual(rows);
+    expect(page.rows()[0]).toBe(rows[0]);
+    page.page.now = snapshot([need({ id: "f", kind: "failed" })]);
+    await page.poll();
+    expect(page.rows()).toHaveLength(1);
+    expect(page.rows()[0]).not.toBe(rows[1]);
+  });
+
   it("puts session text in the page as text, never as markup", async () => {
     const hostile = '<img src=x onerror="alert(1)">';
     const page = open(snapshot([need({ id: "q", kind: "question", name: hostile, detail: hostile, runLabel: hostile, branch: hostile })]));

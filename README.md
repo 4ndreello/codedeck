@@ -113,6 +113,15 @@ Auto-resume is off by default. Set this at `~/.config/codedeck/config.json` and 
 
 ## Web console
 
+`codedeck ui` opens on **Now**, the list of what needs you: a worker that ended on a question, a run that finished with changes to review, a session that failed or was interrupted. Each item is handled on the page:
+
+- **Reply** answers a worker's question; the answer goes to the session as its next turn (`session.send`).
+- **Retry** sends a failed or interrupted session a message to continue from where it stopped.
+- **Stop** stops a running worker. Sessions started with `codedeck open` are shown but not controlled from the page.
+- **Dismiss** takes an item off the list without touching the session.
+
+**Runs** lists every run with its tree of workers, what each one is doing and its last events; a run or a worker has its own link (`/runs?run=<id>&session=<id>`). **Review**, **Usage** and **Setup** sit in the same sidebar. The pages poll the daemon every two seconds and load nothing from another origin; the Inter and JetBrains Mono fonts ship in the package.
+
 The console listens on `127.0.0.1` by default. Set `web.host` in `config.json` to an IPv4 or IPv6 address to bind another interface, such as a Tailscale address:
 
 ```json

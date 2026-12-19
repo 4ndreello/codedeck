@@ -42,7 +42,13 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
       return row(runKey(run), tile("spin", "blue"), runTitle(run), run.active + " of " + run.total + " working", ago(run.updatedAt, data.generatedAt));
     })));
     children.push(h("p", { class: "empty", text: "Showing the last 24 hours" }));
-    listEl.replaceChildren.apply(listEl, children);
+    // Rows are replaced only when what they show changed, so a poll does not
+    // take the keyboard focus or the hover off the row under the user.
+    var listed = JSON.stringify([data.needsYou, data.more, data.running, state.selected, String(data.generatedAt).slice(0, 16)]);
+    if (listed !== state.listed) {
+      state.listed = listed;
+      listEl.replaceChildren.apply(listEl, children);
+    }
     subEl.textContent = state.failed ? "Could not refresh" : data.needsYou.length + data.more + " waiting, " + data.running.length + " running";
   }
 

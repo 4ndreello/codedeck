@@ -240,6 +240,39 @@ describe("Runs page script", () => {
     expect(page.field()).toBe(field);
   });
 
+  it("marks a finished run by what its workers still need, never as done when one failed", async () => {
+    const page = open(snapshot([
+      run("F", [done("orch", { runId: "F", children: [done("bad", { runId: "F", parentId: "orch", status: "failed", need: "failed" }), done("ask", { runId: "F", parentId: "orch", need: "question" })] })]),
+      run("R", [done("r", { runId: "R", need: "review" })]),
+      run("D", [done("d", { runId: "D" })]),
+      run("W", [node({ id: "w", runId: "W", children: [done("wf", { runId: "W", parentId: "w", status: "failed", need: "failed" })] })]),
+    ]));
+    await page.settle();
+    const kinds = Object.fromEntries(["F", "R", "D", "W"].map((id) => [id, page.runRow(id).getAttribute("data-kind")]));
+    expect(kinds).toEqual({ F: "Question", R: "Ready to review", D: "Done", W: "Running" });
+    page.runRow("D").click();
+    await page.settle();
+    expect(page.detail.text).toContain("Done");
+    page.runRow("F").click();
+    await page.settle();
+    expect(page.detail.text).toMatch(/^\s*Question/);
+  });
+
+  it("leaves the rows in place when a poll brings nothing new", async () => {
+    const page = open(TWO_RUNS());
+    await page.settle();
+    const row = page.runRow("A");
+    page.page.sessions = TWO_RUNS();
+    await page.poll();
+    expect(page.runRow("A")).toBe(row);
+    const changed = TWO_RUNS();
+    changed.runs[0].total = 9;
+    page.page.sessions = changed;
+    await page.poll();
+    expect(page.runRow("A")).not.toBe(row);
+    expect(page.runRow("A").text).toContain("of 9 working");
+  });
+
   it("says it could not refresh and keeps the list when a poll fails", async () => {
     const page = open(TWO_RUNS());
     await page.settle();

@@ -64,7 +64,7 @@ const REVIEW_CSS = `
   .cbox textarea { width: 100%; min-height: 64px; background: color-mix(in srgb, var(--text) 6%, transparent);
     border: 1px solid color-mix(in srgb, var(--text) 14%, transparent); border-radius: 8px; color: var(--text);
     padding: 8px 10px; font-size: 12.5px; font-family: inherit; resize: vertical; }
-  .cbox .row { display: flex; gap: 8px; margin-top: 8px; align-items: center; flex-wrap: wrap; }
+  .cbox .cbox-row { display: flex; gap: 8px; margin-top: 8px; align-items: center; flex-wrap: wrap; }
   .cbox button { border: 1px solid color-mix(in srgb, var(--text) 14%, transparent); background: color-mix(in srgb, var(--blue) 25%, transparent); color: var(--text);
     border-radius: 8px; padding: 6px 12px; cursor: pointer; font-family: inherit; font-size: 12px; }
   .cbox button.ghost { background: transparent; }
@@ -375,7 +375,7 @@ function commentRow(file, line, code, deleted, endLine, onClose) {
   var prev = loadDraft(file, line, endLine);
   if (prev && prev.body) ta.value = prev.body;
   var row = document.createElement("div");
-  row.className = "row";
+  row.className = "cbox-row";
   var btnSend = document.createElement("button");
   btnSend.type = "button";
   btnSend.textContent = "Send";

@@ -19,6 +19,13 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     return ("0" + date.getHours()).slice(-2) + ":" + ("0" + date.getMinutes()).slice(-2);
   }
   function findRun(id) { return state.data.runs.filter(function (run) { return run.runId === id; })[0]; }
+  // A finished run shows what its workers still need, so a failed run never reads as done.
+  function runKind(run) {
+    if (run.active > 0) return KINDS.running;
+    var needs = flatten(run.roots).map(function (node) { return node.need; });
+    var worst = ["question", "failed", "interrupted", "review"].filter(function (kind) { return needs.indexOf(kind) >= 0; })[0];
+    return KINDS[worst || "done"];
+  }
   function workerKind(node) {
     if (node.need) return KINDS[node.need];
     return node.active ? KINDS.running : KINDS.done;
@@ -59,11 +66,12 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
 
   function runRow(run) {
     var active = run.active > 0;
+    var kind = runKind(run);
     return h("button", {
-      class: "row", type: "button", "aria-selected": state.run === run.runId ? "true" : "false", "data-run": run.runId,
+      class: "row", type: "button", "aria-selected": state.run === run.runId ? "true" : "false", "data-run": run.runId, "data-kind": kind.label,
       on: { click: function () { choose(run.runId, null); } }
     }, [
-      tile(active ? "spin" : "check", active ? "blue" : "grey"),
+      tile(kind.icon, kind.color),
       h("span", { class: "text" }, [
         h("span", { class: "title", text: runTitle(run) }),
         h("span", { class: "sub", text: active ? run.active + " of " + run.total + " working" : run.total + (run.total === 1 ? " session" : " sessions") })
@@ -89,7 +97,15 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
       state.all = true;
       load();
     } } }, [h("span", { text: "Show older" })])]));
-    listEl.replaceChildren.apply(listEl, children);
+    // Rows are replaced only when what they show changed, so a poll does not
+    // take the keyboard focus or the hover off the row under the user.
+    var listed = JSON.stringify([data.runs.map(function (run) {
+      return [run.runId, run.active, run.total, run.updatedAt, runTitle(run), runKind(run).label];
+    }), state.all, state.run, String(data.generatedAt).slice(0, 16)]);
+    if (listed !== state.listed) {
+      state.listed = listed;
+      listEl.replaceChildren.apply(listEl, children);
+    }
     subEl.textContent = state.failed ? "Could not refresh" : running.length + " running, " + today.length + " finished today";
   }
 
@@ -200,8 +216,9 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     var selected = workers.filter(function (node) { return node.id === state.session; })[0];
     var children = [];
     if (state.missing) children.push(h("p", { class: "notice", text: "That run is no longer listed." }));
-    children.push(h("div", { class: "detail-head" }, [tile(active ? "spin" : "check", active ? "blue" : "grey", true), h("div", {}, [
-      h("div", { class: "kind " + (active ? "blue" : "grey"), text: active ? "Running" : "Done" }),
+    var kind = runKind(run);
+    children.push(h("div", { class: "detail-head" }, [tile(kind.icon, kind.color, true), h("div", {}, [
+      h("div", { class: "kind " + kind.color, text: kind.label }),
       h("h2", { text: runTitle(run) })
     ])]));
     children.push(h("ul", { class: "meta" }, [
