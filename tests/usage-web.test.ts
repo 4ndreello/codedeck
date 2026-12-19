@@ -79,7 +79,7 @@ describe("usage web routes", () => {
     expect(html).toContain('"since":"2026-09-01"');
     expect(html).toContain('"until":"2026-09-22"');
     expect(html).toContain('"by":"repo"');
-    expect(html).toContain('aria-current="page" class="active">Usage</a>');
+    expect(html).toContain('<a href="/usage" aria-current="page">');
   });
 
   it.each([

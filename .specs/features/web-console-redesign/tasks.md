@@ -596,12 +596,12 @@ T14 → T15 → T16 → T17 → T18
 
 **Done when**:
 
-- [ ] `/usage` contains the sidebar with Usage marked current
-- [ ] The page source has no hex color literal
-- [ ] No `renderTopBar` call remains in the file
-- [ ] Filters, grouping and export behave as before (existing usage page test cases pass with only selector updates)
-- [ ] Gate check passes: `npx vitest run tests/usage-page.test.ts` + `npx tsc --noEmit`
-- [ ] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
+- [x] `/usage` contains the sidebar with Usage marked current
+- [x] The page source has no hex color literal
+- [x] No `renderTopBar` call remains in the file
+- [x] Filters, grouping and export behave as before (existing usage page test cases pass with only selector updates)
+- [x] Gate check passes: `npx vitest run tests/usage-page.test.ts` + `npx tsc --noEmit`
+- [x] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
 
 **Tests**: unit
 **Gate**: quick
