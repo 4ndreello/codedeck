@@ -209,16 +209,16 @@ T14 → T15 → T16 → T17 → T18
 
 **Done when**:
 
-- [ ] Sidebar lists Now, Runs, Review, Usage, Setup in that order with hrefs `/`, `/runs`, `/review`, `/usage`, `/setup`
-- [ ] Only the `active` destination carries `aria-current="page"`
-- [ ] New run renders with `aria-disabled="true"`
-- [ ] Script (run in `node:vm` with a fake `fetch`) writes `needsYou` next to Now, `runningRuns` next to Runs and `Daemon running · <detected>/6 harnesses`
-- [ ] A rejected fetch writes `Daemon not reachable`
-- [ ] CSS contains a `max-width: 767px` rule that sets one column
-- [ ] Omitting `list` renders no list column
-- [ ] Output contains no `http://` or `https://` URL
-- [ ] Gate check passes: `npx vitest run tests/web-shell.test.ts` + `npx tsc --noEmit`
-- [ ] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
+- [x] Sidebar lists Now, Runs, Review, Usage, Setup in that order with hrefs `/`, `/runs`, `/review`, `/usage`, `/setup`
+- [x] Only the `active` destination carries `aria-current="page"`
+- [x] New run renders with `aria-disabled="true"`
+- [x] Script (run in `node:vm` with a fake `fetch`) writes `needsYou` next to Now, `runningRuns` next to Runs and `Daemon running · <detected>/6 harnesses`
+- [x] A rejected fetch writes `Daemon not reachable`
+- [x] CSS contains a `max-width: 767px` rule that sets one column
+- [x] Omitting `list` renders no list column
+- [x] Output contains no `http://` or `https://` URL
+- [x] Gate check passes: `npx vitest run tests/web-shell.test.ts` + `npx tsc --noEmit`
+- [x] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
 
 **Tests**: unit
 **Gate**: full
