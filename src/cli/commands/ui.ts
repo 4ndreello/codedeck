@@ -12,8 +12,6 @@ import { createSessionActionRoutes } from "../../web/session-actions-routes.js";
 import { createFontRoutes } from "../../web/font-routes.js";
 import { renderNowPage } from "../../web/now-page.js";
 import { renderRunsPage } from "../../web/runs-page.js";
-import { SHELL_DESTINATIONS } from "../../web/shell.js";
-import type { WebPageLink } from "../../web/brand.js";
 import { launchWebPage } from "../web-launch.js";
 
 export interface UiCommandOptions {
@@ -58,7 +56,6 @@ export function createUiRoutes(dependencies: UiRoutesDependencies = {}): WebRout
     now: dependencies.sessions?.now,
     ...dependencies.now,
   });
-  const pages: WebPageLink[] = SHELL_DESTINATIONS.map((destination) => ({ label: destination.label, path: destination.path }));
   const sessionsRedirect: WebRoute = {
     path: "/sessions",
     kind: "page",
@@ -77,7 +74,7 @@ export function createUiRoutes(dependencies: UiRoutesDependencies = {}): WebRout
     ...createSessionActionRoutes(dependencies.daemonRequest),
     ...createFontRoutes(dependencies.fontDir),
     ...createReviewRoutes().filter((route) => route.path !== "/"),
-    ...createSetupRoutes({ ...dependencies.setup, pages }),
+    ...createSetupRoutes(dependencies.setup),
     ...createUsageRoutes(dependencies.usage ?? { fetchUsageQuery }),
   ];
 }

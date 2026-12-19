@@ -625,14 +625,14 @@ T14 → T15 → T16 → T17 → T18
 
 **Done when**:
 
-- [ ] For each of `/`, `/runs`, `/review`, `/usage`, `/setup`: the response minus the `BRAND_CSS` block matches no `#[0-9a-fA-F]{3,8}` color and no `https?://`
-- [ ] Adding a hex literal to any page makes the test fail (checked once by hand, then reverted)
-- [ ] `renderTopBar` no longer exists
-- [ ] README describes Now, Runs and the actions
-- [ ] `npm run build` passes and `scripts/pty-gate.sh` passes
-- [ ] Smoke: `node dist/cli/index.js ui --no-open` prints a URL; opening it shows the sidebar, Inter loaded from `/assets/fonts/`, and zero requests to another origin
-- [ ] Gate check passes: `npx vitest run tests/web-pages.test.ts` + `npx tsc --noEmit`
-- [ ] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
+- [x] For each of `/`, `/runs`, `/review`, `/usage`, `/setup`: the response minus the `BRAND_CSS` block matches no `#[0-9a-fA-F]{3,8}` color and no `https?://`
+- [x] Adding a hex literal to any page makes the test fail (checked once by hand, then reverted)
+- [ ] `renderTopBar` no longer exists. DEVIATION: no console page calls it any more, but `renderTopBar` and `WebPageLink` stay in `src/web/brand.ts` because the kept `src/web/sessions-page.ts` (see T14) still imports them; they go with that file.
+- [x] README describes Now, Runs and the actions
+- [x] `npm run build` passes and `scripts/pty-gate.sh` passes
+- [x] Smoke: `node dist/cli/index.js ui --no-open` prints a URL; opening it shows the sidebar, Inter loaded from `/assets/fonts/`, and zero requests to another origin
+- [x] Gate check passes: `npx vitest run tests/web-pages.test.ts` + `npx tsc --noEmit`
+- [x] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
 
 **Tests**: unit
 **Gate**: build
