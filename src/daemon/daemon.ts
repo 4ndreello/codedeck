@@ -1377,6 +1377,17 @@ class Daemon {
         return;
       }
 
+      case "session.dismiss": {
+        const p = params as { id: string };
+        const s = this.sessions.get(p?.id);
+        if (!s) { sendSessionNotFound(p?.id); return; }
+        // Keep updated_at: dismissing is not session activity, and the
+        // console orders and windows sessions by it.
+        this.sessions.update(s.id, { dismissedAt: new Date().toISOString(), updatedAt: s.updatedAt });
+        send({ result: { ok: true } });
+        break;
+      }
+
       case "session.diff": {
         const p = params as any;
         const s = this.sessions.get(p.id);
@@ -1721,7 +1732,9 @@ class Daemon {
       early.code = "SERVICE_UNAVAILABLE";
       throw early;
     }
-    this.sessions.setStatus(s.id, "working", { lastEvent: `send: ${message.slice(0, 80)}` });
+    // A new turn puts the session back in play: a later failure or question
+    // must reach the console again.
+    this.sessions.setStatus(s.id, "working", { lastEvent: `send: ${message.slice(0, 80)}`, dismissedAt: null });
     const turnEvent: AgentEvent = {
       type: "turn.started",
       sessionId: s.id,

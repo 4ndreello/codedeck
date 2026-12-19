@@ -135,3 +135,16 @@ Fallback: se `web.ensure` falhar com qualquer outro erro (por exemplo
 `UNKNOWN_METHOD` de um daemon antigo ou `SERVICE_UNAVAILABLE` durante o
 shutdown), ou se o daemon não subir, o comando serve as páginas no próprio
 processo, como antes, e fica rodando até `SIGINT` ou `SIGTERM`.
+
+## Dispensar uma pendência (`session.dismiss`)
+
+```json
+{ "id": "a1", "method": "session.dismiss", "params": { "id": "<session>" } }
+{ "id": "a1", "result": { "ok": true } }
+```
+
+Grava `dismissedAt` (ISO) na sessão. O console web deixa de listar a sessão em
+"Needs you". Chamar de novo é permitido e regrava o horário. O daemon limpa
+`dismissedAt` quando um novo turno começa (`session.send` ou mensagem em fila),
+então uma falha ou pergunta posterior volta a aparecer. Sessão desconhecida
+responde `SESSION_NOT_FOUND`.

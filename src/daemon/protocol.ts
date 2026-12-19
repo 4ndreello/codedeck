@@ -14,6 +14,7 @@ export type RequestMethod =
   | "session.rename"
   | "session.send"
   | "session.stop"
+  | "session.dismiss"
   | "session.logs"
   | "session.diff"
   | "session.subscribe"
@@ -119,6 +120,12 @@ export interface SendSessionRequest {
 
 export interface StopSessionRequest {
   method: "session.stop";
+  params: { id: string };
+}
+
+/** Clears a session from the console's "Needs you" list until its next turn. */
+export interface DismissSessionRequest {
+  method: "session.dismiss";
   params: { id: string };
 }
 

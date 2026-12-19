@@ -148,12 +148,12 @@ export class SessionStore {
         pid_start_time, created_at, updated_at, completed_at,
         usage_input_tokens, usage_output_tokens, usage_cached_tokens, usage_cost,
         last_event, effort, fast, sandbox, dangerously_bypass_approvals_and_sandbox, failure, log_offset, stderr_offset,
-        run_id, origin, pending_message, pending_at, parent_id, role
+        run_id, origin, pending_message, pending_at, parent_id, role, dismissed_at
       ) VALUES (
         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-        ?, ?, ?, ?
+        ?, ?, ?, ?, ?
       )
     `);
     stmt.run(
@@ -191,6 +191,7 @@ export class SessionStore {
       session.pendingAt ?? null,
       session.parentId ?? null,
       session.role ?? null,
+      session.dismissedAt ?? null,
     );
   }
 

@@ -271,14 +271,14 @@ T14 → T15 → T16 → T17 → T18
 
 **Done when**:
 
-- [ ] `session.dismiss` on a known id answers `{ ok: true }` and the row has `dismissedAt` set to an ISO time
-- [ ] `session.dismiss` on an unknown id answers `SESSION_NOT_FOUND`
-- [ ] Calling it twice answers `{ ok: true }` both times
-- [ ] A turn started by `session.send` on a dismissed session leaves `dismissedAt` null
-- [ ] A queued message dispatched on a dismissed session leaves `dismissedAt` null
-- [ ] `docs/protocol.md` lists the method with params and result
-- [ ] Gate check passes: `npx vitest run tests/daemon-dismiss.test.ts` + `npx tsc --noEmit`
-- [ ] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
+- [x] `session.dismiss` on a known id answers `{ ok: true }` and the row has `dismissedAt` set to an ISO time
+- [x] `session.dismiss` on an unknown id answers `SESSION_NOT_FOUND`
+- [x] Calling it twice answers `{ ok: true }` both times
+- [x] A turn started by `session.send` on a dismissed session leaves `dismissedAt` null
+- [x] A queued message dispatched on a dismissed session leaves `dismissedAt` null
+- [x] `docs/protocol.md` lists the method with params and result
+- [x] Gate check passes: `npx vitest run tests/daemon-dismiss.test.ts` + `npx tsc --noEmit`
+- [x] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
 
 **Tests**: unit
 **Gate**: full
