@@ -126,7 +126,7 @@ Design reference: https://claude.ai/artifact/LNfWBtvv7AZF8sLbkh7tZD (artboards N
 7. WHEN a send answers with `queued: true` THEN the system SHALL show "Queued. It runs when the current turn ends." next to the control.
 8. IF `message` is empty or longer than 100000 characters THEN the system SHALL answer `POST /api/sessions/send` with 400 and SHALL NOT call the daemon.
 9. IF `id` is missing or is not a string THEN the system SHALL answer 400 and SHALL NOT call the daemon.
-10. IF the daemon answers with an error THEN the system SHALL answer 409 for `SESSION_BUSY` and `CAPABILITY_NOT_SUPPORTED`, 404 for an unknown session and 502 otherwise, with the daemon's `code` and `message` in the JSON body.
+10. IF the daemon answers with an error THEN the system SHALL answer 409 for `SESSION_BUSY`, `CAPABILITY_NOT_SUPPORTED` and `SESSION_NOT_RUNNING`, 404 for an unknown session, 400 for `INVALID` and 502 otherwise, with the daemon's `code` and `message` in the JSON body.
 11. IF an action request fails THEN the system SHALL show the returned `message` next to the control that sent it and SHALL keep the typed text in the field.
 12. IF a POST arrives without the valid token cookie or with a foreign Origin THEN the system SHALL answer 403 and SHALL NOT call the daemon.
 13. WHILE an action request for a session is in flight the system SHALL disable the action controls of that session.

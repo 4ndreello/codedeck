@@ -340,18 +340,18 @@ T14 → T15 → T16 → T17 → T18
 
 **Done when**:
 
-- [ ] send forwards `{ id, message }` to `session.send` and answers 200 `{ ok: true, queued }` with the daemon's `queued` value (true and false cases)
-- [ ] stop forwards to `session.stop` and answers 200 `{ ok: true }`
-- [ ] dismiss forwards to `session.dismiss` and answers 200 `{ ok: true }`
-- [ ] Empty message, whitespace-only message and a 100001-character message answer 400 and the daemon is not called; 100000 characters is accepted
-- [ ] Missing or non-string `id` answers 400 and the daemon is not called
-- [ ] Malformed JSON answers 400
-- [ ] `SESSION_BUSY` → 409, `CAPABILITY_NOT_SUPPORTED` → 409, `SESSION_NOT_FOUND` → 404, any other code → 502, each with `{ error: { code, message } }`
-- [ ] GET answers 405
-- [ ] Through a real listener: a POST without the cookie answers 403, and with a foreign Origin answers 403, daemon not called
-- [ ] Two concurrent sends are both forwarded and each gets its own daemon answer
-- [ ] Gate check passes: `npx vitest run tests/web-session-actions.test.ts` + `npx tsc --noEmit`
-- [ ] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
+- [x] send forwards `{ id, message }` to `session.send` and answers 200 `{ ok: true, queued }` with the daemon's `queued` value (true and false cases)
+- [x] stop forwards to `session.stop` and answers 200 `{ ok: true }`
+- [x] dismiss forwards to `session.dismiss` and answers 200 `{ ok: true }`
+- [x] Empty message, whitespace-only message and a 100001-character message answer 400 and the daemon is not called; 100000 characters is accepted
+- [x] Missing or non-string `id` answers 400 and the daemon is not called
+- [x] Malformed JSON answers 400
+- [x] `SESSION_BUSY` → 409, `CAPABILITY_NOT_SUPPORTED` → 409, `SESSION_NOT_FOUND` → 404, any other code → 502, each with `{ error: { code, message } }`
+- [x] GET answers 405
+- [x] Through a real listener: a POST without the cookie answers 403, and with a foreign Origin answers 403, daemon not called
+- [x] Two concurrent sends are both forwarded and each gets its own daemon answer
+- [x] Gate check passes: `npx vitest run tests/web-session-actions.test.ts` + `npx tsc --noEmit`
+- [x] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
 
 **Tests**: integration
 **Gate**: quick
