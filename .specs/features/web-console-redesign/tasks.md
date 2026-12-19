@@ -443,13 +443,13 @@ T14 → T15 → T16 → T17 → T18
 
 **Done when**:
 
-- [ ] `?all=1` calls `listSessions` with `all: true`; without it `all: false`
-- [ ] events answers the last 12 events of the id as `{ time, kind, argument }`
-- [ ] events without `id` answers 400; an unknown id answers 404
-- [ ] `need` is `question` for a completed worker whose last assistant message ends in `?`, else the classified kind or null
-- [ ] The tree and activity cases of `tests/sessions-page.test.ts` move to this file and pass
-- [ ] Gate check passes: `npx vitest run tests/web-sessions-routes.test.ts` + `npx tsc --noEmit`
-- [ ] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
+- [x] `?all=1` calls `listSessions` with `all: true`; without it `all: false`
+- [x] events answers the last 12 events of the id as `{ time, kind, argument }`
+- [x] events without `id` answers 400; an unknown id answers 404
+- [x] `need` is `question` for a completed worker whose last assistant message ends in `?`, else the classified kind or null
+- [x] The tree and activity cases of `tests/sessions-page.test.ts` move to this file and pass
+- [x] Gate check passes: `npx vitest run tests/web-sessions-routes.test.ts` + `npx tsc --noEmit`
+- [x] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
 
 **Tests**: unit
 **Gate**: quick

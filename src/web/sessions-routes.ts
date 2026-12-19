@@ -3,6 +3,7 @@ import type { AgentEvent } from "../core/events.js";
 import { isActiveStatus, type Session, type SessionStatus } from "../core/session.js";
 import { IpcClient } from "../daemon/ipc.js";
 import type { WebPageLink } from "./brand.js";
+import type { NeedKind, NowSnapshot } from "./now-routes.js";
 import type { WebRoute } from "./server.js";
 import { renderSessionsPage } from "./sessions-page.js";
 
@@ -29,6 +30,8 @@ export interface SessionNode {
   tokens: number;
   cost: number | null;
   activity: string;
+  /** Why this session waits for the user, when it does. */
+  need: NeedKind | null;
   children: SessionNode[];
 }
 
@@ -49,7 +52,10 @@ export interface SessionsSnapshot {
 }
 
 export interface SessionsRoutesOptions {
-  listSessions?: () => Promise<Session[]>;
+  /** `all` lifts the 24 h window of the default listing. */
+  listSessions?: (all?: boolean) => Promise<Session[]>;
+  /** Source of each session's need kind; omitted, every node has `need: null`. */
+  loadNow?: () => Promise<NowSnapshot>;
   recentEvents?: (id: string) => Promise<AgentEvent[]>;
   now?: () => Date;
   pages?: WebPageLink[];
@@ -135,6 +141,39 @@ export function describeActivity(session: Pick<SessionLike, "status" | "lastEven
   return clip(session.lastEvent ?? (status === "starting" ? "starting" : "working"));
 }
 
+export interface EventLine {
+  time: string;
+  kind: string;
+  argument: string;
+}
+
+/** One event as a line of a worker's history; null for events that add nothing to read. */
+export function describeEvent(event: AgentEvent): EventLine | null {
+  const line = (kind: string, argument = ""): EventLine => ({ time: event.timestamp, kind, argument: clip(argument, 200) });
+  switch (event.type) {
+    case "session.started": return line("started");
+    case "turn.started": return line("turn started", event.prompt ?? "");
+    case "message": return line(event.role === "assistant" ? "reply" : event.role, event.content);
+    case "message.queued": return line("queued", event.prompt);
+    case "tool.started": return line(event.tool.name, toolArgument(event.tool.input));
+    case "file.changed": return line(event.change, shortPath(event.path));
+    case "permission.requested": return line("permission", event.tool ?? "");
+    case "turn.completed": return line("turn done", event.reason ?? "");
+    case "session.completed": return line("completed", event.reason ?? "");
+    case "session.failed": return line("failed", event.failure?.code ? `${event.failure.code}: ${event.error}` : event.error);
+    case "error": return line("error", event.error);
+    default: return null;
+  }
+}
+
+function lastReply(events: readonly AgentEvent[]): string | null {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index];
+    if (event.type === "message" && event.role === "assistant") return event.content;
+  }
+  return null;
+}
+
 function toNode(session: SessionLike, activity: string): SessionNode {
   const usage = session.usage ?? {};
   return {
@@ -157,6 +196,7 @@ function toNode(session: SessionLike, activity: string): SessionNode {
     tokens: (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0),
     cost: typeof usage.cost === "number" ? usage.cost : null,
     activity,
+    need: null,
     children: [],
   };
 }
@@ -274,8 +314,8 @@ export async function loadSessionsSnapshot(options: Required<Pick<SessionsRoutes
   return snapshotFromSessions(await options.listSessions(), options.recentEvents, options.now?.() ?? new Date());
 }
 
-async function ipcListSessions(): Promise<Session[]> {
-  const result = await new IpcClient().request<{ sessions: Session[] }>("session.list", { all: false });
+async function ipcListSessions(all = false): Promise<Session[]> {
+  const result = await new IpcClient().request<{ sessions: Session[] }>("session.list", { all });
   return result.sessions ?? [];
 }
 
@@ -306,13 +346,53 @@ export function createSessionsRoutes(options: SessionsRoutesOptions = {}): WebRo
           return;
         }
         try {
-          writeJson(response, 200, await loadSessionsSnapshot({ listSessions, recentEvents, now: options.now }));
+          const all = new URL(request.url ?? "/", "http://localhost").searchParams.get("all") === "1";
+          const [sessions, needs] = await Promise.all([listSessions(all), needKinds(options.loadNow)]);
+          const snapshot = await snapshotFromSessions(sessions, recentEvents, options.now?.() ?? new Date());
+          for (const node of snapshot.runs.flatMap((run) => flatten(run.roots))) node.need = needs.get(node.id) ?? null;
+          writeJson(response, 200, snapshot);
         } catch (error) {
           writeJson(response, 500, { error: error instanceof Error ? error.message : String(error) });
         }
       },
     },
+    {
+      path: "/api/sessions/events",
+      kind: "api",
+      handler: async (request, response) => {
+        if (request.method !== "GET") {
+          writeJson(response, 405, { error: "method not allowed" });
+          return;
+        }
+        const id = new URL(request.url ?? "/", "http://localhost").searchParams.get("id");
+        if (!id) {
+          writeJson(response, 400, { error: "id is required" });
+          return;
+        }
+        try {
+          const events = await recentEvents(id);
+          writeJson(response, 200, {
+            id,
+            message: lastReply(events),
+            events: events.flatMap((event) => describeEvent(event) ?? []),
+          });
+        } catch (error) {
+          const notFound = (error as { code?: unknown })?.code === "SESSION_NOT_FOUND";
+          writeJson(response, notFound ? 404 : 500, { error: error instanceof Error ? error.message : String(error) });
+        }
+      },
+    },
   ];
+}
+
+/** A failing need lookup leaves every node without a need instead of failing the listing. */
+async function needKinds(loadNow: SessionsRoutesOptions["loadNow"]): Promise<Map<string, NeedKind>> {
+  if (!loadNow) return new Map();
+  try {
+    return new Map((await loadNow()).needsYou.map((item) => [item.id, item.kind]));
+  } catch {
+    return new Map();
+  }
 }
 
 function writeJson(response: ServerResponse, status: number, body: unknown): void {
