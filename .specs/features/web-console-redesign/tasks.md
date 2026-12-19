@@ -375,12 +375,12 @@ T14 → T15 → T16 → T17 → T18
 
 **Done when**:
 
-- [ ] Answers `{ needsYou, runningRuns, harnesses: { detected, total: 6 } }` from injected snapshot and detection
-- [ ] `needsYou` counts items plus `more`
-- [ ] Two requests within 60 s call detection once; a request after 60 s calls it again
-- [ ] A failing snapshot answers 500 with `{ error }`
-- [ ] Gate check passes: `npx vitest run tests/web-shell-routes.test.ts` + `npx tsc --noEmit`
-- [ ] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
+- [x] Answers `{ needsYou, runningRuns, harnesses: { detected, total: 6 } }` from injected snapshot and detection
+- [x] `needsYou` counts items plus `more`
+- [x] Two requests within 60 s call detection once; a request after 60 s calls it again
+- [x] A failing snapshot answers 500 with `{ error }`
+- [x] Gate check passes: `npx vitest run tests/web-shell-routes.test.ts` + `npx tsc --noEmit`
+- [x] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
 
 **Tests**: unit
 **Gate**: quick
