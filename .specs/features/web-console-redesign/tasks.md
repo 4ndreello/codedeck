@@ -150,12 +150,12 @@ T14 → T15 → T16 → T17 → T18
 
 **Done when**:
 
-- [ ] A GET to an `asset` route without the token cookie answers 200
-- [ ] A GET to an `asset` route with a foreign Host answers 403
-- [ ] A POST to an `asset` route answers 405
-- [ ] `page` and `api` routes keep their current guard (existing `tests/web-security.test.ts` and `tests/web-server.test.ts` cases still pass)
-- [ ] Gate check passes: `npx vitest run tests/web-server.test.ts` + `npx tsc --noEmit`
-- [ ] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
+- [x] A GET to an `asset` route without the token cookie answers 200
+- [x] A GET to an `asset` route with a foreign Host answers 403
+- [x] A POST to an `asset` route answers 405
+- [x] `page` and `api` routes keep their current guard (existing `tests/web-security.test.ts` and `tests/web-server.test.ts` cases still pass)
+- [x] Gate check passes: `npx vitest run tests/web-server.test.ts` + `npx tsc --noEmit`
+- [x] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
 
 **Tests**: integration
 **Gate**: quick
