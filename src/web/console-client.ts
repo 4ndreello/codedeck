@@ -29,7 +29,46 @@ function iconEl(name, size) {
   return span;
 }
 function tile(name, color, large) {
-  return h("span", { class: "tile " + color + (large ? " large" : "") }, [iconEl(name, large ? 20 : 16)]);
+  // Every spinner takes its phase from the clock, so a pane rebuilt by a poll
+  // carries on turning where the old one was instead of starting over.
+  var spinning = name === "spin";
+  return h("span", {
+    class: "tile " + color + (large ? " large" : "") + (spinning ? " spin" : ""),
+    style: spinning ? "--spin-at: -" + (Date.now() % 900) + "ms" : null
+  }, [iconEl(name, large ? 20 : 16)]);
+}
+var ENTER_MS = 220;
+// Marks freshly built nodes so they animate in. Used when the selection
+// changes, never on a later poll, so a pane that refreshes does not flicker.
+// A pane rebuilt while it is still coming in (its events just arrived) takes
+// the elapsed time as a negative delay and carries on from where it was.
+function entering(nodes, since) {
+  var elapsed = since ? Date.now() - since : 0;
+  if (elapsed >= ENTER_MS) return nodes;
+  nodes.forEach(function (node) {
+    if (!node) return;
+    node.className = (node.className ? node.className + " " : "") + "enter";
+    if (elapsed > 0) node.setAttribute("style", "animation-delay: -" + elapsed + "ms");
+  });
+  return nodes;
+}
+var shownLines = { id: null, keys: {} };
+// The event list of one session. A line that was not there on the last paint
+// of the same session is marked fresh, so new activity is seen arriving.
+function eventLines(id, lines) {
+  var known = shownLines.id === id ? shownLines.keys : null;
+  var keys = {};
+  var list = h("ul", { class: "lines" }, lines.map(function (line) {
+    var key = line.time + "|" + line.kind + "|" + line.argument;
+    keys[key] = true;
+    var date = new Date(line.time);
+    var clock = ("0" + date.getHours()).slice(-2) + ":" + ("0" + date.getMinutes()).slice(-2);
+    return h("li", { class: known && !known[key] ? "fresh" : null }, [
+      h("span", { class: "when", text: clock }), h("span", { class: "what", text: line.kind }), h("span", { class: "arg", text: line.argument })
+    ]);
+  }));
+  shownLines = { id: id, keys: keys };
+  return list;
 }
 function ago(iso, nowIso) {
   var seconds = Math.max(0, Math.round((Date.parse(nowIso) - Date.parse(iso)) / 1000));

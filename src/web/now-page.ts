@@ -8,7 +8,7 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
   var listEl = document.getElementById("now-list");
   var detailEl = document.getElementById("now-detail");
   var subEl = document.getElementById("now-sub");
-  var state = { data: null, selected: null, events: null, busy: {}, notes: {}, drafts: {}, failed: false, shown: "" };
+  var state = { data: null, selected: null, events: null, busy: {}, notes: {}, drafts: {}, failed: false, shown: "", entered: null, enteredAt: 0 };
 
   function needKey(item) { return "need:" + item.id; }
   function runKey(run) { return "run:" + run.runId; }
@@ -46,8 +46,9 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     // take the keyboard focus or the hover off the row under the user.
     var listed = JSON.stringify([data.needsYou, data.more, data.running, state.selected, String(data.generatedAt).slice(0, 16)]);
     if (listed !== state.listed) {
+      var first = !state.listed;
       state.listed = listed;
-      listEl.replaceChildren.apply(listEl, children);
+      listEl.replaceChildren.apply(listEl, first ? entering(children) : children);
     }
     subEl.textContent = state.failed ? "Could not refresh" : data.needsYou.length + data.more + " waiting, " + data.running.length + " running";
   }
@@ -111,7 +112,7 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     if (item.canAct && (item.kind === "failed" || item.kind === "interrupted")) {
       buttons.push(h("button", { class: "btn primary", type: "button", disabled: busy, on: { click: function () {
         send(item, ${JSON.stringify(RETRY_MESSAGE)}, "Retrying.");
-      } } }, [iconEl("spin"), h("span", { text: "Retry" })]));
+      } } }, [iconEl("retry"), h("span", { text: "Retry" })]));
     }
     buttons.push(h("button", { class: "btn", type: "button", disabled: busy, on: { click: function () {
       act(item.id, "/api/sessions/dismiss", { id: item.id }, function () {});
@@ -121,13 +122,9 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     children.push(note(item.id));
     var events = state.events && state.events.id === item.id ? state.events.events : null;
     children.push(h("h3", { class: "section-label", text: "Last events" }));
-    if (!events) children.push(h("p", { class: "notice", text: "Loading events" }));
+    if (!events) children.push(h("p", { class: "notice loading", text: "Loading events" }));
     else if (!events.length) children.push(h("p", { class: "notice", text: "No events yet." }));
-    else children.push(h("ul", { class: "lines" }, events.map(function (line) {
-      var date = new Date(line.time);
-      var clock = ("0" + date.getHours()).slice(-2) + ":" + ("0" + date.getMinutes()).slice(-2);
-      return h("li", {}, [h("span", { class: "when", text: clock }), h("span", { class: "what", text: line.kind }), h("span", { class: "arg", text: line.argument })]);
-    })));
+    else children.push(eventLines(item.id, events));
     return children;
   }
 
@@ -197,7 +194,16 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     if (signature === state.shown) return;
     state.shown = signature;
     if (!chosen) detailEl.replaceChildren(h("p", { class: "empty", text: "Nothing selected." }));
-    else detailEl.replaceChildren.apply(detailEl, chosen.children(chosen.value).filter(Boolean));
+    else {
+      // The pane animates in when another item is chosen, never on a poll.
+      var built = chosen.children(chosen.value);
+      if (state.entered !== state.selected) {
+        state.entered = state.selected;
+        state.enteredAt = Date.now();
+      }
+      entering(built, state.enteredAt);
+      detailEl.replaceChildren.apply(detailEl, built.filter(Boolean));
+    }
   }
 
   function render() {

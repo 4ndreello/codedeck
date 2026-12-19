@@ -10,7 +10,7 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
   var query = new URLSearchParams(location.search);
   var state = {
     data: null, all: false, run: query.get("run"), session: query.get("session"), missing: false,
-    events: null, busy: {}, notes: {}, drafts: {}, failed: false, shown: ""
+    events: null, busy: {}, notes: {}, drafts: {}, failed: false, shown: "", entered: "", enteredAt: 0, enterFrom: 0, workerAt: 0
   };
 
   function sameDay(a, b) { return new Date(a).toDateString() === new Date(b).toDateString(); }
@@ -103,8 +103,9 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
       return [run.runId, run.active, run.total, run.updatedAt, runTitle(run), runKind(run).label];
     }), state.all, state.run, String(data.generatedAt).slice(0, 16)]);
     if (listed !== state.listed) {
+      var first = !state.listed;
       state.listed = listed;
-      listEl.replaceChildren.apply(listEl, children);
+      listEl.replaceChildren.apply(listEl, first ? entering(children) : children);
     }
     subEl.textContent = state.failed ? "Could not refresh" : running.length + " running, " + today.length + " finished today";
   }
@@ -190,7 +191,7 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     if (canAct && (node.need === "failed" || node.need === "interrupted")) {
       buttons.push(h("button", { class: "btn primary", type: "button", disabled: busy, on: { click: function () {
         send(node, ${JSON.stringify(RETRY_MESSAGE)}, "Retrying.");
-      } } }, [iconEl("spin"), h("span", { text: "Retry" })]));
+      } } }, [iconEl("retry"), h("span", { text: "Retry" })]));
     }
     if (canAct && node.active) {
       buttons.push(h("button", { class: "btn danger", type: "button", disabled: busy, on: { click: function () {
@@ -200,11 +201,9 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     if (buttons.length) children.push(h("div", { class: "actions" }, buttons));
     children.push(note(node.id));
     children.push(h("h3", { class: "section-label", text: "Last events" }));
-    if (!events) children.push(h("p", { class: "notice", text: "Loading events" }));
+    if (!events) children.push(h("p", { class: "notice loading", text: "Loading events" }));
     else if (!events.events.length) children.push(h("p", { class: "notice", text: "No events yet." }));
-    else children.push(h("ul", { class: "lines" }, events.events.map(function (line) {
-      return h("li", {}, [h("span", { class: "when", text: clock(line.time) }), h("span", { class: "what", text: line.kind }), h("span", { class: "arg", text: line.argument })]);
-    })));
+    else children.push(eventLines(node.id, events.events));
     return children;
   }
 
@@ -229,6 +228,7 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     ]));
     children.push(h("h3", { class: "section-label", text: "Workers" }));
     children.push(h("div", { class: "rows", "data-tree": "1" }, tree(run, run.roots, 0)));
+    state.workerAt = children.length;
     if (selected) children = children.concat(workerDetail(selected));
     return children;
   }
@@ -246,7 +246,19 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     if (signature === state.shown && run) return;
     state.shown = signature;
     if (!run) detailEl.replaceChildren(h("p", { class: "empty", text: "No run selected." }));
-    else detailEl.replaceChildren.apply(detailEl, runDetail(run).filter(Boolean));
+    else {
+      // A new run brings the whole pane in; another worker of the same run
+      // brings in only the worker part. A poll brings in nothing.
+      var built = runDetail(run);
+      var entered = state.run + "|" + state.session;
+      if (entered !== state.entered) {
+        state.enterFrom = state.entered.split("|")[0] === state.run ? state.workerAt : 0;
+        state.enteredAt = Date.now();
+        state.entered = entered;
+      }
+      entering(built.slice(state.enterFrom), state.enteredAt);
+      detailEl.replaceChildren.apply(detailEl, built.filter(Boolean));
+    }
   }
 
   function render() {

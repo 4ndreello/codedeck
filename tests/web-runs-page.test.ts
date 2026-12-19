@@ -359,6 +359,57 @@ describe("Runs page script", () => {
     expect(line.children.map((child) => child.text)).toEqual([clock, "Read", "x.ts"]);
   });
 
+  it("marks a working tile as spinning, in step with the clock, and no other", async () => {
+    const page = open(TWO_RUNS());
+    await page.settle();
+    const spinning = page.runRow("A").find((element) => element.className.includes("tile"))!;
+    expect(spinning.className).toBe("tile blue spin");
+    expect(spinning.getAttribute("style")).toMatch(/^--spin-at: -\d+ms$/);
+    const still = page.runRow("B").find((element) => element.className.includes("tile"))!;
+    expect(still.className).not.toContain("spin");
+    expect(still.getAttribute("style")).toBeNull();
+  });
+
+  it("brings the pane in when a run is chosen and leaves it still on a poll", async () => {
+    const page = open(TWO_RUNS(), { events: { orch: { message: null, events: [{ time: NOW, kind: "Read", argument: "a.ts" }] } } });
+    await page.settle();
+    expect(page.detail.children.every((child) => child.className.includes("enter"))).toBe(true);
+    page.page.sessions = snapshot([run("A", [node({ id: "orch", role: "orchestrator", activity: "Edit y.ts" })])]);
+    await new Promise((resolve) => setTimeout(resolve, 260));
+    await page.poll();
+    expect(page.detail.text).toContain("Edit y.ts");
+    expect(page.detail.children.some((child) => child.className.includes("enter"))).toBe(false);
+  });
+
+  it("brings in only the worker part when another worker of the same run is chosen", async () => {
+    const page = open(TWO_RUNS());
+    await page.settle();
+    page.workerRow("w1").click();
+    await page.settle();
+    const entered = page.detail.children.map((child) => child.className.includes("enter"));
+    expect(entered[0]).toBe(false);
+    expect(entered.indexOf(true)).toBeGreaterThan(0);
+    expect(entered.slice(entered.indexOf(true)).every(Boolean)).toBe(true);
+  });
+
+  it("marks as fresh only an event that arrived after the first paint", async () => {
+    const events = { w1: { message: null, events: [{ time: NOW, kind: "Read", argument: "a.ts" }] } };
+    const page = open(TWO_RUNS(), { search: "?run=A&session=w1", events });
+    await page.settle();
+    const lines = () => page.detail.findAll((element) => element.tagName === "li" && element.children.length === 3);
+    expect(lines().map((line) => line.className)).toEqual([""]);
+    events.w1.events.push({ time: NOW, kind: "Edit", argument: "b.ts" });
+    await page.poll();
+    expect(lines().map((line) => line.className)).toEqual(["", "fresh"]);
+  });
+
+  it("draws Retry with its own icon, not the spinner", async () => {
+    const page = open(snapshot([run("A", [done("w1", { status: "failed", need: "failed" })])]));
+    await page.settle();
+    const retry = page.button("Retry")!;
+    expect(retry.children[0].innerHTML).toContain("M21 3v5h-5");
+  });
+
   it("says it could not refresh and keeps the list when a poll fails", async () => {
     const page = open(TWO_RUNS());
     await page.settle();
