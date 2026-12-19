@@ -473,18 +473,18 @@ T14 → T15 → T16 → T17 → T18
 
 **Done when**:
 
-- [ ] Runs are grouped `Running` then `Finished today`, newest first inside a group
-- [ ] Selecting a run shows title, branch, worker count, start, elapsed, cost and the worker tree by `parentId`
-- [ ] Selecting a worker shows role, harness, model, effort, tokens, cost and its events
-- [ ] A worker with `need: "question"` shows its last message and an answer field above the events
-- [ ] `?run=A&session=B` selects run A and worker B on load
-- [ ] Changing the selection calls `history.replaceState` with the new `run` and `session` and does not reload
-- [ ] A refresh keeps run and worker selected while they exist
-- [ ] An unknown `run` selects the first run and shows `That run is no longer listed.`
-- [ ] `Show older` refetches with `?all=1` and adds runs finished before today
-- [ ] Stop on a worker posts to `/api/sessions/stop`; `origin: "open"` shows no Stop
-- [ ] Gate check passes: `npx vitest run tests/web-runs-page.test.ts` + `npx tsc --noEmit`
-- [ ] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
+- [x] Runs are grouped `Running` then `Finished today`, newest first inside a group
+- [x] Selecting a run shows title, branch, worker count, start, elapsed, cost and the worker tree by `parentId`
+- [x] Selecting a worker shows role, harness, model, effort, tokens, cost and its events
+- [x] A worker with `need: "question"` shows its last message and an answer field above the events
+- [x] `?run=A&session=B` selects run A and worker B on load
+- [x] Changing the selection calls `history.replaceState` with the new `run` and `session` and does not reload
+- [x] A refresh keeps run and worker selected while they exist
+- [x] An unknown `run` selects the first run and shows `That run is no longer listed.`
+- [x] `Show older` refetches with `?all=1` and adds runs finished before today
+- [x] Stop on a worker posts to `/api/sessions/stop`; `origin: "open"` shows no Stop
+- [x] Gate check passes: `npx vitest run tests/web-runs-page.test.ts` + `npx tsc --noEmit`
+- [x] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
 
 **Tests**: unit
 **Gate**: full

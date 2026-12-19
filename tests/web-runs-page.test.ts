@@ -1,0 +1,251 @@
+import { describe, expect, it } from "vitest";
+import { RUNS_PAGE_SCRIPT, renderRunsPage } from "../src/web/runs-page.js";
+import type { SessionNode, SessionRun, SessionsSnapshot } from "../src/web/sessions-routes.js";
+import { FakeElement, jsonResponse, runPageScript, type FakeResponse } from "./helpers/page-script.js";
+
+const NOW = "2026-12-19T15:00:00.000Z";
+
+function node(overrides: Partial<SessionNode> & { id: string }): SessionNode {
+  return {
+    runId: "A", parentId: null, origin: "run", role: "general", name: overrides.id, agent: "claude", model: "sonnet", effort: "high",
+    status: "working", active: true, path: "/repo/app", branch: "feat/x", createdAt: "2026-12-19T14:00:00.000Z", updatedAt: NOW,
+    completedAt: null, tokens: 12345, cost: 0.5, activity: "Read x.ts", need: null, children: [], ...overrides,
+  };
+}
+
+function run(runId: string, roots: SessionNode[], updatedAt = "2026-12-19T14:30:00.000Z"): SessionRun {
+  const all = roots.flatMap(function walk(item): SessionNode[] { return [item, ...item.children.flatMap(walk)]; });
+  return { runId, directory: null, active: all.filter((item) => item.active).length, total: all.length, updatedAt, roots };
+}
+
+function snapshot(runs: SessionRun[]): SessionsSnapshot {
+  return { generatedAt: NOW, active: runs.reduce((sum, item) => sum + item.active, 0), runs };
+}
+
+const done = (id: string, extra: Partial<SessionNode> = {}) => node({ id, status: "completed", active: false, activity: "session completed", ...extra });
+
+interface Options {
+  search?: string;
+  older?: SessionsSnapshot;
+  events?: Record<string, { message: string | null; events: { time: string; kind: string; argument: string }[] }>;
+  post?: (url: string, body: any) => FakeResponse;
+}
+
+function open(initial: SessionsSnapshot | Error, options: Options = {}) {
+  const gets: string[] = [];
+  const posts: { url: string; body: any }[] = [];
+  const page = { sessions: initial as SessionsSnapshot | Error };
+  const result = runPageScript(RUNS_PAGE_SCRIPT, {
+    selectors: ["#runs-list", "#runs-detail", "#runs-sub"],
+    search: options.search,
+    fetch: async (url, init) => {
+      if (init?.method === "POST") {
+        const body = JSON.parse(init.body ?? "{}");
+        posts.push({ url, body });
+        return options.post ? options.post(url, body) : jsonResponse({ ok: true, queued: false });
+      }
+      gets.push(url);
+      if (url.startsWith("/api/sessions/events")) {
+        const id = new URLSearchParams(url.slice(url.indexOf("?"))).get("id")!;
+        return jsonResponse({ id, ...(options.events?.[id] ?? { message: null, events: [] }) });
+      }
+      if (url === "/api/sessions?all=1") return jsonResponse(options.older ?? page.sessions);
+      if (page.sessions instanceof Error) throw page.sessions;
+      return jsonResponse(page.sessions);
+    },
+  });
+  const list = result.elements.get("#runs-list")!;
+  const detail = result.elements.get("#runs-detail")!;
+  const history = result.context.history as { replaced: string[] };
+  return {
+    ...result, page, gets, posts, list, detail, history,
+    sub: result.elements.get("#runs-sub")!,
+    runRow: (id: string) => list.find((element) => element.getAttribute("data-run") === id)!,
+    workerRow: (id: string) => detail.find((element) => element.getAttribute("data-session") === id)!,
+    selectedRun: () => list.find((element) => element.getAttribute("aria-selected") === "true")?.getAttribute("data-run"),
+    selectedWorker: () => detail.find((element) => element.getAttribute("data-session") !== null && element.getAttribute("aria-selected") === "true")?.getAttribute("data-session"),
+    button: (label: string) => detail.find((element) => element.tagName === "button" && element.getAttribute("data-session") === null && element.text.includes(label)),
+    field: () => detail.find((element) => element.tagName === "textarea"),
+    poll: async () => { result.timers[0].fn(); await result.settle(); },
+  };
+}
+
+function type(field: FakeElement, text: string) {
+  field.value = text;
+  for (const listener of field.listeners.get("input") ?? []) listener({ target: field });
+}
+
+const TWO_RUNS = () => snapshot([
+  run("A", [node({ id: "orch", role: "orchestrator", children: [node({ id: "w1", parentId: "orch", children: [node({ id: "w1a", parentId: "w1" })] }), done("w2", { parentId: "orch" })] })]),
+  run("B", [done("solo", { runId: "B" })], "2026-12-19T13:00:00.000Z"),
+]);
+
+describe("renderRunsPage", () => {
+  it("renders inside the shell with Runs marked current", () => {
+    const html = renderRunsPage();
+    expect(html).toContain('<a href="/runs" aria-current="page">');
+    expect(html).toContain('id="runs-list"');
+    expect(html).toContain('id="runs-detail"');
+  });
+});
+
+describe("Runs page script", () => {
+  it("groups runs as Running then Finished today, in the order the API gives", async () => {
+    const page = open(snapshot([
+      run("A", [node({ id: "a" })]),
+      run("B", [done("b", { runId: "B" })], "2026-12-19T13:00:00.000Z"),
+      run("C", [done("c", { runId: "C" })], "2026-12-19T12:00:00.000Z"),
+      run("Y", [done("y", { runId: "Y" })], "2026-12-18T12:00:00.000Z"),
+    ]));
+    await page.settle();
+    expect(page.list.text).toMatch(/Running.*\ba\b.*Finished today.*\bb\b.*\bc\b/s);
+    expect(page.list.find((element) => element.getAttribute("data-run") === "Y")).toBeUndefined();
+    expect(page.sub.textContent).toBe("1 running, 2 finished today");
+    expect(page.timers.map((timer) => timer.ms)).toEqual([2000]);
+  });
+
+  it("shows the selected run with its figures and its worker tree by parent", async () => {
+    const page = open(TWO_RUNS());
+    await page.settle();
+    expect(page.selectedRun()).toBe("A");
+    const text = page.detail.text;
+    for (const part of ["Running", "orch", "feat/x", "4 workers", "Started ", "1h", "$2.00"]) expect(text).toContain(part);
+    const tree = page.detail.find((element) => element.getAttribute("data-tree") === "1")!;
+    expect(tree.children.map((row) => [row.getAttribute("data-session"), row.getAttribute("style")])).toEqual([
+      ["orch", "padding-left: 12px"], ["w1", "padding-left: 32px"], ["w1a", "padding-left: 52px"], ["w2", "padding-left: 32px"],
+    ]);
+  });
+
+  it("shows the selected worker's role, harness, model, effort, tokens, cost and events", async () => {
+    const page = open(TWO_RUNS(), { events: { w1: { message: null, events: [{ time: NOW, kind: "Read", argument: "…/src/web/x.ts" }, { time: NOW, kind: "reply", argument: "Done." }] } } });
+    await page.settle();
+    page.workerRow("w1").click();
+    await page.settle();
+    expect(page.selectedWorker()).toBe("w1");
+    expect(page.gets).toContain("/api/sessions/events?id=w1");
+    const after = page.detail.text.slice(page.detail.text.lastIndexOf("w2"));
+    for (const part of ["general", "claude", "sonnet", "high", "12,345 tokens", "$0.50", "Last events", "Read", "…/src/web/x.ts", "reply", "Done."]) {
+      expect(after).toContain(part);
+    }
+  });
+
+  it("shows the last message and an answer field for a worker that asked a question", async () => {
+    const asking = snapshot([run("A", [node({ id: "orch", children: [done("w1", { parentId: "orch", need: "question" })] })])]);
+    const page = open(asking, { search: "?run=A&session=w1", events: { w1: { message: "Keep the Map view?", events: [{ time: NOW, kind: "reply", argument: "Keep the Map view?" }] } } });
+    await page.settle();
+    const text = page.detail.text;
+    expect(text.indexOf("Keep the Map view?")).toBeLessThan(text.indexOf("Last events"));
+    type(page.field()!, "Keep it.");
+    page.button("Reply")!.click();
+    await page.settle();
+    expect(page.posts).toEqual([{ url: "/api/sessions/send", body: { id: "w1", message: "Keep it." } }]);
+  });
+
+  it("selects the run and the worker named in the query string", async () => {
+    const page = open(TWO_RUNS(), { search: "?run=A&session=w2" });
+    await page.settle();
+    expect(page.selectedRun()).toBe("A");
+    expect(page.selectedWorker()).toBe("w2");
+    expect(page.gets).toContain("/api/sessions/events?id=w2");
+  });
+
+  it("writes the selection to the query string without reloading", async () => {
+    const page = open(TWO_RUNS());
+    await page.settle();
+    page.workerRow("w1").click();
+    await page.settle();
+    page.runRow("B").click();
+    await page.settle();
+    expect(page.history.replaced).toEqual(["/runs?run=A&session=w1", "/runs?run=B&session=solo"]);
+    expect(page.selectedRun()).toBe("B");
+  });
+
+  it("keeps the run and worker selected across a refresh", async () => {
+    const page = open(TWO_RUNS(), { search: "?run=A&session=w1" });
+    await page.settle();
+    page.page.sessions = TWO_RUNS();
+    await page.poll();
+    expect(page.selectedRun()).toBe("A");
+    expect(page.selectedWorker()).toBe("w1");
+  });
+
+  it("selects the first run and says so when the run in the query is not listed", async () => {
+    const page = open(TWO_RUNS(), { search: "?run=gone&session=x" });
+    await page.settle();
+    expect(page.selectedRun()).toBe("A");
+    expect(page.detail.text).toContain("That run is no longer listed.");
+  });
+
+  it("does not say a run is missing when none was asked for", async () => {
+    const page = open(TWO_RUNS());
+    await page.settle();
+    expect(page.detail.text).not.toContain("That run is no longer listed.");
+  });
+
+  it("adds runs finished before today when Show older is pressed", async () => {
+    const older = snapshot([...TWO_RUNS().runs, run("Y", [done("yesterday", { runId: "Y" })], "2026-12-18T12:00:00.000Z")]);
+    const page = open(TWO_RUNS(), { older });
+    await page.settle();
+    expect(page.list.text).not.toContain("yesterday");
+    page.list.find((element) => element.getAttribute("data-older") === "1")!.click();
+    await page.settle();
+    expect(page.gets).toContain("/api/sessions?all=1");
+    expect(page.list.text).toMatch(/Older.*yesterday/s);
+    expect(page.list.find((element) => element.getAttribute("data-older") === "1")).toBeUndefined();
+  });
+
+  it("stops an active worker through /api/sessions/stop", async () => {
+    const page = open(TWO_RUNS(), { search: "?run=A&session=w1" });
+    await page.settle();
+    page.button("Stop")!.click();
+    await page.settle();
+    expect(page.posts).toEqual([{ url: "/api/sessions/stop", body: { id: "w1" } }]);
+  });
+
+  it("offers no Stop on a finished worker or on an interactive session", async () => {
+    const page = open(snapshot([run("A", [node({ id: "head", origin: "open", children: [done("w2", { parentId: "head" })] })])]));
+    await page.settle();
+    expect(page.selectedWorker()).toBe("head");
+    expect(page.button("Stop")).toBeUndefined();
+    page.workerRow("w2").click();
+    await page.settle();
+    expect(page.button("Stop")).toBeUndefined();
+  });
+
+  it("retries a failed worker with the fixed message", async () => {
+    const failed = snapshot([run("A", [done("w1", { status: "failed", need: "failed" })])]);
+    const page = open(failed);
+    await page.settle();
+    page.button("Retry")!.click();
+    await page.settle();
+    expect(page.posts).toEqual([{ url: "/api/sessions/send", body: { id: "w1", message: "Continue from where you stopped." } }]);
+  });
+
+  it("shows the daemon's message when an action fails", async () => {
+    const page = open(TWO_RUNS(), { search: "?run=A&session=w1", post: () => jsonResponse({ error: { code: "SESSION_BUSY", message: "Session w1 is busy" } }, 409) });
+    await page.settle();
+    page.button("Stop")!.click();
+    await page.settle();
+    expect(page.detail.text).toContain("Session w1 is busy");
+  });
+
+  it("keeps the answer field in place while the user types and a poll arrives", async () => {
+    const asking = () => snapshot([run("A", [node({ id: "orch", activity: `step ${Math.random()}`, children: [done("w1", { parentId: "orch", need: "question" })] })])]);
+    const page = open(asking(), { search: "?run=A&session=w1" });
+    await page.settle();
+    const field = page.field()!;
+    type(field, "half an ans");
+    page.page.sessions = asking();
+    await page.poll();
+    expect(page.field()).toBe(field);
+  });
+
+  it("says it could not refresh and keeps the list when a poll fails", async () => {
+    const page = open(TWO_RUNS());
+    await page.settle();
+    page.page.sessions = new Error("down");
+    await page.poll();
+    expect(page.sub.textContent).toBe("Could not refresh");
+    expect(page.runRow("A")).toBeDefined();
+  });
+});
