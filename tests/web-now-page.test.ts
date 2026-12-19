@@ -33,7 +33,7 @@ function snapshot(needsYou: NeedItem[], running: SessionRun[] = [], more = 0): N
 
 interface Posted { url: string; body: any }
 
-function open(initial: NowSnapshot | Error, options: { post?: (posted: Posted) => FakeResponse | Promise<FakeResponse>; confirm?: (message: string) => boolean; events?: Record<string, { time: string; kind: string; argument: string }[]> } = {}) {
+function open(initial: NowSnapshot | Error, options: { post?: (posted: Posted) => FakeResponse | Promise<FakeResponse>; confirm?: (message: string) => boolean; events?: Record<string, { time: string; kind: string; argument: string }[]>; holdEvents?: (id: string) => Promise<FakeResponse> | undefined } = {}) {
   const posts: Posted[] = [];
   const gets: string[] = [];
   const page = { now: initial as NowSnapshot | Error };
@@ -49,7 +49,7 @@ function open(initial: NowSnapshot | Error, options: { post?: (posted: Posted) =
       gets.push(url);
       if (url.startsWith("/api/sessions/events")) {
         const id = new URLSearchParams(url.slice(url.indexOf("?"))).get("id")!;
-        return jsonResponse({ id, message: null, events: options.events?.[id] ?? [] });
+        return options.holdEvents?.(id) ?? jsonResponse({ id, message: null, events: options.events?.[id] ?? [] });
       }
       if (page.now instanceof Error) throw page.now;
       return jsonResponse(page.now);
@@ -300,6 +300,54 @@ describe("Now page script", () => {
     expect(page.gets).toContain("/api/sessions/events?id=f");
     expect(page.detail.text).toMatch(/Last events.*Bash.*npm test/s);
     expect(page.detail.text).not.toContain("board.ts");
+  });
+
+  it("never shows one item's events under another, even when its answer arrives late", async () => {
+    let release: (response: FakeResponse) => void = () => {};
+    let held = false;
+    const page = open(snapshot([need({ id: "q", kind: "question" }), need({ id: "f", kind: "failed" })]), {
+      events: { f: [{ time: "2026-12-19T11:50:00.000Z", kind: "Bash", argument: "npm test" }] },
+      holdEvents: (id) => {
+        if (id !== "q" || held) return undefined;
+        held = true;
+        return new Promise((resolve) => { release = resolve; });
+      },
+    });
+    await page.settle();
+    expect(page.detail.text).toContain("Loading events");
+    page.rows()[1].click();
+    await page.settle();
+    expect(page.detail.text).toMatch(/Last events.*Bash.*npm test/s);
+    release(jsonResponse({ id: "q", message: null, events: [{ time: "2026-12-19T11:57:00.000Z", kind: "Read", argument: "late.ts" }] }));
+    await page.settle();
+    expect(page.selectedKey()).toBe("need:f");
+    expect(page.detail.text).toContain("npm test");
+    expect(page.detail.text).not.toContain("late.ts");
+    page.rows()[0].click();
+    expect(page.detail.text).not.toContain("npm test");
+  });
+
+  it("shows each event with the time it happened", async () => {
+    const time = "2026-12-19T11:57:00.000Z";
+    const page = open(snapshot([need({ id: "q", kind: "question" })]), { events: { q: [{ time, kind: "Read", argument: "x.ts" }] } });
+    await page.settle();
+    const date = new Date(time);
+    const clock = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+    const line = page.detail.find((element) => element.tagName === "li" && element.text.includes("x.ts"))!;
+    expect(line.children.map((child) => child.text)).toEqual([clock, "Read", "x.ts"]);
+  });
+
+  it("disables Retry while its request is in flight", async () => {
+    let release: (response: FakeResponse) => void = () => {};
+    const page = open(snapshot([need({ id: "f", kind: "failed" })]), { post: () => new Promise((resolve) => { release = resolve; }) });
+    await page.settle();
+    page.button("Retry")!.click();
+    await page.settle();
+    expect(page.button("Retry")!.disabled).toBe(true);
+    expect(page.button("Dismiss")!.disabled).toBe(true);
+    release(jsonResponse({ ok: true, queued: false }));
+    await page.settle();
+    expect(page.button("Dismiss")!.disabled).toBe(false);
   });
 
   it("says so when the selected item has no events", async () => {

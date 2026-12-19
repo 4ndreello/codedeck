@@ -216,9 +216,12 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     if (!chosen || chosen.children !== needDetail) return Promise.resolve();
     var id = chosen.id;
     return getJson("/api/sessions/events?id=" + encodeURIComponent(id)).then(function (body) {
+      // An answer for an item the user already left is dropped.
+      if (state.selected !== "need:" + id) return;
       state.events = { id: id, events: body.events || [] };
       renderDetail();
     }).catch(function () {
+      if (state.selected !== "need:" + id) return;
       if (!state.events || state.events.id !== id) state.events = { id: id, events: [] };
       renderDetail();
     });

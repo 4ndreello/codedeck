@@ -300,6 +300,32 @@ describe("Runs page script", () => {
     expect(page.detail.text).toContain("Stopped.");
   });
 
+  it("disables Reply and the answer field while the reply is in flight", async () => {
+    let release: (response: FakeResponse) => void = () => {};
+    const page = open(snapshot([run("A", [done("w1", { need: "question" })])]), { post: () => new Promise((resolve) => { release = resolve; }) });
+    await page.settle();
+    type(page.field()!, "Keep it.");
+    page.button("Reply")!.click();
+    await page.settle();
+    expect(page.button("Reply")!.disabled).toBe(true);
+    expect(page.field()!.disabled).toBe(true);
+    release(jsonResponse({ ok: true, queued: false }));
+    await page.settle();
+    expect(page.detail.text).toContain("Sent.");
+  });
+
+  it("disables Retry while the retry is in flight", async () => {
+    let release: (response: FakeResponse) => void = () => {};
+    const page = open(snapshot([run("A", [done("w1", { status: "failed", need: "failed" })])]), { post: () => new Promise((resolve) => { release = resolve; }) });
+    await page.settle();
+    page.button("Retry")!.click();
+    await page.settle();
+    expect(page.button("Retry")!.disabled).toBe(true);
+    release(jsonResponse({ ok: true, queued: false }));
+    await page.settle();
+    expect(page.detail.text).toContain("Retrying.");
+  });
+
   it("keeps the typed answer and shows the message when the reply fails", async () => {
     const asking = snapshot([run("A", [done("w1", { need: "question" })])]);
     const page = open(asking, { post: () => jsonResponse({ error: { code: "SESSION_BUSY", message: "Session w1 is busy" } }, 409) });
