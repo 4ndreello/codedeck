@@ -122,11 +122,11 @@ T14 → T15 → T16 → T17 → T18
 
 **Done when**:
 
-- [ ] `icon()` returns an `<svg>` with `viewBox="0 0 24 24"`, `stroke-width="1.75"`, `stroke="currentColor"`, `aria-hidden="true"`
-- [ ] Names exist for: inbox, layers, review, chart, sliders, question, alert, spin, check, stop, branch, clock, coin, file, cpu, box, msg, plus, flow, terminal, eye, shield
-- [ ] An unknown name is a TypeScript error (`IconName` union)
-- [ ] Gate check passes: `npx vitest run tests/web-icons.test.ts` + `npx tsc --noEmit`
-- [ ] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
+- [x] `icon()` returns an `<svg>` with `viewBox="0 0 24 24"`, `stroke-width="1.75"`, `stroke="currentColor"`, `aria-hidden="true"`
+- [x] Names exist for: inbox, layers, review, chart, sliders, question, alert, spin, check, stop, branch, clock, coin, file, cpu, box, msg, plus, flow, terminal, eye, shield
+- [x] An unknown name is a TypeScript error (`IconName` union)
+- [x] Gate check passes: `npx vitest run tests/web-icons.test.ts` + `npx tsc --noEmit`
+- [x] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
 
 **Tests**: unit
 **Gate**: quick
