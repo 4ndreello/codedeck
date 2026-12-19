@@ -567,12 +567,12 @@ T14 → T15 → T16 → T17 → T18
 
 **Done when**:
 
-- [ ] `/setup` contains the sidebar with Setup marked current
-- [ ] The page source has no hex color literal
-- [ ] No `renderTopBar` call remains in the file
-- [ ] State, dry-run and apply behave as before (existing setup page test cases pass with only selector updates)
-- [ ] Gate check passes: `npx vitest run tests/setup-page.test.ts` + `npx tsc --noEmit`
-- [ ] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
+- [x] `/setup` contains the sidebar with Setup marked current
+- [x] The page source has no hex color literal
+- [x] No `renderTopBar` call remains in the file
+- [x] State, dry-run and apply behave as before (existing setup page test cases pass with only selector updates)
+- [x] Gate check passes: `npx vitest run tests/setup-page.test.ts` + `npx tsc --noEmit`
+- [x] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
 
 **Tests**: unit
 **Gate**: quick

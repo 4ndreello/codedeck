@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { REASONING_EFFORTS } from "../src/core/driver.js";
@@ -197,12 +198,23 @@ describe("setup page markup", () => {
     expect(SETUP_PAGE).not.toContain("confirm(");
   });
 
-  it("keeps the standalone topbar pointing at setup only", () => {
+  it("renders inside the console shell with Setup marked current", () => {
     expect(SETUP_PAGE).toContain('href="data:image/svg+xml,');
-    expect(SETUP_PAGE).toContain('aria-current="page" class="active">Setup</a>');
-    expect(SETUP_PAGE).toContain('href="/setup" aria-label="CodeDeck home"');
-    expect(SETUP_PAGE).not.toContain('href="/review"');
-    expect(SETUP_PAGE).not.toContain('href="/usage"');
+    expect([...SETUP_PAGE.matchAll(/<a href="([^"]+)" aria-current="page">/g)].map((match) => match[1])).toEqual(["/setup"]);
+    for (const path of ["/", "/runs", "/review", "/usage"]) expect(SETUP_PAGE).toContain(`<a href="${path}">`);
+    expect(SETUP_PAGE).not.toContain('class="topbar"');
+    expect(SETUP_PAGE.match(/<main\b/g)).toHaveLength(1);
+  });
+
+  it("declares no color of its own and no top bar", () => {
+    const source = readFileSync(new URL("../src/web/setup-page.ts", import.meta.url), "utf8");
+    expect(source.match(/#[0-9a-fA-F]{3,8}\b|rgba?\(/g)).toBeNull();
+    expect(source).not.toContain("renderTopBar");
+  });
+
+  it("keeps its type size off the shared sidebar", () => {
+    expect(SETUP_PAGE).not.toMatch(/[}\n]body\{font-size/);
+    expect(SETUP_PAGE).toContain(".setup-root{font-size:13px");
   });
 });
 
@@ -641,7 +653,7 @@ describe("setup page inline behavior", () => {
     ["with refresh=1", "?refresh=1", ["/api/setup/state", "/api/setup/catalog", "POST /api/setup/catalog/refresh"]],
     ["without refresh", "", ["/api/setup/state", "/api/setup/catalog"]],
   ])("refreshes the catalog once after the initial load only %s", async (_label, search, expected) => {
-    const script = SETUP_PAGE.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+    const script = [...SETUP_PAGE.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)?.[1];
     const { calls, context } = pageContext(search);
 
     runInNewContext(script!, context);
@@ -652,7 +664,7 @@ describe("setup page inline behavior", () => {
   });
 
   it("runs the injected functions in a clean VM with only browser adapters stubbed", async () => {
-    const script = SETUP_PAGE.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+    const script = [...SETUP_PAGE.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)?.[1];
     expect(script).toBeDefined();
     const { calls, context } = pageContext("");
 
