@@ -330,7 +330,7 @@ describe("review page script", () => {
 describe("review page in the console shell", () => {
   it("renders the sidebar with Review marked current", () => {
     expect(REVIEW_PAGE).toContain('<a href="/review" aria-current="page">');
-    expect([...REVIEW_PAGE.matchAll(/aria-current="page"/g)]).toHaveLength(1);
+    expect([...REVIEW_PAGE.matchAll(/<a href="([^"]+)" aria-current="page">/g)].map((match) => match[1])).toEqual(["/review"]);
     expect(REVIEW_PAGE).not.toContain('class="topbar"');
   });
 
@@ -344,6 +344,6 @@ describe("review page in the console shell", () => {
   it("speaks English", () => {
     expect(REVIEW_PAGE).toContain("Review changes");
     expect(REVIEW_PAGE).toContain("Copy all (");
-    expect(REVIEW_PAGE).not.toMatch(/Copiar|carregando|coment[áa]rio|arquivo/i);
+    expect(REVIEW_PAGE).not.toMatch(/Copiar|Enviar|Editar|Excluir|Limpar|carregando|coment[áa]rio|arquivo|truncado|arraste/i);
   });
 });

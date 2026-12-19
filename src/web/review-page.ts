@@ -378,12 +378,12 @@ function commentRow(file, line, code, deleted, endLine, onClose) {
   row.className = "row";
   var btnSend = document.createElement("button");
   btnSend.type = "button";
-  btnSend.textContent = "Enviar";
+  btnSend.textContent = "Send";
   btnSend.title = "saves and collapses; Copy all at the top exports everything";
   var btnClear = document.createElement("button");
   btnClear.type = "button";
   btnClear.className = "ghost";
-  btnClear.textContent = "Limpar";
+  btnClear.textContent = "Clear";
   var ok = document.createElement("span");
   ok.className = "ok";
   btnSend.addEventListener("click", function () {
@@ -462,13 +462,13 @@ function renderThread(d) {
   trow.className = "trow";
   var bCopy = document.createElement("button");
   bCopy.type = "button";
-  bCopy.textContent = "Copiar";
+  bCopy.textContent = "Copy";
   bCopy.addEventListener("click", function () {
     copyText(formatComment({ file: d.file, line: d.line, endLine: d.endLine, code: d.code, body: d.body, deleted: d.deleted }), "comment copied");
   });
   var bEdit = document.createElement("button");
   bEdit.type = "button";
-  bEdit.textContent = "Editar";
+  bEdit.textContent = "Edit";
   bEdit.addEventListener("click", function () {
     tr.remove();
     var ed = commentRow(d.file, d.line, d.code, d.deleted, d.endLine, null);
@@ -478,7 +478,7 @@ function renderThread(d) {
   });
   var bDel = document.createElement("button");
   bDel.type = "button";
-  bDel.textContent = "Excluir";
+  bDel.textContent = "Delete";
   bDel.addEventListener("click", function () {
     saveDraft(d.file, d.line, null, d.endLine);
     refreshCounts();
@@ -499,11 +499,11 @@ function render(data) {
   main.innerHTML = "";
   fileList.innerHTML = "";
   var files = data.files || [];
-  meta.innerHTML = "ref <b>" + esc(data.ref || "HEAD") + "</b> · <b>" + files.length + "</b> arquivos" +
-    (data.truncated ? " · <b>truncado</b>" : "") +
+  meta.innerHTML = "ref <b>" + esc(data.ref || "HEAD") + "</b> · <b>" + files.length + "</b> files" +
+    (data.truncated ? " · <b>truncated</b>" : "") +
     (data.base ? " · " + esc(String(data.base).slice(0, 8)) : "");
   if (!files.length) {
-    main.innerHTML = '<div id="empty">Nada para revisar — working tree limpo contra ' + esc(data.ref || "HEAD") + ".</div>";
+    main.innerHTML = '<div id="empty">Nothing to review: the working tree is clean against ' + esc(data.ref || "HEAD") + ".</div>";
     refreshCounts();
     return;
   }
@@ -582,7 +582,7 @@ function render(data) {
         tdG.className = "no" + (pm ? "" : ln.type === "add" ? " new" : ln.type === "del" ? " old" : "");
         var showNo = showNew != null ? showNew : ln.oldNo;
         tdG.textContent = showNo != null ? String(showNo) : "";
-        tdG.title = "arraste para selecionar · clique comenta a linha" + (pm && ln.oldNo !== showNo ? " · era " + ln.oldNo + " no ref" : "");
+        tdG.title = "drag to select · click comments on the line" + (pm && ln.oldNo !== showNo ? " · was " + ln.oldNo + " in the ref" : "");
         var tdC = document.createElement("td");
         tdC.className = "code";
         if (pm) tdC.innerHTML = mergeWords(ln.text, showCode, lang);
