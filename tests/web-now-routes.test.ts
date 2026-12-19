@@ -91,6 +91,23 @@ describe("lastAssistantMessage", () => {
 });
 
 describe("now snapshot", () => {
+  it("describes a failure in words, never as a code followed by a bare colon", async () => {
+    const { load } = loader({
+      sessions: [
+        session({ id: "i", status: "interrupted", failure: { code: "SHUTDOWN", blame: "infra", retryable: true } }),
+        session({ id: "f", status: "failed", failure: { code: "HARNESS_CRASH", blame: "harness", retryable: true } }),
+        session({ id: "g", status: "failed", lastEvent: "exit 1", failure: { code: "HARNESS_CRASH", blame: "harness", retryable: true } }),
+      ],
+      events: {},
+      diffs: {},
+    });
+    const details = Object.fromEntries((await load()).needsYou.map((item) => [item.id, item.detail]));
+    expect(details.i).toBe("The daemon shut down while this session was running.");
+    expect(details.f).not.toMatch(/:\s*$/);
+    expect(details.f).toContain("HARNESS_CRASH");
+    expect(details.g).toContain("exit 1");
+  });
+
   it("lists each kind with its fields", async () => {
     const { load } = loader({
       sessions: [

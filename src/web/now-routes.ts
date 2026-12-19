@@ -98,7 +98,9 @@ function detailOf(kind: NeedKind, session: Session, facts: SessionFacts | undefi
   if (kind === "review" && facts?.lastAssistantMessage != null) {
     return `${facts.changedFiles} ${facts.changedFiles === 1 ? "file" : "files"} changed`;
   }
-  return describeActivity(session, []);
+  if (kind === "interrupted" && session.failure?.code === "SHUTDOWN") return "The daemon shut down while this session was running.";
+  // A failure with nothing after its code would otherwise end in a bare colon.
+  return describeActivity(session, []).replace(/:\s*$/, "");
 }
 
 export function buildNowSnapshot(
