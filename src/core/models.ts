@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { AgentId } from "./session.js";
 import { REASONING_EFFORTS } from "./driver.js";
-import type { AgentDriver, DriverRegistry, ReasoningEffort } from "./driver.js";
+import type { AgentDriver, AgentInstallation, DriverRegistry, ReasoningEffort } from "./driver.js";
 import { getPaths } from "../config/paths.js";
 
 export interface ModelCost {
@@ -42,6 +42,9 @@ export interface HarnessModels {
 export interface ListModelsOptions {
   refresh?: boolean;
   signal?: AbortSignal;     // Enables cancellation on CLI Ctrl+C or IPC timeout
+  // A detection the caller already ran. Each detect() spawns the harness for
+  // its version, so listModels reuses this one instead of probing again.
+  install?: AgentInstallation;
 }
 
 export const CACHE_TTL_MS = 4 * 60 * 60 * 1000; // 4 hours
@@ -83,7 +86,7 @@ export async function discoverHarnessModels(
   driver: AgentDriver,
   options?: ListModelsOptions,
 ): Promise<HarnessModels> {
-  let install: { installed: boolean; error?: string };
+  let install: AgentInstallation;
   try {
     install = await driver.detect();
   } catch (e) {
@@ -116,7 +119,7 @@ export async function discoverHarnessModels(
   }
 
   try {
-    const providers = await driver.listModels(options);
+    const providers = await driver.listModels({ ...options, install });
     return {
       agent: driver.id,
       available: true,

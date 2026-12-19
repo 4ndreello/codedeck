@@ -127,8 +127,8 @@ export class CodexDriver extends SessionDriver {
     return { installed: true, path: res.path, version: res.version, authenticated, details: "codex exec --json" };
   }
 
-  async listModels(_options?: ListModelsOptions): Promise<ProviderModels[]> {
-    const install = await this.detect();
+  async listModels(options?: ListModelsOptions): Promise<ProviderModels[]> {
+    const install = options?.install ?? (await this.detect());
     if (!install.installed || !install.path) return [];
 
     try {

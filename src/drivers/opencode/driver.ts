@@ -113,7 +113,7 @@ export class OpencodeDriver extends SessionDriver {
   }
 
   async listModels(options?: ListModelsOptions): Promise<ProviderModels[]> {
-    const install = await this.detect();
+    const install = options?.install ?? (await this.detect());
     if (!install.installed || !install.path) return [];
 
     try {

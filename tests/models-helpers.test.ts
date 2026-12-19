@@ -97,6 +97,28 @@ describe("discoverHarnessModels error isolation", () => {
     expect(res.providers).toEqual([]);
   });
 
+  it("hands its detection to listModels so the harness is probed once", async () => {
+    const { discoverHarnessModels } = await import("../src/core/models.js");
+    const install = { installed: true, path: "/usr/bin/codex" };
+    let detections = 0;
+    let received: unknown;
+    const driver: any = {
+      id: "codex",
+      detect: () => {
+        detections += 1;
+        return Promise.resolve(install);
+      },
+      listModels: (options: any) => {
+        received = options?.install;
+        return Promise.resolve([]);
+      },
+    };
+
+    await discoverHarnessModels(driver, { refresh: true });
+    expect(detections).toBe(1);
+    expect(received).toBe(install);
+  });
+
   it("isolates crash in driver.listModels()", async () => {
     const { discoverHarnessModels } = await import("../src/core/models.js");
     const failingDriver: any = {
