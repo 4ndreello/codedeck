@@ -179,13 +179,13 @@ T14 → T15 → T16 → T17 → T18
 
 **Done when**:
 
-- [ ] File names are read from the installed packages, and the `@font-face` URLs written in T1 match them
-- [ ] Each font route answers `content-type: font/woff2` and `cache-control: public, max-age=31536000, immutable`
-- [ ] A file missing on disk answers 404 without throwing
-- [ ] `npm run build` leaves the woff2 files under `dist/web/fonts`
-- [ ] The route list is fixed at creation; no request path reaches the filesystem
-- [ ] Gate check passes: `npx vitest run tests/web-fonts.test.ts` + `npx tsc --noEmit`
-- [ ] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
+- [x] File names are read from the installed packages, and the `@font-face` URLs written in T1 match them
+- [x] Each font route answers `content-type: font/woff2` and `cache-control: public, max-age=31536000, immutable`
+- [x] A file missing on disk answers 404 without throwing
+- [x] `npm run build` leaves the woff2 files under `dist/web/fonts`
+- [x] The route list is fixed at creation; no request path reaches the filesystem
+- [x] Gate check passes: `npx vitest run tests/web-fonts.test.ts` + `npx tsc --noEmit`
+- [x] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
 
 **Tests**: integration
 **Gate**: quick
