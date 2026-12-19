@@ -8,7 +8,7 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
   var listEl = document.getElementById("now-list");
   var detailEl = document.getElementById("now-detail");
   var subEl = document.getElementById("now-sub");
-  var state = { data: null, selected: null, busy: {}, notes: {}, drafts: {}, failed: false, shown: "" };
+  var state = { data: null, selected: null, events: null, busy: {}, notes: {}, drafts: {}, failed: false, shown: "" };
 
   function needKey(item) { return "need:" + item.id; }
   function runKey(run) { return "run:" + run.runId; }
@@ -23,7 +23,7 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
   function row(key, tileEl, title, sub, figure) {
     return h("button", {
       class: "row", type: "button", "aria-selected": state.selected === key ? "true" : "false", "data-key": key,
-      on: { click: function () { state.selected = key; render(); } }
+      on: { click: function () { state.selected = key; render(); loadEvents(); } }
     }, [tileEl, h("span", { class: "text" }, [h("span", { class: "title", text: title }), h("span", { class: "sub", text: sub })]), h("span", { class: "figure", text: figure })]);
   }
 
@@ -98,7 +98,10 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     if (item.canAct && item.kind === "question") {
       children.push(h("textarea", {
         class: "field", "aria-label": "Your answer", placeholder: "Answer the worker", value: state.drafts[item.id] || "", disabled: busy,
-        on: { input: function (event) { state.drafts[item.id] = event.target.value; } }
+        on: { input: function (event) {
+          state.drafts[item.id] = event.target.value;
+          state.shown = signatureOf(selection());
+        } }
       }));
       buttons.push(h("button", { class: "btn primary", type: "button", disabled: busy, on: { click: function () {
         var text = (state.drafts[item.id] || "").trim();
@@ -116,6 +119,15 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     children.push(h("div", { class: "actions" }, buttons));
     if (!item.canAct) children.push(h("p", { class: "notice", text: "Interactive session: answer it in its terminal." }));
     children.push(note(item.id));
+    var events = state.events && state.events.id === item.id ? state.events.events : null;
+    children.push(h("h3", { class: "section-label", text: "Last events" }));
+    if (!events) children.push(h("p", { class: "notice", text: "Loading events" }));
+    else if (!events.length) children.push(h("p", { class: "notice", text: "No events yet." }));
+    else children.push(h("ul", { class: "lines" }, events.map(function (line) {
+      var date = new Date(line.time);
+      var clock = ("0" + date.getHours()).slice(-2) + ":" + ("0" + date.getMinutes()).slice(-2);
+      return h("li", {}, [h("span", { class: "when", text: clock }), h("span", { class: "what", text: line.kind }), h("span", { class: "arg", text: line.argument })]);
+    })));
     return children;
   }
 
@@ -170,11 +182,18 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     return null;
   }
 
+  // The detail is rebuilt only when what it shows changed, so a poll does not
+  // reset the answer being typed. Nor do fresh events while a draft is open;
+  // they show once it is sent or cleared.
+  function signatureOf(chosen) {
+    if (!chosen) return "";
+    var events = !state.drafts[chosen.id] && state.events && state.events.id === chosen.id ? state.events.events : null;
+    return JSON.stringify([state.selected, chosen.value, !!state.busy[chosen.id], state.notes[chosen.id] || null, events]);
+  }
+
   function renderDetail() {
     var chosen = selection();
-    // The detail is rebuilt only when what it shows changed, so a poll does not
-    // reset the answer being typed.
-    var signature = chosen ? JSON.stringify([state.selected, chosen.value, !!state.busy[chosen.id], state.notes[chosen.id] || null]) : "";
+    var signature = signatureOf(chosen);
     if (signature === state.shown) return;
     state.shown = signature;
     if (!chosen) detailEl.replaceChildren(h("p", { class: "empty", text: "Nothing selected." }));
@@ -191,11 +210,26 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     renderDetail();
   }
 
+  // The last events of the selected item, read again on every poll.
+  function loadEvents() {
+    var chosen = state.data ? selection() : null;
+    if (!chosen || chosen.children !== needDetail) return Promise.resolve();
+    var id = chosen.id;
+    return getJson("/api/sessions/events?id=" + encodeURIComponent(id)).then(function (body) {
+      state.events = { id: id, events: body.events || [] };
+      renderDetail();
+    }).catch(function () {
+      if (!state.events || state.events.id !== id) state.events = { id: id, events: [] };
+      renderDetail();
+    });
+  }
+
   function load() {
     return getJson("/api/now").then(function (data) {
       state.data = data;
       state.failed = false;
       render();
+      return loadEvents();
     }).catch(function () {
       state.failed = true;
       render();

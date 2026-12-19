@@ -33,8 +33,9 @@ function snapshot(needsYou: NeedItem[], running: SessionRun[] = [], more = 0): N
 
 interface Posted { url: string; body: any }
 
-function open(initial: NowSnapshot | Error, options: { post?: (posted: Posted) => FakeResponse | Promise<FakeResponse>; confirm?: (message: string) => boolean } = {}) {
+function open(initial: NowSnapshot | Error, options: { post?: (posted: Posted) => FakeResponse | Promise<FakeResponse>; confirm?: (message: string) => boolean; events?: Record<string, { time: string; kind: string; argument: string }[]> } = {}) {
   const posts: Posted[] = [];
+  const gets: string[] = [];
   const page = { now: initial as NowSnapshot | Error };
   const run = runPageScript(NOW_PAGE_SCRIPT, {
     selectors: ["#now-list", "#now-detail", "#now-sub"],
@@ -45,6 +46,11 @@ function open(initial: NowSnapshot | Error, options: { post?: (posted: Posted) =
         posts.push(posted);
         return options.post ? options.post(posted) : jsonResponse({ ok: true, queued: false });
       }
+      gets.push(url);
+      if (url.startsWith("/api/sessions/events")) {
+        const id = new URLSearchParams(url.slice(url.indexOf("?"))).get("id")!;
+        return jsonResponse({ id, message: null, events: options.events?.[id] ?? [] });
+      }
       if (page.now instanceof Error) throw page.now;
       return jsonResponse(page.now);
     },
@@ -52,7 +58,7 @@ function open(initial: NowSnapshot | Error, options: { post?: (posted: Posted) =
   const list = run.elements.get("#now-list")!;
   const detail = run.elements.get("#now-detail")!;
   return {
-    ...run, page, posts, list, detail,
+    ...run, page, posts, gets, list, detail,
     sub: run.elements.get("#now-sub")!,
     rows: () => list.findAll((element) => element.className === "row"),
     selectedKey: () => list.find((element) => element.getAttribute("aria-selected") === "true")?.getAttribute("data-key"),
@@ -207,6 +213,18 @@ describe("Now page script", () => {
     expect(page.button("Dismiss")!.disabled).toBe(false);
   });
 
+  it("disables Stop run while its requests are in flight", async () => {
+    let release: (response: FakeResponse) => void = () => {};
+    const workers = [node({ id: "root", children: [node({ id: "w1" })] })];
+    const page = open(snapshot([], [run(workers)]), { confirm: () => true, post: () => new Promise((resolve) => { release = resolve; }) });
+    await page.settle();
+    page.button("Stop run")!.click();
+    await page.settle();
+    expect(page.button("Stop run")!.disabled).toBe(true);
+    release(jsonResponse({ ok: true }));
+    await page.settle();
+  });
+
   it("renders no Reply, Retry or Stop for an interactive session", async () => {
     const page = open(snapshot(
       [need({ id: "q", kind: "question", canAct: false }), need({ id: "f", kind: "failed", canAct: false })],
@@ -263,6 +281,31 @@ describe("Now page script", () => {
     await page.poll();
     expect(page.field()).toBe(field);
     expect(page.field()!.value).toBe("half an ans");
+  });
+
+  it("shows the last events of the selected item, and of the next one when the selection moves", async () => {
+    const page = open(snapshot([need({ id: "q", kind: "question" }), need({ id: "f", kind: "failed" })]), {
+      events: {
+        q: [{ time: "2026-12-19T11:57:00.000Z", kind: "Read", argument: "…/src/board.ts" }, { time: "2026-12-19T11:58:00.000Z", kind: "reply", argument: "Keep the Map view?" }],
+        f: [{ time: "2026-12-19T11:50:00.000Z", kind: "Bash", argument: "npm test" }],
+      },
+    });
+    await page.settle();
+    expect(page.gets).toContain("/api/sessions/events?id=q");
+    const text = page.detail.text;
+    expect(text).toMatch(/Last events.*Read.*…\/src\/board\.ts.*reply.*Keep the Map view\?/s);
+    expect(text).not.toContain("npm test");
+    page.rows()[1].click();
+    await page.settle();
+    expect(page.gets).toContain("/api/sessions/events?id=f");
+    expect(page.detail.text).toMatch(/Last events.*Bash.*npm test/s);
+    expect(page.detail.text).not.toContain("board.ts");
+  });
+
+  it("says so when the selected item has no events", async () => {
+    const page = open(snapshot([need({ id: "q", kind: "question" })]));
+    await page.settle();
+    expect(page.detail.text).toMatch(/Last events.*No events yet\./s);
   });
 
   it("leaves the rows in place when a poll brings nothing new", async () => {
