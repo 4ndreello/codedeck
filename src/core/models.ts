@@ -222,6 +222,9 @@ export interface BatchModelsResult {
   source: "cache" | "network" | "stale-cache" | "none";
   ageMs: number | null;
   discoveryError?: string;
+  // Harnesses whose discovery failed while others succeeded. Their entry in
+  // `models`, when there is one, comes from the cache and may be out of date.
+  stale?: AgentId[];
   cacheWriteFailed: boolean;
 }
 
@@ -237,24 +240,14 @@ function cacheAge(cachedAt: string | undefined, now: number): CacheAge {
   return { ageMs: age, fresh: age < CACHE_TTL_MS };
 }
 
-function uniqueHarnesses(models: HarnessModels[], agents: readonly AgentId[]): HarnessModels[] {
-  const byAgent = new Map<AgentId, HarnessModels>();
-  for (const model of models) {
-    if (agents.includes(model.agent) && !byAgent.has(model.agent)) byAgent.set(model.agent, model);
-  }
-  return agents.flatMap((agent) => {
-    const model = byAgent.get(agent);
-    return model === undefined ? [] : [model];
-  });
-}
-
 function maxAge(entries: Array<{ age: CacheAge }>): number | null {
   if (entries.length === 0) return null;
   return Math.max(...entries.map((entry) => entry.age.ageMs));
 }
 
-// Covers the slowest driver budget: omp spends up to 10 s on `models refresh`
-// and 12 s on `models --json`. Discovery returns as soon as every harness answers.
+// Per harness. Covers the slowest driver budget: omp spends up to 10 s on
+// `models refresh` and 12 s on `models --json`. Discovery returns as soon as
+// every harness answers.
 export const CATALOG_DISCOVERY_TIMEOUT_MS = 25_000;
 
 async function discoverWithTimeout(
@@ -279,7 +272,7 @@ async function discoverWithTimeout(
 
 /**
  * Batch-only catalog access. It never writes the cache unless discovery was
- * explicitly allowed and returned a complete result for the requested agents.
+ * explicitly allowed, and then only the harnesses that answered are written.
  */
 export async function getBatchModels(
   registry: DriverRegistry,
@@ -326,7 +319,6 @@ export async function getBatchModels(
         };
   }
 
-  const controller = new AbortController();
   const timeoutMs = options.timeoutMs ?? CATALOG_DISCOVERY_TIMEOUT_MS;
   const discover = options.discover ?? ((selected: DriverRegistry, request: BatchDiscoveryRequest) =>
     discoverAllModels(selected, {
@@ -334,64 +326,83 @@ export async function getBatchModels(
       refresh: request.refresh,
       signal: request.signal,
     }));
-  let discovered: HarnessModels[] | undefined;
-  let discoveryError: string | undefined;
-  try {
-    options.onDiscoveryStart?.();
-    discovered = await discoverWithTimeout(
-      registry,
-      { agents: requested, refresh: true, signal: controller.signal, timeoutMs },
-      discover,
-    );
-    const unique = uniqueHarnesses(discovered, requested);
-    const hasMissing = unique.length !== requested.length;
-    const hasFailedCatalog = unique.some((model) => model.available && model.error);
-    if (hasMissing || hasFailedCatalog) {
-      discoveryError = hasMissing
-        ? "model discovery returned an incomplete catalog"
-        : unique.find((model) => model.available && model.error)?.error ?? "model discovery failed";
-    } else {
-      const merged = (disk ?? [])
-        .filter((model) => !requested.includes(model.agent))
-        .concat(unique);
-      let cacheWriteFailed = false;
+  options.onDiscoveryStart?.();
+
+  // One discovery and one timeout per harness, so a harness that fails or
+  // hangs costs only its own entry and the others still reach the cache.
+  const outcomes = await Promise.all(
+    requested.map(async (agent): Promise<{ agent: AgentId; model?: HarnessModels; error?: string }> => {
+      const controller = new AbortController();
       try {
-        const saved = (options.saveCache ?? saveDiskModelsCache)(merged);
-        cacheWriteFailed = saved === false;
-      } catch {
-        cacheWriteFailed = true;
+        const found = await discoverWithTimeout(
+          registry,
+          { agents: [agent], refresh: true, signal: controller.signal, timeoutMs },
+          discover,
+        );
+        const model = found.find((candidate) => candidate.agent === agent);
+        if (model === undefined) return { agent, error: "model discovery returned an incomplete catalog" };
+        if (model.available && model.error) return { agent, error: model.error };
+        return { agent, model };
+      } catch (error) {
+        return { agent, error: error instanceof Error ? error.message : String(error) };
+      } finally {
+        controller.abort();
       }
-      return {
-        models: unique,
-        status: "fresh",
-        source: "network",
-        ageMs: 0,
-        cacheWriteFailed,
-      };
+    }),
+  );
+
+  const discovered = outcomes.flatMap((outcome) => (outcome.model === undefined ? [] : [outcome.model]));
+  const failed = outcomes.filter((outcome) => outcome.model === undefined);
+  const discoveryError = failed.length === 0
+    ? undefined
+    : failed.length === requested.length && new Set(failed.map((outcome) => outcome.error)).size === 1
+      ? failed[0]!.error
+      : failed.map((outcome) => `${outcome.agent}: ${outcome.error}`).join("; ");
+
+  let cacheWriteFailed = false;
+  if (discovered.length > 0) {
+    const refreshed = new Set(discovered.map((model) => model.agent));
+    const merged = (disk ?? []).filter((model) => !refreshed.has(model.agent)).concat(discovered);
+    try {
+      cacheWriteFailed = (options.saveCache ?? saveDiskModelsCache)(merged) === false;
+    } catch {
+      cacheWriteFailed = true;
     }
-  } catch (error) {
-    controller.abort();
-    discoveryError = error instanceof Error ? error.message : String(error);
   }
 
-  controller.abort();
-  const fallback = cached.filter((entry) => !refresh || !entry.age.fresh);
-  if (fallback.length === requested.length) {
+  if (failed.length === 0) {
+    return { models: discovered, status: "fresh", source: "network", ageMs: 0, cacheWriteFailed };
+  }
+
+  // A harness whose discovery failed keeps its cached entry. After an explicit
+  // refresh an entry still inside the TTL is dropped rather than passed off as
+  // the answer to that refresh.
+  const fallback = cached.filter(
+    (entry) => failed.some((outcome) => outcome.agent === entry.model.agent) && (!refresh || !entry.age.fresh),
+  );
+
+  if (discovered.length > 0) {
+    const byAgent = new Map<AgentId, HarnessModels>(
+      [...discovered, ...fallback.map((entry) => entry.model)].map((model) => [model.agent, model]),
+    );
     return {
-      models: fallback.map((entry) => entry.model),
-      status: "offline",
-      source: "stale-cache",
-      ageMs: maxAge(fallback),
-      ...(discoveryError === undefined ? {} : { discoveryError }),
-      cacheWriteFailed: false,
+      models: requested.flatMap((agent) => byAgent.get(agent) ?? []),
+      status: "fresh",
+      source: "network",
+      ageMs: 0,
+      stale: failed.map((outcome) => outcome.agent),
+      discoveryError,
+      cacheWriteFailed,
     };
   }
+
+  const complete = fallback.length === requested.length;
   return {
     models: fallback.map((entry) => entry.model),
-    status: "unavailable",
-    source: "none",
-    ageMs: null,
-    ...(discoveryError === undefined ? {} : { discoveryError }),
+    status: complete ? "offline" : "unavailable",
+    source: complete ? "stale-cache" : "none",
+    ageMs: complete ? maxAge(fallback) : null,
+    discoveryError,
     cacheWriteFailed: false,
   };
 }

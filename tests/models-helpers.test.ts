@@ -1,4 +1,7 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, beforeEach, describe, it, expect } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { extractCleanJson } from "../src/drivers/helpers.js";
 import { findClosestModel, levenshtein } from "../src/core/models.js";
 
@@ -169,3 +172,97 @@ describe("discoverHarnessModels error isolation", () => {
   });
 });
 
+
+describe("getBatchModels partial discovery", () => {
+  const originalDir = process.env.CODEDECK_DIR;
+  let dir: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), "codedeck-models-"));
+    process.env.CODEDECK_DIR = dir;
+  });
+
+  afterEach(() => {
+    if (originalDir === undefined) delete process.env.CODEDECK_DIR;
+    else process.env.CODEDECK_DIR = originalDir;
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const NOW = Date.parse("2026-01-02T00:00:00.000Z");
+  const harness = (agent: string, model: string, cachedAt: string): any => ({
+    agent,
+    available: true,
+    providers: [{ provider: "p", models: [{ id: model, name: model, provider: "p" }] }],
+    cachedAt,
+  });
+  const ids = (models: any[]) => models.map((m) => `${m.agent}:${m.providers[0].models[0].id}`);
+
+  it("keeps the harnesses that answered when another one fails", async () => {
+    const { getBatchModels, loadDiskModelsCache, saveDiskModelsCache } = await import("../src/core/models.js");
+    const old = "2026-01-01T00:00:00.000Z";
+    saveDiskModelsCache([harness("codex", "old-codex", old), harness("omp", "old-omp", old)]);
+
+    const result = await getBatchModels({} as any, {
+      agents: ["codex", "omp"],
+      refresh: true,
+      allowNetwork: true,
+      now: () => NOW,
+      discover: async (_registry, request) => {
+        const agent = request.agents[0]!;
+        if (agent === "omp") return [{ agent, available: true, error: "omp exploded", providers: [] }];
+        return [harness(agent, "new-codex", new Date(NOW).toISOString())];
+      },
+    });
+
+    expect(result.status).toBe("fresh");
+    expect(result.source).toBe("network");
+    expect(result.stale).toEqual(["omp"]);
+    expect(result.discoveryError).toBe("omp: omp exploded");
+    expect(ids(result.models)).toEqual(["codex:new-codex", "omp:old-omp"]);
+    expect(ids(loadDiskModelsCache()!).sort()).toEqual(["codex:new-codex", "omp:old-omp"]);
+  });
+
+  it("times out one harness without waiting on it for the others", async () => {
+    const { getBatchModels, loadDiskModelsCache } = await import("../src/core/models.js");
+
+    const result = await getBatchModels({} as any, {
+      agents: ["codex", "omp"],
+      refresh: true,
+      allowNetwork: true,
+      timeoutMs: 20,
+      now: () => NOW,
+      discover: (_registry, request) => {
+        const agent = request.agents[0]!;
+        if (agent === "omp") return new Promise(() => {});
+        return Promise.resolve([harness(agent, "new-codex", new Date(NOW).toISOString())]);
+      },
+    });
+
+    expect(result.status).toBe("fresh");
+    expect(result.stale).toEqual(["omp"]);
+    expect(result.discoveryError).toContain("omp: model catalog discovery timed out after 20 ms");
+    expect(ids(result.models)).toEqual(["codex:new-codex"]);
+    expect(ids(loadDiskModelsCache()!)).toEqual(["codex:new-codex"]);
+  });
+
+  it("falls back to the stale cache when no harness answers", async () => {
+    const { getBatchModels, saveDiskModelsCache } = await import("../src/core/models.js");
+    saveDiskModelsCache([harness("codex", "old-codex", "2026-01-01T00:00:00.000Z")]);
+
+    const result = await getBatchModels({} as any, {
+      agents: ["codex"],
+      refresh: true,
+      allowNetwork: true,
+      now: () => NOW,
+      discover: async () => {
+        throw new Error("network down");
+      },
+    });
+
+    expect(result.status).toBe("offline");
+    expect(result.source).toBe("stale-cache");
+    expect(result.stale).toBeUndefined();
+    expect(result.discoveryError).toBe("network down");
+    expect(ids(result.models)).toEqual(["codex:old-codex"]);
+  });
+});
