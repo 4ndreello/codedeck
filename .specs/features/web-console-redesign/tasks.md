@@ -9,7 +9,7 @@ Implement these tasks with the `tlc-spec-driven` skill: **activate it by name an
 ---
 
 **Design**: `.specs/features/web-console-redesign/design.md`
-**Status**: Draft
+**Status**: In Progress
 **Scope**: P1 only (SHELL, NOW, ACT, RUNS). NEW-01, NEW-02, REV-01 and LAY-01 are not broken into tasks yet.
 
 ---
@@ -93,12 +93,12 @@ T14 → T15 → T16 → T17 → T18
 
 **Done when**:
 
-- [ ] `BRAND_CSS` declares every token listed in design.md with the exact hex value
-- [ ] `--font-sans` starts with `"Inter"` and `--font-mono` with `"JetBrains Mono"`
-- [ ] `@font-face` rules reference only `/assets/fonts/` URLs
-- [ ] Every variable name `src/web/usage-page.ts`, `setup-page.ts` and `review-page.ts` read still exists
-- [ ] Gate check passes: `npx vitest run tests/web-brand.test.ts` + `npx tsc --noEmit`
-- [ ] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
+- [x] `BRAND_CSS` declares every token listed in design.md with the exact hex value
+- [x] `--font-sans` starts with `"Inter"` and `--font-mono` with `"JetBrains Mono"`
+- [x] `@font-face` rules reference only `/assets/fonts/` URLs
+- [x] Every variable name `src/web/usage-page.ts`, `setup-page.ts` and `review-page.ts` read still exists
+- [x] Gate check passes: `npx vitest run tests/web-brand.test.ts` + `npx tsc --noEmit`
+- [x] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
 
 **Tests**: unit
 **Gate**: quick
