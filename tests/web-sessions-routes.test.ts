@@ -105,6 +105,21 @@ describe("buildSessionTree", () => {
 });
 
 describe("loadSessionsSnapshot", () => {
+  it("lists running runs first, then finished runs from the most recently updated", async () => {
+    const at = (minute: number) => new Date(`2026-12-18T16:${String(minute).padStart(2, "0")}:00.000Z`);
+    const snapshot = await loadSessionsSnapshot({
+      listSessions: async () => [
+        session({ id: "old", runId: "old", status: "completed", updatedAt: at(10) }),
+        session({ id: "live-old", runId: "live-old", updatedAt: at(5) }),
+        session({ id: "new", runId: "new", status: "completed", updatedAt: at(40) }),
+        session({ id: "mid", runId: "mid", status: "failed", updatedAt: at(20) }),
+        session({ id: "live-new", runId: "live-new", updatedAt: at(30) }),
+      ],
+      recentEvents: async () => [],
+    });
+    expect(snapshot.runs.map((run) => run.runId)).toEqual(["live-new", "live-old", "new", "mid", "old"]);
+  });
+
   it("reads events only for active sessions and survives one failure", async () => {
     const recentEvents = vi.fn(async (id: string) => {
       if (id === "bad") throw new Error("gone");

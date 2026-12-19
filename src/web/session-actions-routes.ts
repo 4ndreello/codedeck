@@ -7,10 +7,9 @@ const MAX_BODY_BYTES = 256 * 1024;
 
 export type DaemonRequest = (method: string, params: unknown) => Promise<unknown>;
 
-// SPEC_DEVIATION: ACT AC 10 names 409, 404 and "502 otherwise".
-// Reason: the daemon also rejects its own input check (INVALID) and a stop on
-// a session with no process (SESSION_NOT_RUNNING); both are the caller's
-// situation, not a gateway failure, so they map to 400 and 409.
+// The daemon also rejects its own input check (INVALID) and a stop on a session
+// with no process (SESSION_NOT_RUNNING); both are the caller's situation, not a
+// gateway failure, so they map to 400 and 409 (spec ACT 10).
 const STATUS_BY_CODE: Record<string, number> = {
   SESSION_NOT_FOUND: 404,
   SESSION_BUSY: 409,

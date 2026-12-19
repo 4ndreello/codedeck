@@ -28,7 +28,7 @@ interface Options {
   search?: string;
   older?: SessionsSnapshot;
   events?: Record<string, { message: string | null; events: { time: string; kind: string; argument: string }[] }>;
-  post?: (url: string, body: any) => FakeResponse;
+  post?: (url: string, body: any) => FakeResponse | Promise<FakeResponse>;
 }
 
 function open(initial: SessionsSnapshot | Error, options: Options = {}) {
@@ -271,6 +271,66 @@ describe("Runs page script", () => {
     await page.poll();
     expect(page.runRow("A")).not.toBe(row);
     expect(page.runRow("A").text).toContain("of 9 working");
+  });
+
+  it("offers no Reply and no Retry on an interactive session", async () => {
+    const page = open(snapshot([run("A", [
+      done("ask", { origin: "open", need: "question" }),
+      done("bad", { origin: "open", status: "failed", need: "failed" }),
+    ])]));
+    await page.settle();
+    expect(page.selectedWorker()).toBe("ask");
+    expect(page.field()).toBeUndefined();
+    expect(page.button("Reply")).toBeUndefined();
+    page.workerRow("bad").click();
+    await page.settle();
+    expect(page.button("Retry")).toBeUndefined();
+    expect(page.posts).toEqual([]);
+  });
+
+  it("disables a worker's controls while its request is in flight", async () => {
+    let release: (response: FakeResponse) => void = () => {};
+    const page = open(TWO_RUNS(), { search: "?run=A&session=w1", post: () => new Promise((resolve) => { release = resolve; }) });
+    await page.settle();
+    page.button("Stop")!.click();
+    await page.settle();
+    expect(page.button("Stop")!.disabled).toBe(true);
+    release(jsonResponse({ ok: true }));
+    await page.settle();
+    expect(page.detail.text).toContain("Stopped.");
+  });
+
+  it("keeps the typed answer and shows the message when the reply fails", async () => {
+    const asking = snapshot([run("A", [done("w1", { need: "question" })])]);
+    const page = open(asking, { post: () => jsonResponse({ error: { code: "SESSION_BUSY", message: "Session w1 is busy" } }, 409) });
+    await page.settle();
+    type(page.field()!, "Keep it.");
+    page.button("Reply")!.click();
+    await page.settle();
+    expect(page.detail.text).toContain("Session w1 is busy");
+    expect(page.field()!.value).toBe("Keep it.");
+    expect(page.button("Reply")!.disabled).toBe(false);
+  });
+
+  it("says the answer was queued when the daemon queued it", async () => {
+    const asking = snapshot([run("A", [done("w1", { need: "question" })])]);
+    const page = open(asking, { post: () => jsonResponse({ ok: true, queued: true }) });
+    await page.settle();
+    type(page.field()!, "Keep it.");
+    page.button("Reply")!.click();
+    await page.settle();
+    expect(page.detail.text).toContain("Queued. It runs when the current turn ends.");
+    expect(page.field()!.value).toBe("");
+  });
+
+  it("shows each event with the time it happened", async () => {
+    const time = "2026-12-19T14:07:00.000Z";
+    const page = open(TWO_RUNS(), { search: "?run=A&session=w1", events: { w1: { message: null, events: [{ time, kind: "Read", argument: "x.ts" }] } } });
+    await page.settle();
+    const date = new Date(time);
+    const clock = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+    const line = page.detail.find((element) => element.tagName === "li" && element.text.includes("x.ts"))!;
+    expect(line.children.map((child) => child.text)).toEqual([clock, "Read", "x.ts"]);
   });
 
   it("says it could not refresh and keeps the list when a poll fails", async () => {

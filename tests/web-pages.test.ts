@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createUiRoutes } from "../src/cli/commands/ui.js";
-import { BRAND_CSS } from "../src/web/brand.js";
+import { BRAND_CSS, renderLogoSvg } from "../src/web/brand.js";
 import { startWebServer, type WebServerHandle } from "../src/web/server.js";
 import { sessionFetch } from "./helpers/web-session.js";
 
@@ -25,8 +25,21 @@ function styling(html: string): string {
   return [...blocks, ...attributes].join("\n").replace(BRAND_CSS, "");
 }
 
+/**
+ * Markup attributes that paint (fill, stroke, stop-color), outside the two
+ * pieces of artwork that keep their own colours: the CodeDeck logo and the
+ * harness logos of the Setup sprite.
+ */
+function paintedMarkup(html: string): string {
+  const markup = html
+    .replace(/<(style|script)\b[^>]*>[\s\S]*?<\/\1>/g, "")
+    .replace(/<symbol\b[^>]*\bid="hi-[^"]*"[\s\S]*?<\/symbol>/g, "")
+    .replaceAll(renderLogoSvg(20), "");
+  return [...markup.matchAll(/\s(?:fill|stroke|stop-color|flood-color|color)="([^"]*)"/g)].map((match) => match[1]).join("\n");
+}
+
 function colorsOutsideTokens(html: string): string[] {
-  return styling(html).match(COLOR) ?? [];
+  return `${styling(html)}\n${paintedMarkup(html)}`.match(COLOR) ?? [];
 }
 
 function absoluteUrls(html: string): string[] {
@@ -80,7 +93,7 @@ describe("console pages", () => {
 });
 
 describe("the page guards themselves", () => {
-  const page = `<html><head><style>${BRAND_CSS}.x{color:var(--text)}</style></head><body><svg xmlns="http://www.w3.org/2000/svg"><path fill="#0070f3"/></svg></body></html>`;
+  const page = `<html><head><style>${BRAND_CSS}.x{color:var(--text)}</style></head><body><svg xmlns="http://www.w3.org/2000/svg">${renderLogoSvg(20)}<symbol id="hi-codex"><path fill="#B1A7FF"/></symbol></svg></body></html>`;
 
   it("accept a page that styles with tokens and draws a logo", () => {
     expect(colorsOutsideTokens(page)).toEqual([]);
@@ -91,6 +104,11 @@ describe("the page guards themselves", () => {
     expect(colorsOutsideTokens(page.replace(".x{color:var(--text)}", ".x{color:#ff0000}"))).toEqual(["#ff0000"]);
     expect(colorsOutsideTokens(page.replace("<body>", '<body><i style="background:rgba(0,0,0,.5)"></i>'))).toEqual(["rgba("]);
     expect(colorsOutsideTokens(page.replace("</body>", '<script>el.style.color = "#abc";</script></body>'))).toEqual(["#abc"]);
+  });
+
+  it("catch a color literal painted straight onto markup that is not a logo", () => {
+    expect(colorsOutsideTokens(page.replace("<body>", '<body><svg><circle stroke="#3b82f6"/></svg>'))).toEqual(["#3b82f6"]);
+    expect(colorsOutsideTokens(page.replace("<body>", '<body><svg><symbol id="icon-x"><path fill="#fff"/></symbol></svg>'))).toEqual(["#fff"]);
   });
 
   it("catch a stylesheet, a script and a font from another origin", () => {
