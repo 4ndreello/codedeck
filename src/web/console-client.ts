@@ -1,0 +1,89 @@
+import { ICON_PATHS } from "./icons.js";
+
+/**
+ * Browser helpers shared by the console pages. Text from sessions only ever
+ * reaches the DOM through textContent; innerHTML is used for the icon set alone.
+ */
+export const CONSOLE_CLIENT_JS = `
+var ICONS = ${JSON.stringify(ICON_PATHS)};
+function h(tag, props, children) {
+  var element = document.createElement(tag);
+  props = props || {};
+  for (var key in props) {
+    var value = props[key];
+    if (value == null || value === false) continue;
+    if (key === "class") element.className = value;
+    else if (key === "text") element.textContent = String(value);
+    else if (key === "on") { for (var type in value) element.addEventListener(type, value[type]); }
+    else if (key === "value") element.value = value;
+    else if (key === "disabled") element.disabled = true;
+    else element.setAttribute(key, String(value));
+  }
+  (children || []).forEach(function (child) { if (child) element.appendChild(child); });
+  return element;
+}
+function iconEl(name, size) {
+  var span = h("span", { class: "icon" });
+  size = size || 16;
+  span.innerHTML = '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + ICONS[name] + '"/></svg>';
+  return span;
+}
+function tile(name, color, large) {
+  return h("span", { class: "tile " + color + (large ? " large" : "") }, [iconEl(name, large ? 20 : 16)]);
+}
+function ago(iso, nowIso) {
+  var seconds = Math.max(0, Math.round((Date.parse(nowIso) - Date.parse(iso)) / 1000));
+  if (!isFinite(seconds)) return "";
+  if (seconds < 60) return "now";
+  if (seconds < 3600) return Math.floor(seconds / 60) + "m";
+  if (seconds < 86400) return Math.floor(seconds / 3600) + "h";
+  return Math.floor(seconds / 86400) + "d";
+}
+function money(cost) {
+  return typeof cost === "number" ? "$" + cost.toFixed(2) : "";
+}
+function metaItem(name, text) {
+  return text ? h("li", {}, [iconEl(name, 14), h("span", { text: text })]) : null;
+}
+function getJson(url) {
+  return fetch(url, { credentials: "same-origin" }).then(function (response) {
+    if (!response.ok) throw new Error("status " + response.status);
+    return response.json();
+  });
+}
+function postJson(url, body) {
+  return fetch(url, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body)
+  }).then(function (response) {
+    return response.json().then(function (parsed) { return { ok: response.ok, body: parsed }; });
+  }).catch(function (error) {
+    return { ok: false, body: { error: { message: String((error && error.message) || error) } } };
+  });
+}
+function errorText(result) {
+  return (result.body && result.body.error && result.body.error.message) || "Request failed";
+}
+function flatten(nodes) {
+  var out = [];
+  (nodes || []).forEach(function (node) { out.push(node); out = out.concat(flatten(node.children)); });
+  return out;
+}
+function runTitle(run) {
+  var root = run.roots[0];
+  if (root && root.name) return root.name;
+  var path = run.directory || (root && root.path) || run.runId;
+  var parts = String(path).split(/[\\\\/]/).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : run.runId;
+}
+var KINDS = {
+  question: { label: "Question", icon: "question", color: "amber" },
+  failed: { label: "Failed", icon: "alert", color: "red" },
+  interrupted: { label: "Interrupted", icon: "stop", color: "grey" },
+  review: { label: "Ready to review", icon: "review", color: "green" },
+  running: { label: "Running", icon: "spin", color: "blue" },
+  done: { label: "Done", icon: "check", color: "grey" }
+};
+`;

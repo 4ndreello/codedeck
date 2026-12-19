@@ -404,22 +404,22 @@ T14 → T15 → T16 → T17 → T18
 
 **Done when**:
 
-- [ ] First render selects the first `needsYou` item and shows kind, title, branch, role and harness, elapsed time, cost and detail
-- [ ] Selecting another row renders its detail
-- [ ] A refresh that still contains the selected id keeps it selected; one that does not selects the first item
-- [ ] Empty `needsYou` shows `Nothing is waiting on you.` and selects the first running run
-- [ ] question shows an answer field and Reply; Reply posts the typed text to `/api/sessions/send`
-- [ ] failed and interrupted show Retry; Retry posts `Continue from where you stopped.`
-- [ ] Every item shows Dismiss, which posts to `/api/sessions/dismiss`
-- [ ] `queued: true` shows `Queued. It runs when the current turn ends.`
-- [ ] A failed action shows the returned message next to the control and the field keeps its text
-- [ ] While a request is in flight the controls of that session are disabled
-- [ ] `canAct: false` renders no Reply, Retry or Stop
-- [ ] Stop run asks `Stop <run> and its <n> active sessions?` and posts nothing when declined
-- [ ] A failed refresh keeps the list and shows `Could not refresh`
-- [ ] Session text is inserted with `textContent`, never as HTML
-- [ ] Gate check passes: `npx vitest run tests/web-now-page.test.ts` + `npx tsc --noEmit`
-- [ ] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
+- [x] First render selects the first `needsYou` item and shows kind, title, branch, role and harness, elapsed time, cost and detail
+- [x] Selecting another row renders its detail
+- [x] A refresh that still contains the selected id keeps it selected; one that does not selects the first item
+- [x] Empty `needsYou` shows `Nothing is waiting on you.` and selects the first running run
+- [x] question shows an answer field and Reply; Reply posts the typed text to `/api/sessions/send`
+- [x] failed and interrupted show Retry; Retry posts `Continue from where you stopped.`
+- [x] Every item shows Dismiss, which posts to `/api/sessions/dismiss`
+- [x] `queued: true` shows `Queued. It runs when the current turn ends.`
+- [x] A failed action shows the returned message next to the control and the field keeps its text
+- [x] While a request is in flight the controls of that session are disabled
+- [x] `canAct: false` renders no Reply, Retry or Stop
+- [x] Stop run asks `Stop <run> and its <n> active sessions?` and posts nothing when declined
+- [x] A failed refresh keeps the list and shows `Could not refresh`
+- [x] Session text is inserted with `textContent`, never as HTML
+- [x] Gate check passes: `npx vitest run tests/web-now-page.test.ts` + `npx tsc --noEmit`
+- [x] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
 
 **Tests**: unit
 **Gate**: full

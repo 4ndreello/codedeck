@@ -1,0 +1,212 @@
+import { CONSOLE_CLIENT_JS } from "./console-client.js";
+import { renderShell } from "./shell.js";
+
+export const RETRY_MESSAGE = "Continue from where you stopped.";
+
+export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
+(function () {
+  var listEl = document.getElementById("now-list");
+  var detailEl = document.getElementById("now-detail");
+  var subEl = document.getElementById("now-sub");
+  var state = { data: null, selected: null, busy: {}, notes: {}, drafts: {}, failed: false, shown: "" };
+
+  function needKey(item) { return "need:" + item.id; }
+  function runKey(run) { return "run:" + run.runId; }
+
+  function select() {
+    var data = state.data;
+    var keys = data.needsYou.map(needKey).concat(data.running.map(runKey));
+    if (state.selected && keys.indexOf(state.selected) >= 0) return;
+    state.selected = keys.length ? keys[0] : null;
+  }
+
+  function row(key, tileEl, title, sub, figure) {
+    return h("button", {
+      class: "row", type: "button", "aria-selected": state.selected === key ? "true" : "false", "data-key": key,
+      on: { click: function () { state.selected = key; render(); } }
+    }, [tileEl, h("span", { class: "text" }, [h("span", { class: "title", text: title }), h("span", { class: "sub", text: sub })]), h("span", { class: "figure", text: figure })]);
+  }
+
+  function renderList() {
+    var data = state.data;
+    var children = [h("h2", { class: "group-label", text: "Needs you" })];
+    if (!data.needsYou.length) children.push(h("p", { class: "empty", text: "Nothing is waiting on you." }));
+    else children.push(h("div", { class: "rows" }, data.needsYou.map(function (item) {
+      var kind = KINDS[item.kind];
+      return row(needKey(item), tile(kind.icon, kind.color), item.name || item.id, kind.label + " \\u00b7 " + item.runLabel, ago(item.since, data.generatedAt));
+    })));
+    if (data.more) children.push(h("p", { class: "empty", text: "+" + data.more + " more" }));
+    children.push(h("h2", { class: "group-label", text: "Running" }));
+    if (!data.running.length) children.push(h("p", { class: "empty", text: "No run is active." }));
+    else children.push(h("div", { class: "rows" }, data.running.map(function (run) {
+      return row(runKey(run), tile("spin", "blue"), runTitle(run), run.active + " of " + run.total + " working", ago(run.updatedAt, data.generatedAt));
+    })));
+    children.push(h("p", { class: "empty", text: "Showing the last 24 hours" }));
+    listEl.replaceChildren.apply(listEl, children);
+    subEl.textContent = state.failed ? "Could not refresh" : data.needsYou.length + data.more + " waiting, " + data.running.length + " running";
+  }
+
+  function act(id, url, body, done) {
+    state.busy[id] = true;
+    state.notes[id] = null;
+    renderDetail();
+    return postJson(url, body).then(function (result) {
+      state.busy[id] = false;
+      if (result.ok) done(result.body);
+      else state.notes[id] = { error: true, text: errorText(result) };
+      renderDetail();
+      if (result.ok) load();
+    });
+  }
+
+  function note(id) {
+    var value = state.notes[id];
+    return value ? h("p", { class: "notice" + (value.error ? " error" : ""), text: value.text }) : null;
+  }
+
+  function send(item, message, sentText) {
+    return act(item.id, "/api/sessions/send", { id: item.id, message: message }, function (body) {
+      delete state.drafts[item.id];
+      state.notes[item.id] = { error: false, text: body.queued ? "Queued. It runs when the current turn ends." : sentText };
+    });
+  }
+
+  function needDetail(item) {
+    var kind = KINDS[item.kind];
+    var busy = !!state.busy[item.id];
+    var children = [
+      h("div", { class: "detail-head" }, [tile(kind.icon, kind.color, true), h("div", {}, [
+        h("div", { class: "kind " + kind.color, text: kind.label }),
+        h("h2", { text: item.name || item.id })
+      ])]),
+      h("ul", { class: "meta" }, [
+        metaItem("layers", item.runLabel),
+        metaItem("branch", item.branch),
+        metaItem("cpu", [item.role, item.agent, item.model].filter(Boolean).join(" \\u00b7 ")),
+        metaItem("clock", ago(item.since, state.data.generatedAt)),
+        metaItem("coin", money(item.cost))
+      ]),
+      h("p", { class: "body-text", text: item.detail })
+    ];
+    var buttons = [];
+    if (item.canAct && item.kind === "question") {
+      children.push(h("textarea", {
+        class: "field", "aria-label": "Your answer", placeholder: "Answer the worker", value: state.drafts[item.id] || "", disabled: busy,
+        on: { input: function (event) { state.drafts[item.id] = event.target.value; } }
+      }));
+      buttons.push(h("button", { class: "btn primary", type: "button", disabled: busy, on: { click: function () {
+        var text = (state.drafts[item.id] || "").trim();
+        if (text) send(item, text, "Sent.");
+      } } }, [iconEl("msg"), h("span", { text: "Reply" })]));
+    }
+    if (item.canAct && (item.kind === "failed" || item.kind === "interrupted")) {
+      buttons.push(h("button", { class: "btn primary", type: "button", disabled: busy, on: { click: function () {
+        send(item, ${JSON.stringify(RETRY_MESSAGE)}, "Retrying.");
+      } } }, [iconEl("spin"), h("span", { text: "Retry" })]));
+    }
+    buttons.push(h("button", { class: "btn", type: "button", disabled: busy, on: { click: function () {
+      act(item.id, "/api/sessions/dismiss", { id: item.id }, function () {});
+    } } }, [iconEl("check"), h("span", { text: "Dismiss" })]));
+    children.push(h("div", { class: "actions" }, buttons));
+    if (!item.canAct) children.push(h("p", { class: "notice", text: "Interactive session: answer it in its terminal." }));
+    children.push(note(item.id));
+    return children;
+  }
+
+  function runDetail(run) {
+    var workers = flatten(run.roots);
+    var stoppable = workers.filter(function (node) { return node.active && node.origin !== "open"; });
+    var title = runTitle(run);
+    var busy = !!state.busy[run.runId];
+    var children = [
+      h("div", { class: "detail-head" }, [tile("spin", "blue", true), h("div", {}, [
+        h("div", { class: "kind blue", text: "Running" }),
+        h("h2", { text: title })
+      ])]),
+      h("ul", { class: "meta" }, [
+        metaItem("branch", run.roots[0] && run.roots[0].branch),
+        metaItem("flow", run.active + " of " + run.total + " working"),
+        metaItem("clock", ago(run.updatedAt, state.data.generatedAt))
+      ]),
+      h("h3", { class: "section-label", text: "Workers" }),
+      h("ul", { class: "lines" }, workers.map(function (node) {
+        return h("li", {}, [h("span", { class: "what", text: node.name || node.role || node.agent }), h("span", { class: "arg", text: node.activity })]);
+      }))
+    ];
+    var buttons = [h("a", { class: "btn", href: "/runs?run=" + encodeURIComponent(run.runId) }, [iconEl("layers"), h("span", { text: "Open run" })])];
+    if (stoppable.length) {
+      buttons.push(h("button", { class: "btn danger", type: "button", disabled: busy, on: { click: function () {
+        var count = stoppable.length;
+        if (!confirm("Stop " + title + " and its " + count + " active " + (count === 1 ? "session" : "sessions") + "?")) return;
+        state.busy[run.runId] = true;
+        state.notes[run.runId] = null;
+        renderDetail();
+        Promise.all(stoppable.map(function (node) { return postJson("/api/sessions/stop", { id: node.id }); })).then(function (results) {
+          state.busy[run.runId] = false;
+          var failure = results.filter(function (result) { return !result.ok; })[0];
+          state.notes[run.runId] = failure ? { error: true, text: errorText(failure) } : { error: false, text: "Stopped." };
+          renderDetail();
+          load();
+        });
+      } } }, [iconEl("stop"), h("span", { text: "Stop run" })]));
+    }
+    children.push(h("div", { class: "actions" }, buttons));
+    children.push(note(run.runId));
+    return children;
+  }
+
+  function selection() {
+    var data = state.data;
+    var need = data.needsYou.filter(function (item) { return needKey(item) === state.selected; })[0];
+    if (need) return { id: need.id, value: need, children: needDetail };
+    var run = data.running.filter(function (candidate) { return runKey(candidate) === state.selected; })[0];
+    if (run) return { id: run.runId, value: run, children: runDetail };
+    return null;
+  }
+
+  function renderDetail() {
+    var chosen = selection();
+    // The detail is rebuilt only when what it shows changed, so a poll does not
+    // reset the answer being typed.
+    var signature = chosen ? JSON.stringify([state.selected, chosen.value, !!state.busy[chosen.id], state.notes[chosen.id] || null]) : "";
+    if (signature === state.shown) return;
+    state.shown = signature;
+    if (!chosen) detailEl.replaceChildren(h("p", { class: "empty", text: "Nothing selected." }));
+    else detailEl.replaceChildren.apply(detailEl, chosen.children(chosen.value).filter(Boolean));
+  }
+
+  function render() {
+    if (!state.data) {
+      subEl.textContent = state.failed ? "Could not refresh" : "";
+      return;
+    }
+    select();
+    renderList();
+    renderDetail();
+  }
+
+  function load() {
+    return getJson("/api/now").then(function (data) {
+      state.data = data;
+      state.failed = false;
+      render();
+    }).catch(function () {
+      state.failed = true;
+      render();
+    });
+  }
+
+  load();
+  setInterval(load, 2000);
+})();
+`;
+
+export function renderNowPage(): string {
+  return renderShell({
+    active: "/",
+    title: "Now",
+    list: `<header class="col-head"><h1>Now</h1><p id="now-sub" aria-live="polite"></p></header><div id="now-list"></div>`,
+    detail: `<div id="now-detail" class="detail"></div>`,
+    script: NOW_PAGE_SCRIPT,
+  });
+}
