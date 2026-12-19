@@ -246,20 +246,20 @@ Design reference: https://claude.ai/artifact/LNfWBtvv7AZF8sLbkh7tZD (artboards N
 
 | Requirement ID | Story | Phase | Status |
 | --- | --- | --- | --- |
-| SHELL-01 | P1: One shell (AC 1-4, sidebar) | Tasks | In Tasks |
-| SHELL-02 | P1: One shell (AC 5, tokens) | Tasks | In Tasks |
-| SHELL-03 | P1: One shell (AC 6-7, fonts, no outside origin) | Tasks | In Tasks |
-| SHELL-04 | P1: One shell (AC 8, narrow layout) | Tasks | In Tasks |
-| SHELL-05 | P1: One shell (AC 9, `/sessions` redirect) | Tasks | In Tasks |
-| NOW-01 | P1: Now (AC 1-5, `/api/now`) | Tasks | In Tasks |
-| NOW-02 | P1: Now (AC 6-9, page) | Tasks | In Tasks |
-| NOW-03 | P1: Now (AC 10-11, failures) | Tasks | In Tasks |
-| ACT-01 | P1: Actions (AC 1-2, send and stop routes) | Tasks | In Tasks |
-| ACT-02 | P1: Actions (AC 3-4, dismiss) | Tasks | In Tasks |
-| ACT-03 | P1: Actions (AC 5-7, 11, 13-15, page controls) | Tasks | In Tasks |
-| ACT-04 | P1: Actions (AC 8-10, 12, validation and errors) | Tasks | In Tasks |
-| RUNS-01 | P1: Runs (AC 1-4, 9, page) | Tasks | In Tasks |
-| RUNS-02 | P1: Runs (AC 5-8, selection in the URL) | Tasks | In Tasks |
+| SHELL-01 | P1: One shell (AC 1-4, sidebar) | Execute | Verified |
+| SHELL-02 | P1: One shell (AC 5, tokens) | Execute | Verified |
+| SHELL-03 | P1: One shell (AC 6-7, fonts, no outside origin) | Execute | Verified |
+| SHELL-04 | P1: One shell (AC 8, narrow layout) | Execute | Verified |
+| SHELL-05 | P1: One shell (AC 9, `/sessions` redirect) | Execute | Verified |
+| NOW-01 | P1: Now (AC 1-5, `/api/now`) | Execute | Verified |
+| NOW-02 | P1: Now (AC 6-9, page) | Execute | Verified |
+| NOW-03 | P1: Now (AC 10-11, failures) | Execute | Verified |
+| ACT-01 | P1: Actions (AC 1-2, send and stop routes) | Execute | Verified |
+| ACT-02 | P1: Actions (AC 3-4, dismiss) | Execute | Verified |
+| ACT-03 | P1: Actions (AC 5-7, 11, 13-15, page controls) | Execute | Verified |
+| ACT-04 | P1: Actions (AC 8-10, 12, validation and errors) | Execute | Verified |
+| RUNS-01 | P1: Runs (AC 1-4, 9, page) | Execute | Verified |
+| RUNS-02 | P1: Runs (AC 5-8, selection in the URL) | Execute | Verified |
 | NEW-01 | P2: Start a run (AC 1, 3) | - | Pending |
 | NEW-02 | P2: Start a run (AC 2, 4-6) | - | Pending |
 | REV-01 | P2: Review in the flow (AC 1-5) | - | Pending |
