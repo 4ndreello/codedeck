@@ -302,21 +302,21 @@ T14 → T15 → T16 → T17 → T18
 
 **Done when**:
 
-- [ ] `failed` → `failed`; `interrupted` → `interrupted`
-- [ ] `completed` with last assistant message `"Keep it?  "` → `question`; with `"Done."` and a diff → `review`; with `"Done."` and no diff → not listed; with an empty message → not a question
-- [ ] A later user `message` event does not change the classification
-- [ ] A session that is both a question and has a diff is listed once, as `question`
-- [ ] A dismissed session is not listed
-- [ ] Order is question, failed, interrupted, review, newest first inside a kind
-- [ ] 51 qualifying sessions return 50 items and `more: 1`
-- [ ] `origin: "open"` yields `canAct: false`
-- [ ] `running` holds one entry per run with an active session, with worker activity labels
-- [ ] `recentEvents` throwing for one session still lists it with `lastEvent` as detail
-- [ ] `sessionDiff` throwing for one session is treated as no diff and the response is 200
-- [ ] Two loads over unchanged sessions call `sessionDiff` and `recentEvents` once per completed session
-- [ ] `listSessions` throwing answers 500 with `{ error }`; a non-GET answers 405
-- [ ] Gate check passes: `npx vitest run tests/web-now-routes.test.ts` + `npx tsc --noEmit`
-- [ ] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
+- [x] `failed` → `failed`; `interrupted` → `interrupted`
+- [x] `completed` with last assistant message `"Keep it?  "` → `question`; with `"Done."` and a diff → `review`; with `"Done."` and no diff → not listed; with an empty message → not a question
+- [x] A later user `message` event does not change the classification
+- [x] A session that is both a question and has a diff is listed once, as `question`
+- [x] A dismissed session is not listed
+- [x] Order is question, failed, interrupted, review, newest first inside a kind
+- [x] 51 qualifying sessions return 50 items and `more: 1`
+- [x] `origin: "open"` yields `canAct: false`
+- [x] `running` holds one entry per run with an active session, with worker activity labels
+- [x] `recentEvents` throwing for one session still lists it with `lastEvent` as detail
+- [x] `sessionDiff` throwing for one session is treated as no diff and the response is 200
+- [x] Two loads over unchanged sessions call `sessionDiff` and `recentEvents` once per completed session
+- [x] `listSessions` throwing answers 500 with `{ error }`; a non-GET answers 405
+- [x] Gate check passes: `npx vitest run tests/web-now-routes.test.ts` + `npx tsc --noEmit`
+- [x] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
 
 **Tests**: unit
 **Gate**: quick

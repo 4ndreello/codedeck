@@ -55,7 +55,7 @@ export interface SessionsRoutesOptions {
   pages?: WebPageLink[];
 }
 
-type SessionLike = Omit<Session, "createdAt" | "updatedAt" | "completedAt"> & {
+export type SessionLike = Omit<Session, "createdAt" | "updatedAt" | "completedAt"> & {
   createdAt: string | Date;
   updatedAt: string | Date;
   completedAt?: string | Date;
@@ -252,18 +252,26 @@ function flatten(nodes: SessionNode[]): SessionNode[] {
   return nodes.flatMap((node) => [node, ...flatten(node.children)]);
 }
 
-/** Fetch every listed session plus the latest events of the active ones. */
-export async function loadSessionsSnapshot(options: Required<Pick<SessionsRoutesOptions, "listSessions" | "recentEvents">> & { now?: () => Date }): Promise<SessionsSnapshot> {
-  const sessions = await options.listSessions();
+/** Build the run tree of already listed sessions, reading the latest events of the active ones. */
+export async function snapshotFromSessions(
+  sessions: readonly Session[],
+  recentEvents: (id: string) => Promise<AgentEvent[]>,
+  now: Date = new Date(),
+): Promise<SessionsSnapshot> {
   const activities = new Map<string, string>();
   await Promise.all(sessions.filter((session) => isActiveStatus(session.status)).map(async (session) => {
     try {
-      activities.set(session.id, describeActivity(session, await options.recentEvents(session.id)));
+      activities.set(session.id, describeActivity(session, await recentEvents(session.id)));
     } catch {
       // One unreadable session keeps its fallback activity (AC7).
     }
   }));
-  return buildSessionTree(sessions, activities, options.now?.() ?? new Date());
+  return buildSessionTree(sessions, activities, now);
+}
+
+/** Fetch every listed session plus the latest events of the active ones. */
+export async function loadSessionsSnapshot(options: Required<Pick<SessionsRoutesOptions, "listSessions" | "recentEvents">> & { now?: () => Date }): Promise<SessionsSnapshot> {
+  return snapshotFromSessions(await options.listSessions(), options.recentEvents, options.now?.() ?? new Date());
 }
 
 async function ipcListSessions(): Promise<Session[]> {
