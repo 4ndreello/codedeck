@@ -11,7 +11,7 @@ import {
   languageForPath,
   parseUnifiedDiff,
 } from "../src/git/review.js";
-import { REVIEW_PAGE } from "../src/web/review-page.js";
+import { REVIEW_PAGE, REVIEW_SCRIPT } from "../src/web/review-page.js";
 import { createReviewHandler } from "../src/cli/commands/review.js";
 
 function makeRepo(): string {
@@ -196,7 +196,7 @@ describe("review HTTP routes", () => {
     const res = await fetch(`${base}/`);
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toContain("text/html");
-    expect(await res.text()).toContain("Review local");
+    expect(await res.text()).toContain("Review changes");
     expect(REVIEW_PAGE).toContain("api/review");
   });
 
@@ -204,7 +204,7 @@ describe("review HTTP routes", () => {
     const base = await listen(createReviewHandler());
     const res = await fetch(`${base}/review`);
     expect(res.status).toBe(200);
-    expect(await res.text()).toContain("Review local");
+    expect(await res.text()).toContain("Review changes");
   });
 
   it("does not expose the removed session canvas API", async () => {
@@ -296,9 +296,7 @@ describe("review page script", () => {
         querySelectorAll: () => [],
       },
     });
-    const script = /<script>([\s\S]*)<\/script>/.exec(REVIEW_PAGE)?.[1];
-    if (!script) throw new Error("review page has no script");
-    vm.runInContext(script, context);
+    vm.runInContext(REVIEW_SCRIPT, context);
     return { context, elements, fetched, store };
   }
 
@@ -326,5 +324,26 @@ describe("review page script", () => {
     expect([...page.store.keys()]).toContain("codedeck-review:/tmp/x:a.txt:3");
     const drafts = vm.runInContext("allDrafts()", page.context) as Array<{ file: string; line: number; body: string }>;
     expect(drafts.map((d) => ({ file: d.file, line: d.line, body: d.body }))).toEqual([{ file: "a.txt", line: 3, body: "note" }]);
+  });
+});
+
+describe("review page in the console shell", () => {
+  it("renders the sidebar with Review marked current", () => {
+    expect(REVIEW_PAGE).toContain('<a href="/review" aria-current="page">');
+    expect([...REVIEW_PAGE.matchAll(/aria-current="page"/g)]).toHaveLength(1);
+    expect(REVIEW_PAGE).not.toContain('class="topbar"');
+  });
+
+  it("declares no color of its own", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("../src/web/review-page.ts", import.meta.url), "utf8");
+    expect(source.match(/#[0-9a-fA-F]{3,8}\b|rgba?\(/g)).toBeNull();
+    expect(source).not.toContain("renderTopBar");
+  });
+
+  it("speaks English", () => {
+    expect(REVIEW_PAGE).toContain("Review changes");
+    expect(REVIEW_PAGE).toContain("Copy all (");
+    expect(REVIEW_PAGE).not.toMatch(/Copiar|carregando|coment[áa]rio|arquivo/i);
   });
 });

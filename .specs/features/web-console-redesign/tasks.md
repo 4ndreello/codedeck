@@ -538,12 +538,12 @@ T14 → T15 → T16 → T17 → T18
 
 **Done when**:
 
-- [ ] `/review` contains the sidebar with Review marked current
-- [ ] The page source has no hex color literal
-- [ ] No `renderTopBar` call remains in the file
-- [ ] Diff loading, drafts and line comments behave as before (existing review test cases pass with only selector updates)
-- [ ] Gate check passes: `npx vitest run tests/review.test.ts` + `npx tsc --noEmit`
-- [ ] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
+- [x] `/review` contains the sidebar with Review marked current
+- [x] The page source has no hex color literal
+- [x] No `renderTopBar` call remains in the file
+- [x] Diff loading, drafts and line comments behave as before (existing review test cases pass with only selector updates)
+- [x] Gate check passes: `npx vitest run tests/review.test.ts` + `npx tsc --noEmit`
+- [x] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
 
 **Tests**: unit
 **Gate**: quick

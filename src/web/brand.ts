@@ -42,6 +42,11 @@ export const BRAND_CSS = `
   --success: #62c073;
   --error: #ff6166;
   --on-primary: #0a0a0a;
+  --code-keyword: #ff7b72;
+  --code-string: #a5d6ff;
+  --code-comment: #8b949e;
+  --code-number: #79c0ff;
+  --code-function: #d2a8ff;
   --radius-control: 6px;
   --radius-tile: 8px;
   --radius-large: 10px;
