@@ -75,7 +75,7 @@ Design reference: https://claude.ai/artifact/LNfWBtvv7AZF8sLbkh7tZD (artboards N
 2. The system SHALL mark the destination of the current page with `aria-current="page"` in the sidebar.
 3. The system SHALL show next to Now the count of items that need the user and next to Runs the count of runs with an active session.
 4. The system SHALL show the daemon state in the sidebar as "Daemon running" with the count of detected harnesses out of the six supported.
-5. The system SHALL take colors, type sizes and radii of every console page from one exported token set, and no page SHALL declare a color literal outside it.
+5. The system SHALL take the colors of every console page from one exported token set, and no page SHALL declare a color literal outside it, except the CodeDeck logo and the harness logos, which keep their own artwork colors. (Narrowed to colors for P1 by the user on 2026-12-19; type sizes and radii of Review, Usage and Setup stay as literals until a later story.)
 6. The system SHALL serve Inter and JetBrains Mono as woff2 files from the console's own origin.
 7. The system SHALL NOT reference any URL of another origin from a console page.
 8. WHEN the viewport is narrower than 768 px THEN the system SHALL stack sidebar, list and detail vertically in that order.
