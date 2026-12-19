@@ -10,7 +10,6 @@ import {
   loadSessionsSnapshot,
 } from "../src/web/sessions-routes.js";
 import { renderSessionsBody, renderSessionsPage, startSessionsPage } from "../src/web/sessions-page.js";
-import { createUiRoutes } from "../src/cli/commands/ui.js";
 import { sessionFetch } from "./helpers/web-session.js";
 
 const T = "2026-12-18T17:00:00.000Z";
@@ -189,10 +188,5 @@ describe("sessions routes", () => {
     const response = await sessionFetch(handle)(`${handle.baseUrl}/api/sessions`);
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({ error: "no daemon" });
-  });
-
-  it("is listed in the console navigation", () => {
-    const routes = createUiRoutes({ sessions: { listSessions: async () => [], recentEvents: async () => [] } });
-    expect(routes.find((route) => route.path === "/sessions")?.label).toBe("Sessions");
   });
 });

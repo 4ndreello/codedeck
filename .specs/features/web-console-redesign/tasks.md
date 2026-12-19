@@ -508,13 +508,13 @@ T14 → T15 → T16 → T17 → T18
 
 **Done when**:
 
-- [ ] `createUiRoutes()` has page routes `/`, `/runs`, `/review`, `/usage`, `/setup`
-- [ ] `GET /sessions` answers 303 with `Location: /runs`
-- [ ] The table contains `/api/now`, `/api/shell`, the three action routes, `/api/sessions`, `/api/sessions/events` and the font routes
-- [ ] `/` and `/runs` responses contain the sidebar with the right `aria-current`
-- [ ] No import of `home-page` or `sessions-page` remains (`npx tsc --noEmit` passes)
-- [ ] Gate check passes: `npx vitest run tests/ui-render.test.ts` + `npx tsc --noEmit`
-- [ ] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
+- [x] `createUiRoutes()` has page routes `/`, `/runs`, `/review`, `/usage`, `/setup`
+- [x] `GET /sessions` answers 303 with `Location: /runs`
+- [x] The table contains `/api/now`, `/api/shell`, the three action routes, `/api/sessions`, `/api/sessions/events` and the font routes
+- [x] `/` and `/runs` responses contain the sidebar with the right `aria-current`
+- [ ] No import of `home-page` or `sessions-page` remains (`npx tsc --noEmit` passes). `home-page` is gone. DEVIATION: `src/web/sessions-page.ts` and its tests stay on disk, unreachable from `codedeck ui`, because the file holds uncommitted work of the user; deleting it waits for their answer.
+- [x] Gate check passes: `npx vitest run tests/ui-render.test.ts` + `npx tsc --noEmit`
+- [x] Test count: the file's count does not drop below its count before the task, except where the task deletes a page
 
 **Tests**: unit
 **Gate**: quick
