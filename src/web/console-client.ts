@@ -52,6 +52,30 @@ function entering(nodes, since) {
   });
   return nodes;
 }
+// A shell tool call arrives as the harness ran it: bash -lc '...'. Only the
+// command inside says anything, so the wrapper is dropped for display.
+function tidy(text) {
+  var match = /^(?:bash\\s+)?(?:\\S*\\/)?(?:bash|sh|zsh)\\s+-l?c\\s+(['"])([\\s\\S]*)$/.exec(String(text || ""));
+  if (!match) return { command: false, text: String(text || "") };
+  var inner = match[2];
+  if (inner.slice(-1) === match[1]) inner = inner.slice(0, -1);
+  return { command: true, text: inner };
+}
+function eventIcon(kind) {
+  var name = String(kind).toLowerCase();
+  if (name === "reply") return "msg";
+  if (name === "failed") return "alert";
+  if (/^(read|edit|write|multiedit|notebookedit)/.test(name)) return "file";
+  if (/^(grep|glob|search|web)/.test(name)) return "eye";
+  return "terminal";
+}
+// Stands in for the event list while it is being read.
+function eventsLoading() {
+  function bar(width) { return h("span", { class: "sk", style: "width:" + width + ";height:10px" }); }
+  return h("div", { class: "sk-lines" }, ["62%", "48%", "70%"].map(function (width) {
+    return h("span", {}, [bar("36px"), bar("72px"), bar(width)]);
+  }).concat([h("span", { class: "sr-only", text: "Loading events" })]));
+}
 var shownLines = { id: null, keys: {} };
 // The event list of one session. A line that was not there on the last paint
 // of the same session is marked fresh, so new activity is seen arriving.
@@ -63,8 +87,11 @@ function eventLines(id, lines) {
     keys[key] = true;
     var date = new Date(line.time);
     var clock = ("0" + date.getHours()).slice(-2) + ":" + ("0" + date.getMinutes()).slice(-2);
-    return h("li", { class: known && !known[key] ? "fresh" : null }, [
-      h("span", { class: "when", text: clock }), h("span", { class: "what", text: line.kind }), h("span", { class: "arg", text: line.argument })
+    var shown = tidy(line.argument);
+    return h("li", { class: known && !known[key] ? "fresh" : null, title: shown.text }, [
+      h("span", { class: "when", text: clock }),
+      h("span", { class: "what" }, [iconEl(eventIcon(line.kind), 14), h("span", { text: line.kind })]),
+      h("span", { class: "arg" + (shown.command ? " command" : line.kind === "reply" || line.kind === "failed" ? " prose" : ""), text: shown.text })
     ]);
   }));
   shownLines = { id: id, keys: keys };

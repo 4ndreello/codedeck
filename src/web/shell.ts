@@ -59,6 +59,8 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--link); outline-
 .row .sub { color: var(--text-muted); font-size: 13px; line-height: 18px; }
 .row .figure { flex: none; color: var(--text-dim); font-size: 12px; font-variant-numeric: tabular-nums; }
 .tile { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--radius-tile); background: var(--tint-grey); color: var(--text-muted); }
+.icon { display: inline-flex; flex: none; align-items: center; justify-content: center; }
+.icon svg, .sidebar svg { display: block; flex: none; }
 .tile.spin svg { animation: spin 900ms linear infinite; animation-delay: var(--spin-at, 0ms); }
 .tile.large { width: 40px; height: 40px; border-radius: var(--radius-large); }
 .tile.amber { background: var(--tint-amber); color: var(--amber); }
@@ -77,33 +79,57 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--link); outline-
 .field:hover { border-color: var(--text-dim); }
 .field:focus { outline: none; border-color: var(--link); box-shadow: 0 0 0 3px color-mix(in srgb, var(--link) 22%, transparent); }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 16px 0 0; }
-.btn { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; border: 1px solid var(--control-line); border-radius: var(--radius-control); background: none; color: var(--text); font-weight: 500; cursor: pointer; }
-.btn:hover { background: var(--surface-hover); }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 32px; padding: 0 12px 0 10px; border: 1px solid var(--control-line); border-radius: var(--radius-control); background: var(--surface-hover); color: var(--text); font-size: 13px; line-height: 1; font-weight: 500; white-space: nowrap; cursor: pointer; }
+.btn .icon { color: var(--text-muted); }
+.btn.primary .icon, .btn.danger .icon { color: inherit; }
+.btn:hover { background: var(--surface-selected); }
 .btn:hover { border-color: var(--text-dim); }
 .btn.primary { border-color: var(--text); background: var(--text); color: var(--on-primary); }
 .btn.primary:hover { border-color: var(--text); opacity: 0.86; }
-.btn.danger { color: var(--red); }
+.btn.danger { border-color: color-mix(in srgb, var(--red) 30%, var(--control-line)); background: color-mix(in srgb, var(--red) 7%, transparent); color: var(--red); }
 .btn.danger:hover { border-color: color-mix(in srgb, var(--red) 55%, transparent); background: var(--tint-red); }
-.btn:disabled:hover { border-color: var(--control-line); background: none; }
+.btn:disabled:hover { border-color: var(--control-line); background: var(--surface-hover); }
 .btn.primary:disabled:hover { border-color: var(--text); background: var(--text); opacity: 0.5; }
 .btn:disabled { opacity: 0.5; cursor: default; }
 .notice { margin: 0; color: var(--text-muted); font-size: 13px; }
 .notice.error { color: var(--red); }
-.notice.loading { animation: pulse 1400ms ease-in-out infinite; }
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.sk { display: block; flex: none; border-radius: 4px; background: linear-gradient(90deg, var(--hairline) 20%, var(--line) 50%, var(--hairline) 80%); background-size: 200% 100%; animation: shimmer 1500ms linear infinite; }
+.tile.sk { border-radius: var(--radius-tile); }
+.sk-row { pointer-events: none; }
+.sk-row .text { display: flex; flex-direction: column; gap: 8px; }
+.sk-lines { display: flex; flex-direction: column; margin: 0; }
+.sk-lines > span { display: flex; align-items: center; gap: 12px; height: 36px; }
+.sk-lines > span + span { box-shadow: 0 -1px 0 var(--hairline); }
+.sk-meta { display: flex; gap: 16px; margin: 20px 0 0; }
+.sk-group { margin: 22px 20px 12px; }
+[data-daemon]:empty::before { content: ""; display: block; width: 150px; height: 10px; border-radius: 4px; background: var(--hairline); }
+[data-count]:empty { display: inline-block; width: 14px; height: 10px; border-radius: 4px; background: var(--hairline); }
+.section-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 32px; margin: 32px 0 0; padding: 20px 0 0; border-top: 1px solid var(--line); }
+.section-head h3 { min-width: 0; margin: 0; overflow: hidden; font-size: 16px; line-height: 24px; font-weight: 600; letter-spacing: -0.02em; text-overflow: ellipsis; white-space: nowrap; }
+.section-head .actions { flex: none; margin: 0; }
+.section-head + .meta { margin-top: 8px; }
+.row .sub.command, .lines .arg.command { font-family: var(--font-mono); font-size: 12px; }
+.row .sub.command::before, .lines .arg.command::before { content: "$ "; color: var(--text-dim); }
 .section-label { margin: 32px 0 8px; color: var(--text-dim); font-size: 13px; font-weight: 500; }
 .lines { margin: 0; padding: 0; list-style: none; }
-.lines li { display: flex; gap: 12px; padding: 9px 0; border-top: 1px solid var(--hairline); font-size: 13px; }
+.lines li { display: flex; align-items: center; gap: 12px; min-height: 36px; margin: 0 -10px; padding: 0 10px; border-radius: var(--radius-control); font-size: 13px; transition: background-color 140ms ease; }
+.lines li + li { box-shadow: 0 -1px 0 var(--hairline); }
+.lines li:hover { background: var(--surface-hover); }
 .lines li.fresh { animation: arrive 1600ms ease-out; }
-.lines .when { flex: none; width: 64px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
-.lines .what { flex: none; width: 120px; color: var(--text-muted); }
-.lines .arg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: 12px; }
+.lines .when { flex: none; width: 44px; color: var(--text-dim); font-family: var(--font-mono); font-size: 12px; }
+.lines .what { display: inline-flex; flex: none; align-items: center; gap: 8px; width: 112px; overflow: hidden; color: var(--text-muted); white-space: nowrap; }
+.lines .what .icon { color: var(--text-dim); }
+.lines .arg { flex: 1; min-width: 0; overflow: hidden; color: var(--text-muted); text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: 12px; }
+.lines .arg.command { color: var(--text); }
+.lines .arg.prose { color: var(--text); font-family: var(--font-sans); font-size: 13px; }
 .mono { font-family: var(--font-mono); font-size: 12px; }
 .empty { padding: 12px 20px; color: var(--text-muted); font-size: 13px; }
 /* 220ms is ENTER_MS in console-client.ts. */
 .enter { animation: rise 220ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
-@keyframes pulse { 50% { opacity: 0.45; } }
+@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 @keyframes arrive { from { background: var(--surface-selected); } 30% { background: var(--surface-selected); } }
 @view-transition { navigation: auto; }
 .sidebar { view-transition-name: sidebar; }
@@ -147,6 +173,27 @@ export const SHELL_SCRIPT = `
   setInterval(refresh, 10000);
 })();
 `;
+
+function bar(width: string, height = 12): string {
+  return `<span class="sk" style="width:${width};height:${height}px"></span>`;
+}
+
+/** Placeholder rows for the list column, shown until the first answer arrives. */
+export function skeletonList(rows = 6): string {
+  const widths = ["52%", "68%", "44%", "60%", "38%", "56%", "48%", "64%"];
+  const row = (index: number) => `<div class="row sk-row"><span class="tile sk"></span><span class="text">${bar(widths[index % widths.length]!, 12)}${bar(widths[(index + 3) % widths.length]!, 10)}</span>${bar("20px", 10)}</div>`;
+  return `<div aria-hidden="true"><div class="sk-group">${bar("72px", 10)}</div><div class="rows">${Array.from({ length: rows }, (_, index) => row(index)).join("")}</div></div><p class="sr-only">Loading</p>`;
+}
+
+/** Placeholder for the detail column: a heading, its meta line and a few event lines. */
+export function skeletonDetail(): string {
+  return `<div aria-hidden="true"><div class="detail-head"><span class="tile large sk"></span><div>${bar("64px", 10)}<span class="sk" style="width:260px;height:22px;margin-top:10px"></span></div></div><div class="sk-meta">${bar("96px", 10)}${bar("72px", 10)}${bar("120px", 10)}</div><div class="section-label">${bar("80px", 10)}</div>${skeletonLines(["62%", "48%", "70%", "36%", "55%"])}</div><p class="sr-only">Loading</p>`;
+}
+
+function skeletonLines(widths: string[]): string {
+  const line = (width: string) => `<span>${bar("36px", 10)}${bar("72px", 10)}${bar(width, 10)}</span>`;
+  return `<div class="sk-lines">${widths.map(line).join("")}</div>`;
+}
 
 export function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => ({

@@ -55,7 +55,11 @@ async function forward(response: ServerResponse, call: () => Promise<unknown>, a
     result = await call();
   } catch (error) {
     const code = typeof (error as { code?: unknown })?.code === "string" ? (error as { code: string }).code : "DAEMON_ERROR";
-    const message = error instanceof Error ? error.message : String(error);
+    // A daemon started before an upgrade keeps running the old code, so it can
+    // lack a method this console calls. Say what to do instead of the raw error.
+    const message = code === "UNKNOWN_METHOD"
+      ? "The running daemon is older than this console and cannot do this yet. Restart the daemon once no session is running."
+      : error instanceof Error ? error.message : String(error);
     writeJson(response, STATUS_BY_CODE[code] ?? 502, { error: { code, message } });
     return;
   }

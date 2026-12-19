@@ -1,5 +1,5 @@
 import { CONSOLE_CLIENT_JS } from "./console-client.js";
-import { renderShell } from "./shell.js";
+import { renderShell, skeletonDetail, skeletonList } from "./shell.js";
 
 export const RETRY_MESSAGE = "Continue from where you stopped.";
 
@@ -122,7 +122,7 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     children.push(note(item.id));
     var events = state.events && state.events.id === item.id ? state.events.events : null;
     children.push(h("h3", { class: "section-label", text: "Last events" }));
-    if (!events) children.push(h("p", { class: "notice loading", text: "Loading events" }));
+    if (!events) children.push(eventsLoading());
     else if (!events.length) children.push(h("p", { class: "notice", text: "No events yet." }));
     else children.push(eventLines(item.id, events));
     return children;
@@ -254,8 +254,8 @@ export function renderNowPage(): string {
   return renderShell({
     active: "/",
     title: "Now",
-    list: `<header class="col-head"><h1>Now</h1><p id="now-sub" aria-live="polite"></p></header><div id="now-list"></div>`,
-    detail: `<div id="now-detail" class="detail"></div>`,
+    list: `<header class="col-head"><h1>Now</h1><p id="now-sub" aria-live="polite"></p></header><div id="now-list">${skeletonList()}</div>`,
+    detail: `<div id="now-detail" class="detail">${skeletonDetail()}</div>`,
     script: NOW_PAGE_SCRIPT,
   });
 }

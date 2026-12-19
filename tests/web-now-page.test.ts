@@ -334,7 +334,7 @@ describe("Now page script", () => {
     const date = new Date(time);
     const clock = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
     const line = page.detail.find((element) => element.tagName === "li" && element.text.includes("x.ts"))!;
-    expect(line.children.map((child) => child.text)).toEqual([clock, "Read", "x.ts"]);
+    expect(line.children.map((child) => child.text.trim())).toEqual([clock, "Read", "x.ts"]);
   });
 
   it("disables Retry while its request is in flight", async () => {

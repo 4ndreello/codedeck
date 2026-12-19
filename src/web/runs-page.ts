@@ -1,6 +1,6 @@
 import { CONSOLE_CLIENT_JS } from "./console-client.js";
 import { RETRY_MESSAGE } from "./now-page.js";
-import { renderShell } from "./shell.js";
+import { renderShell, skeletonDetail, skeletonList } from "./shell.js";
 
 export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
 (function () {
@@ -147,7 +147,7 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
         tile(kind.icon, kind.color),
         h("span", { class: "text" }, [
           h("span", { class: "title", text: node.name || node.role || node.id }),
-          h("span", { class: "sub", text: node.active ? node.activity : kind.label + " \\u00b7 " + node.activity })
+          workerSub(node, kind)
         ]),
         h("span", { class: "figure", text: [node.role, node.agent].filter(Boolean).join(" \\u00b7 ") })
       ]));
@@ -156,12 +156,20 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     return rows;
   }
 
+  // What the worker is doing. A shell command shows as the command itself.
+  function workerSub(node, kind) {
+    var doing = tidy(node.activity);
+    if (node.active) return h("span", { class: "sub" + (doing.command ? " command" : ""), text: doing.text });
+    return h("span", { class: "sub", text: kind.label + " \\u00b7 " + doing.text });
+  }
+
   function workerDetail(node) {
     var busy = !!state.busy[node.id];
     var canAct = node.origin !== "open";
     var events = state.events && state.events.id === node.id ? state.events : null;
+    var head = h("div", { class: "section-head" }, [h("h3", { text: node.name || node.role || node.id })]);
     var children = [
-      h("h3", { class: "section-label", text: node.name || node.role || node.id }),
+      head,
       h("ul", { class: "meta" }, [
         metaItem("user", node.role),
         metaItem("box", node.agent),
@@ -198,10 +206,12 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
         act(node.id, "/api/sessions/stop", { id: node.id }, function () { state.notes[node.id] = { error: false, text: "Stopped." }; });
       } } }, [iconEl("stop"), h("span", { text: "Stop" })]));
     }
-    if (buttons.length) children.push(h("div", { class: "actions" }, buttons));
+    // Reply sits under the answer it sends; Retry and Stop sit beside the worker's name.
+    if (node.need === "question" && buttons.length) children.push(h("div", { class: "actions" }, buttons));
+    else if (buttons.length) head.appendChild(h("div", { class: "actions" }, buttons));
     children.push(note(node.id));
     children.push(h("h3", { class: "section-label", text: "Last events" }));
-    if (!events) children.push(h("p", { class: "notice loading", text: "Loading events" }));
+    if (!events) children.push(eventsLoading());
     else if (!events.events.length) children.push(h("p", { class: "notice", text: "No events yet." }));
     else children.push(eventLines(node.id, events.events));
     return children;
@@ -306,8 +316,8 @@ export function renderRunsPage(): string {
   return renderShell({
     active: "/runs",
     title: "Runs",
-    list: `<header class="col-head"><h1>Runs</h1><p id="runs-sub" aria-live="polite"></p></header><div id="runs-list"></div>`,
-    detail: `<div id="runs-detail" class="detail"></div>`,
+    list: `<header class="col-head"><h1>Runs</h1><p id="runs-sub" aria-live="polite"></p></header><div id="runs-list">${skeletonList()}</div>`,
+    detail: `<div id="runs-detail" class="detail">${skeletonDetail()}</div>`,
     script: RUNS_PAGE_SCRIPT,
   });
 }

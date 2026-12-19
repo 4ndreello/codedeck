@@ -356,7 +356,7 @@ describe("Runs page script", () => {
     const date = new Date(time);
     const clock = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
     const line = page.detail.find((element) => element.tagName === "li" && element.text.includes("x.ts"))!;
-    expect(line.children.map((child) => child.text)).toEqual([clock, "Read", "x.ts"]);
+    expect(line.children.map((child) => child.text.trim())).toEqual([clock, "Read", "x.ts"]);
   });
 
   it("marks a working tile as spinning, in step with the clock, and no other", async () => {
@@ -401,6 +401,67 @@ describe("Runs page script", () => {
     events.w1.events.push({ time: NOW, kind: "Edit", argument: "b.ts" });
     await page.poll();
     expect(lines().map((line) => line.className)).toEqual(["", "fresh"]);
+  });
+
+  it("shows a shell call as the command inside it, in the worker row and in the events", async () => {
+    const wrapped = "/usr/bin/bash -lc 'codedeck wait 83f7 | tail -5'";
+    const page = open(snapshot([run("A", [node({ id: "w1", activity: `bash ${wrapped}` })])]), {
+      events: { w1: { message: null, events: [{ time: NOW, kind: "bash", argument: wrapped }, { time: NOW, kind: "bash", argument: 'bash -lc "echo it\'s' }] } },
+    });
+    await page.settle();
+    const sub = page.workerRow("w1").find((element) => element.className.startsWith("sub"))!;
+    expect(sub.textContent).toBe("codedeck wait 83f7 | tail -5");
+    expect(sub.className).toBe("sub command");
+    const args = page.detail.findAll((element) => element.className.startsWith("arg"));
+    expect(args.map((element) => [element.textContent, element.className])).toEqual([
+      ["codedeck wait 83f7 | tail -5", "arg command"],
+      ["echo it's", "arg command"],
+    ]);
+  });
+
+  it("leaves a call that is not a shell wrapper as it came", async () => {
+    const page = open(snapshot([run("A", [node({ id: "w1", activity: "Read …/bash/x.ts" })])]), {
+      events: { w1: { message: null, events: [{ time: NOW, kind: "Read", argument: "…/bash/x.ts" }, { time: NOW, kind: "reply", argument: "Done." }] } },
+    });
+    await page.settle();
+    expect(page.workerRow("w1").find((element) => element.className.startsWith("sub"))!.className).toBe("sub");
+    const args = page.detail.findAll((element) => element.className.startsWith("arg"));
+    expect(args.map((element) => [element.textContent, element.className])).toEqual([["…/bash/x.ts", "arg"], ["Done.", "arg prose"]]);
+  });
+
+  it("puts Stop beside the worker's name and Reply under the answer", async () => {
+    const working = open(snapshot([run("A", [node({ id: "w1" })])]));
+    await working.settle();
+    const head = working.detail.find((element) => element.className.startsWith("section-head"))!;
+    expect(head.text).toContain("w1");
+    expect(head.find((element) => element.tagName === "button")!.text).toContain("Stop");
+    const asking = open(snapshot([run("A", [done("w1", { need: "question" })])]));
+    await asking.settle();
+    expect(asking.detail.find((element) => element.className.startsWith("section-head"))!.find((element) => element.tagName === "button")).toBeUndefined();
+    expect(asking.button("Reply")).toBeDefined();
+  });
+
+  it("shows placeholders until the first answer, and for events until they are read", async () => {
+    const html = renderRunsPage();
+    expect(html).toMatch(/id="runs-list"><div aria-hidden="true">.*class="row sk-row"/s);
+    expect(html).toMatch(/id="runs-detail" class="detail"><div aria-hidden="true">.*class="sk-lines"/s);
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const result = runPageScript(RUNS_PAGE_SCRIPT, {
+      selectors: ["#runs-list", "#runs-detail", "#runs-sub"],
+      fetch: async (url) => {
+        if (url.startsWith("/api/sessions/events")) { await held; return jsonResponse({ id: "w1", message: null, events: [] }); }
+        return jsonResponse(snapshot([run("A", [node({ id: "w1" })])]));
+      },
+    });
+    await result.settle();
+    const detail = result.elements.get("#runs-detail")!;
+    expect(detail.find((element) => element.className.startsWith("sk-lines"))).toBeDefined();
+    expect(detail.text).toContain("Loading events");
+    release();
+    await result.settle();
+    expect(detail.find((element) => element.className.startsWith("sk-lines"))).toBeUndefined();
+    expect(detail.text).toContain("No events yet.");
   });
 
   it("draws Retry with its own icon, not the spinner", async () => {

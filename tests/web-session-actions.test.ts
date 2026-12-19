@@ -174,4 +174,14 @@ describe("daemon codes that are the caller's situation", () => {
     expect(result.status).toBe(status);
     expect(result.json).toEqual({ error: { code, message: "no" } });
   });
+
+  it("says to restart the daemon when it is too old to know the method", async () => {
+    const { routes } = daemon(() => daemonError("UNKNOWN_METHOD", "Unknown method session.dismiss"));
+    const result = await post(routes, "/api/sessions/dismiss", { id: "s1" });
+    expect(result.status).toBe(502);
+    expect((result.json as { error: { code: string; message: string } }).error).toEqual({
+      code: "UNKNOWN_METHOD",
+      message: "The running daemon is older than this console and cannot do this yet. Restart the daemon once no session is running.",
+    });
+  });
 });
