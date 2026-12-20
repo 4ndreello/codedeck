@@ -1,0 +1,363 @@
+import { describe, expect, it } from "vitest";
+import {
+  FALLBACK_NOTICE,
+  buildFallbackPrompt,
+  deriveTierProgress,
+  extractOriginalPrompt,
+  findPendingBootFallback,
+  nextFallbackTier,
+  pickStartingTier,
+  resolveFallbackEffort,
+} from "../src/daemon/fallback.js";
+import type { RoleTier } from "../src/config/config.js";
+import type { Session } from "../src/core/session.js";
+import type { FailureInfo } from "../src/core/errors.js";
+import { createEvent, type AgentEvent, type SessionFallbackEvent } from "../src/core/events.js";
+
+const TIERS: RoleTier[] = [
+  { harness: "claude", model: "opus", effort: "high" },
+  { harness: "opencode", model: "deepseek-r1" },
+  { harness: "codex", model: "gpt-5" },
+];
+
+const USAGE_LIMIT: FailureInfo = {
+  code: "USAGE_LIMIT",
+  blame: "infra",
+  retryable: true,
+  reason: "usage limit reached",
+};
+
+function makeSession(overrides: Partial<Session> = {}): Session {
+  const now = new Date("2026-12-19T12:00:00.000Z");
+  return {
+    id: "sess-1",
+    origin: "run",
+    role: "general",
+    agent: "claude",
+    model: "opus",
+    effort: "medium",
+    status: "working",
+    cwd: "/repo",
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+function makeFallback(
+  sequence: number,
+  from: { harness: RoleTier["harness"]; model: string },
+  to: { harness: RoleTier["harness"]; model: string },
+  reason: SessionFallbackEvent["reason"],
+  tier: number,
+): SessionFallbackEvent {
+  return createEvent<SessionFallbackEvent>({
+    type: "session.fallback",
+    sessionId: "sess-1",
+    sequence,
+    from,
+    to,
+    reason,
+    tier,
+  });
+}
+
+describe("buildFallbackPrompt", () => {
+  it("prepends the partial-work notice before the original prompt", () => {
+    expect(buildFallbackPrompt("Fix the parser bug")).toBe(`${FALLBACK_NOTICE}\n\nFix the parser bug`);
+    expect(FALLBACK_NOTICE).toContain("git status");
+    expect(FALLBACK_NOTICE).toContain("git diff");
+  });
+});
+
+describe("deriveTierProgress", () => {
+  it("returns zero progress with primary as sole tried tier when no fallback events exist", () => {
+    const progress = deriveTierProgress([], TIERS[0]);
+    expect(progress).toEqual({
+      currentTierIndex: 0,
+      triedTiers: [{ harness: "claude", model: "opus" }],
+      usageLimitFallbacks: 0,
+    });
+  });
+
+  it("derives index, distinct tried tiers, and usage-limit count from session.fallback events in sequence order", () => {
+    const events: AgentEvent[] = [
+      makeFallback(8, { harness: "opencode", model: "deepseek-r1" }, { harness: "codex", model: "gpt-5" }, "USAGE_LIMIT", 2),
+      createEvent({ type: "message", sessionId: "sess-1", sequence: 3, role: "assistant", content: "hi" }),
+      makeFallback(2, { harness: "claude", model: "opus" }, { harness: "opencode", model: "deepseek-r1" }, "COOLDOWN", 1),
+    ];
+
+    const progress = deriveTierProgress(events, TIERS[0]);
+    expect(progress).toEqual({
+      currentTierIndex: 2,
+      triedTiers: [
+        { harness: "claude", model: "opus" },
+        { harness: "opencode", model: "deepseek-r1" },
+        { harness: "codex", model: "gpt-5" },
+      ],
+      usageLimitFallbacks: 1,
+    });
+  });
+
+  it("returns empty triedTiers when no fallback events or primary are given", () => {
+    expect(deriveTierProgress([])).toEqual({
+      currentTierIndex: 0,
+      triedTiers: [],
+      usageLimitFallbacks: 0,
+    });
+  });
+});
+
+describe("resolveFallbackEffort", () => {
+  it("uses tier effort when set, falls back to session effort, and omits effort for opencode", () => {
+    expect(resolveFallbackEffort({ harness: "claude", model: "sonnet", effort: "high" }, "low")).toBe("high");
+    expect(resolveFallbackEffort({ harness: "codex", model: "gpt-5" }, "medium")).toBe("medium");
+    expect(resolveFallbackEffort({ harness: "codex", model: "gpt-5" }, undefined)).toBeUndefined();
+    expect(resolveFallbackEffort({ harness: "opencode", model: "deepseek-r1", effort: "high" }, "medium")).toBeUndefined();
+  });
+});
+
+describe("nextFallbackTier", () => {
+  it("returns the next tier and incremented logGeneration on USAGE_LIMIT", () => {
+    const result = nextFallbackTier({
+      session: makeSession(),
+      failure: USAGE_LIMIT,
+      tiers: TIERS,
+      events: [],
+      shuttingDown: false,
+      stopRequested: false,
+    });
+    expect(result).toEqual({
+      index: 1,
+      from: { harness: "claude", model: "opus" },
+      to: TIERS[1],
+      logGeneration: 1,
+    });
+  });
+
+  it("advances past prior fallback events and increments usageLimitFallbacks", () => {
+    const events: AgentEvent[] = [
+      makeFallback(1, { harness: "claude", model: "opus" }, { harness: "opencode", model: "deepseek-r1" }, "USAGE_LIMIT", 1),
+    ];
+    const result = nextFallbackTier({
+      session: makeSession({ agent: "opencode", model: "deepseek-r1" }),
+      failure: USAGE_LIMIT,
+      tiers: TIERS,
+      events,
+      shuttingDown: false,
+      stopRequested: false,
+    });
+    expect(result).toEqual({
+      index: 2,
+      from: { harness: "opencode", model: "deepseek-r1" },
+      to: TIERS[2],
+      logGeneration: 2,
+    });
+  });
+
+  it("does not count COOLDOWN skips in logGeneration", () => {
+    const events: AgentEvent[] = [
+      makeFallback(1, { harness: "claude", model: "opus" }, { harness: "opencode", model: "deepseek-r1" }, "COOLDOWN", 1),
+    ];
+    const result = nextFallbackTier({
+      session: makeSession({ agent: "opencode", model: "deepseek-r1" }),
+      failure: USAGE_LIMIT,
+      tiers: TIERS,
+      events,
+      shuttingDown: false,
+      stopRequested: false,
+    });
+    expect(result).toEqual({
+      index: 2,
+      from: { harness: "opencode", model: "deepseek-r1" },
+      to: TIERS[2],
+      logGeneration: 1,
+    });
+  });
+
+  it("rejects open sessions, missing role, empty tiers, non-USAGE_LIMIT failures, shutdown, stop, and last tier", () => {
+    const base = {
+      session: makeSession(),
+      failure: USAGE_LIMIT,
+      tiers: TIERS,
+      events: [] as AgentEvent[],
+      shuttingDown: false,
+      stopRequested: false,
+    };
+
+    expect(nextFallbackTier({ ...base, session: makeSession({ origin: "open" }) })).toBeNull();
+    expect(nextFallbackTier({ ...base, session: makeSession({ role: null }) })).toBeNull();
+    expect(nextFallbackTier({ ...base, session: makeSession({ role: undefined }) })).toBeNull();
+    expect(nextFallbackTier({ ...base, tiers: [] })).toBeNull();
+    expect(nextFallbackTier({ ...base, failure: undefined })).toBeNull();
+    expect(nextFallbackTier({ ...base, failure: { code: "TASK_ERROR", blame: "task", retryable: false } })).toBeNull();
+    expect(nextFallbackTier({ ...base, failure: { code: "SPAWN_FAILED", blame: "infra", retryable: false } })).toBeNull();
+    expect(nextFallbackTier({ ...base, shuttingDown: true })).toBeNull();
+    expect(nextFallbackTier({ ...base, stopRequested: true })).toBeNull();
+    expect(
+      nextFallbackTier({
+        ...base,
+        session: makeSession({ agent: "codex", model: "gpt-5" }),
+        events: [
+          makeFallback(1, { harness: "claude", model: "opus" }, { harness: "opencode", model: "deepseek-r1" }, "USAGE_LIMIT", 1),
+          makeFallback(2, { harness: "opencode", model: "deepseek-r1" }, { harness: "codex", model: "gpt-5" }, "USAGE_LIMIT", 2),
+        ],
+      }),
+    ).toBeNull();
+  });
+});
+
+describe("pickStartingTier", () => {
+  const now = new Date("2026-12-19T12:00:00.000Z");
+
+  it("picks the first tier when no harness is in active cooldown", () => {
+    const picked = pickStartingTier(
+      TIERS,
+      [{ harness: "claude", until: "2026-12-19T12:00:00.000Z" }],
+      now,
+    );
+    expect(picked).toEqual({ index: 0, tier: TIERS[0], skipped: [] });
+  });
+
+  it("skips tiers whose harness is in active cooldown and records skipped entries", () => {
+    const picked = pickStartingTier(
+      TIERS,
+      [
+        { harness: "claude", until: "2026-12-19T13:00:00.000Z" },
+        { harness: "opencode", until: "2026-12-19T12:30:00.000Z" },
+      ],
+      now,
+    );
+    expect(picked).toEqual({
+      index: 2,
+      tier: TIERS[2],
+      skipped: [
+        { harness: "claude", model: "opus", until: "2026-12-19T13:00:00.000Z" },
+        { harness: "opencode", model: "deepseek-r1", until: "2026-12-19T12:30:00.000Z" },
+      ],
+    });
+  });
+
+  it("starts at the primary tier with empty skipped list when all tiers are in cooldown", () => {
+    const picked = pickStartingTier(
+      TIERS,
+      [
+        { harness: "claude", until: "2026-12-19T13:00:00.000Z" },
+        { harness: "opencode", until: "2026-12-19T13:00:00.000Z" },
+        { harness: "codex", until: "2026-12-19T13:00:00.000Z" },
+      ],
+      now,
+    );
+    expect(picked).toEqual({ index: 0, tier: TIERS[0], skipped: [] });
+  });
+});
+
+describe("extractOriginalPrompt", () => {
+  it("prefers raw.rawPrompt from the earliest turn.started event", () => {
+    const events: AgentEvent[] = [
+      createEvent({
+        type: "turn.started",
+        sessionId: "sess-1",
+        sequence: 5,
+        prompt: "follow-up",
+        raw: { rawPrompt: "wrong turn" },
+      }),
+      createEvent({
+        type: "turn.started",
+        sessionId: "sess-1",
+        sequence: 1,
+        prompt: "role contract + original prompt",
+        raw: { rawPrompt: "original prompt" },
+      }),
+    ];
+    expect(extractOriginalPrompt(events)).toBe("original prompt");
+  });
+
+  it("falls back to event.prompt for legacy sessions without raw.rawPrompt", () => {
+    const events: AgentEvent[] = [
+      createEvent({
+        type: "turn.started",
+        sessionId: "sess-1",
+        sequence: 1,
+        prompt: "legacy prompt",
+      }),
+    ];
+    expect(extractOriginalPrompt(events)).toBe("legacy prompt");
+  });
+
+  it("returns undefined when no turn.started event exists", () => {
+    expect(extractOriginalPrompt([])).toBeUndefined();
+  });
+});
+
+describe("findPendingBootFallback", () => {
+  it("returns emit_and_start for a failed USAGE_LIMIT session with an untried next tier", () => {
+    const events: AgentEvent[] = [
+      createEvent({ type: "turn.started", sessionId: "sess-1", sequence: 1, prompt: "go" }),
+      createEvent({ type: "session.failed", sessionId: "sess-1", sequence: 2, error: "limit", failure: USAGE_LIMIT }),
+    ];
+    const plan = findPendingBootFallback(
+      makeSession({ status: "failed", failure: USAGE_LIMIT }),
+      events,
+      TIERS,
+    );
+    expect(plan).toEqual({
+      mode: "emit_and_start",
+      index: 1,
+      from: { harness: "claude", model: "opus" },
+      to: TIERS[1],
+      logGeneration: 1,
+    });
+  });
+
+  it("returns null for emit_and_start when a turn.started occurred after the last session.failed", () => {
+    const events: AgentEvent[] = [
+      createEvent({ type: "session.failed", sessionId: "sess-1", sequence: 1, error: "limit", failure: USAGE_LIMIT }),
+      createEvent({ type: "turn.started", sessionId: "sess-1", sequence: 2, prompt: "retried" }),
+    ];
+    expect(
+      findPendingBootFallback(makeSession({ status: "failed", failure: USAGE_LIMIT }), events, TIERS),
+    ).toBeNull();
+  });
+
+  it("returns start_only when a starting/working session ends on USAGE_LIMIT session.fallback ignoring usage.updated", () => {
+    const events: AgentEvent[] = [
+      makeFallback(1, { harness: "claude", model: "opus" }, { harness: "codex", model: "gpt-5" }, "USAGE_LIMIT", 2),
+      createEvent({ type: "usage.updated", sessionId: "sess-1", sequence: 2, usage: { inputTokens: 10 } }),
+    ];
+    const plan = findPendingBootFallback(
+      makeSession({ status: "starting", agent: "codex", model: "gpt-5" }),
+      events,
+      TIERS,
+    );
+    expect(plan).toEqual({
+      mode: "start_only",
+      index: 2,
+      to: TIERS[2],
+      logGeneration: 1,
+    });
+  });
+
+  it("returns null for open sessions, COOLDOWN fallback as last event, or exhausted tiers", () => {
+    const cooldownEvents: AgentEvent[] = [
+      makeFallback(1, { harness: "claude", model: "opus" }, { harness: "opencode", model: "deepseek-r1" }, "COOLDOWN", 1),
+    ];
+    expect(
+      findPendingBootFallback(makeSession({ origin: "open", status: "failed", failure: USAGE_LIMIT }), [], TIERS),
+    ).toBeNull();
+    expect(
+      findPendingBootFallback(makeSession({ status: "starting", agent: "opencode", model: "deepseek-r1" }), cooldownEvents, TIERS),
+    ).toBeNull();
+    expect(
+      findPendingBootFallback(
+        makeSession({ status: "failed", agent: "codex", model: "gpt-5", failure: USAGE_LIMIT }),
+        [
+          makeFallback(1, { harness: "claude", model: "opus" }, { harness: "opencode", model: "deepseek-r1" }, "USAGE_LIMIT", 1),
+          makeFallback(2, { harness: "opencode", model: "deepseek-r1" }, { harness: "codex", model: "gpt-5" }, "USAGE_LIMIT", 2),
+          createEvent({ type: "session.failed", sessionId: "sess-1", sequence: 3, error: "limit", failure: USAGE_LIMIT }),
+        ],
+        TIERS,
+      ),
+    ).toBeNull();
+  });
+});

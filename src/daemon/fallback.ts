@@ -1,0 +1,245 @@
+import type { RoleTier } from "../config/config.js";
+import type { ReasoningEffort } from "../core/driver.js";
+import type { FailureInfo } from "../core/errors.js";
+import type { AgentEvent, SessionFallbackEvent, TurnStartedEvent } from "../core/events.js";
+import type { AgentId, Session } from "../core/session.js";
+
+export const FALLBACK_NOTICE =
+  "The previous tier hit its account usage limit before finishing. Inspect `git status` and `git diff` first because the directory may contain partial work, then continue the task below.";
+
+export function buildFallbackPrompt(originalPrompt: string): string {
+  return `${FALLBACK_NOTICE}\n\n${originalPrompt}`;
+}
+
+export interface TierProgress {
+  currentTierIndex: number;
+  triedTiers: Array<{ harness: AgentId; model: string }>;
+  usageLimitFallbacks: number;
+}
+
+function sortBySequence<T extends AgentEvent>(events: readonly T[]): T[] {
+  return events
+    .map((event, order) => ({ event, order }))
+    .sort((a, b) => {
+      if (
+        a.event.sequence !== undefined &&
+        b.event.sequence !== undefined &&
+        a.event.sequence !== b.event.sequence
+      ) {
+        return a.event.sequence - b.event.sequence;
+      }
+      return a.order - b.order;
+    })
+    .map((entry) => entry.event);
+}
+
+export function deriveTierProgress(events: readonly AgentEvent[], primary?: RoleTier): TierProgress {
+  const fallbacks = sortBySequence(
+    events.filter((event): event is SessionFallbackEvent => event.type === "session.fallback"),
+  );
+
+  const seen = new Set<string>();
+  const triedTiers: Array<{ harness: AgentId; model: string }> = [];
+  const recordTried = (tier: { harness: AgentId; model: string }) => {
+    const key = `${tier.harness}\0${tier.model}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    triedTiers.push({ harness: tier.harness, model: tier.model });
+  };
+
+  if (fallbacks.length === 0) {
+    if (primary) recordTried(primary);
+    return { currentTierIndex: 0, triedTiers, usageLimitFallbacks: 0 };
+  }
+
+  recordTried(fallbacks[0].from);
+  let usageLimitFallbacks = 0;
+  for (const fallback of fallbacks) {
+    recordTried(fallback.to);
+    if (fallback.reason === "USAGE_LIMIT") {
+      usageLimitFallbacks += 1;
+    }
+  }
+
+  return {
+    currentTierIndex: fallbacks[fallbacks.length - 1].tier,
+    triedTiers,
+    usageLimitFallbacks,
+  };
+}
+
+export function resolveFallbackEffort(
+  tier: RoleTier,
+  sessionEffort: ReasoningEffort | undefined,
+): ReasoningEffort | undefined {
+  if (tier.harness === "opencode") return undefined;
+  return tier.effort ?? sessionEffort;
+}
+
+export interface NextFallbackTierInput {
+  session: Session;
+  failure: FailureInfo | undefined;
+  tiers: readonly RoleTier[];
+  events: readonly AgentEvent[];
+  shuttingDown: boolean;
+  stopRequested: boolean;
+}
+
+export interface NextFallbackTierPlan {
+  index: number;
+  from: RoleTier;
+  to: RoleTier;
+  logGeneration: number;
+}
+
+export function nextFallbackTier(input: NextFallbackTierInput): NextFallbackTierPlan | null {
+  const { session, failure, tiers, events, shuttingDown, stopRequested } = input;
+  if (shuttingDown || stopRequested) return null;
+  if (session.origin === "open" || !session.role || tiers.length === 0) return null;
+  if (failure?.code !== "USAGE_LIMIT") return null;
+
+  const progress = deriveTierProgress(events, tiers[0]);
+  const nextIndex = progress.currentTierIndex + 1;
+  if (nextIndex >= tiers.length) return null;
+
+  return {
+    index: nextIndex,
+    from: {
+      harness: session.agent,
+      model: session.model ?? tiers[progress.currentTierIndex]?.model ?? "",
+    },
+    to: tiers[nextIndex],
+    logGeneration: progress.usageLimitFallbacks + 1,
+  };
+}
+
+export interface SkippedTier {
+  harness: AgentId;
+  model: string;
+  until: string;
+}
+
+export interface StartingTierSelection {
+  index: number;
+  tier: RoleTier;
+  skipped: SkippedTier[];
+}
+
+export function pickStartingTier(
+  tiers: readonly RoleTier[],
+  cooldowns: readonly { harness: AgentId; until: string }[],
+  now: Date,
+): StartingTierSelection {
+  if (tiers.length === 0) {
+    throw new Error("pickStartingTier requires at least one tier");
+  }
+
+  const nowMs = now.getTime();
+  const activeCooldowns = new Map<AgentId, string>();
+  for (const cooldown of cooldowns) {
+    const untilMs = Date.parse(cooldown.until);
+    if (!Number.isFinite(untilMs) || untilMs <= nowMs) continue;
+    const previous = activeCooldowns.get(cooldown.harness);
+    if (!previous || untilMs > Date.parse(previous)) {
+      activeCooldowns.set(cooldown.harness, cooldown.until);
+    }
+  }
+
+  const skipped: SkippedTier[] = [];
+  for (let index = 0; index < tiers.length; index++) {
+    const tier = tiers[index];
+    const until = activeCooldowns.get(tier.harness);
+    if (until === undefined) {
+      return { index, tier, skipped };
+    }
+    skipped.push({ harness: tier.harness, model: tier.model, until });
+  }
+
+  // Every tier is in cooldown; start from the primary tier without warnings.
+  return { index: 0, tier: tiers[0], skipped: [] };
+}
+
+export function extractOriginalPrompt(events: readonly AgentEvent[]): string | undefined {
+  const firstTurn = sortBySequence(
+    events.filter((event): event is TurnStartedEvent => event.type === "turn.started"),
+  )[0];
+  if (!firstTurn) return undefined;
+
+  if (firstTurn.raw && typeof firstTurn.raw === "object") {
+    const rawPrompt = (firstTurn.raw as Record<string, unknown>).rawPrompt;
+    if (typeof rawPrompt === "string" && rawPrompt.length > 0) {
+      return rawPrompt;
+    }
+  }
+  return firstTurn.prompt;
+}
+
+export interface PendingBootFallback {
+  mode: "emit_and_start" | "start_only";
+  index: number;
+  from?: RoleTier;
+  to: RoleTier;
+  logGeneration: number;
+}
+
+export function findPendingBootFallback(
+  session: Session,
+  events: readonly AgentEvent[],
+  tiers: readonly RoleTier[],
+): PendingBootFallback | null {
+  if (session.origin === "open" || !session.role || tiers.length === 0) return null;
+
+  const ordered = sortBySequence(events);
+  const progress = deriveTierProgress(ordered, tiers[0]);
+
+  if (session.status === "failed" && session.failure?.code === "USAGE_LIMIT") {
+    const nextIndex = progress.currentTierIndex + 1;
+    if (nextIndex >= tiers.length) return null;
+
+    let lastFailedIdx = -1;
+    for (let i = ordered.length - 1; i >= 0; i--) {
+      if (ordered[i].type === "session.failed") {
+        lastFailedIdx = i;
+        break;
+      }
+    }
+    const startedAfterFailure =
+      lastFailedIdx >= 0 && ordered.slice(lastFailedIdx + 1).some((event) => event.type === "turn.started");
+    if (startedAfterFailure) return null;
+
+    return {
+      mode: "emit_and_start",
+      index: nextIndex,
+      from: {
+        harness: session.agent,
+        model: session.model ?? tiers[progress.currentTierIndex]?.model ?? "",
+      },
+      to: tiers[nextIndex],
+      logGeneration: progress.usageLimitFallbacks + 1,
+    };
+  }
+
+  if (session.status === "starting" || session.status === "working") {
+    const meaningful = ordered.filter((event) => event.type !== "usage.updated");
+    const last = meaningful[meaningful.length - 1];
+    if (last?.type === "session.fallback" && last.reason === "USAGE_LIMIT") {
+      const configuredTier = tiers[last.tier];
+      const effort =
+        configuredTier?.harness === last.to.harness && configuredTier?.model === last.to.model
+          ? configuredTier.effort
+          : undefined;
+      return {
+        mode: "start_only",
+        index: last.tier,
+        to: {
+          harness: last.to.harness,
+          model: last.to.model,
+          ...(effort !== undefined ? { effort } : {}),
+        },
+        logGeneration: progress.usageLimitFallbacks,
+      };
+    }
+  }
+
+  return null;
+}

@@ -458,14 +458,14 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] `nextFallbackTier` rejeita `open`, sem role, sem binding, erro não-`USAGE_LIMIT`, `shuttingDown`, `stopRequested` e último tier
-- [ ] `deriveTierProgress` deriva índice atual, tiers tentados e `usageLimitFallbacks` exclusivamente dos eventos `session.fallback`
-- [ ] `resolveFallbackEffort` usa `tier.effort ?? sessionEffort` e `undefined` para `opencode`
-- [ ] `pickStartingTier` pula harnesses em cooldown ativo e retorna índice `0` se todos estiverem em cooldown
-- [ ] `extractOriginalPrompt` prioriza `raw.rawPrompt` do primeiro `turn.started` e cai para `event.prompt` em sessões legadas
-- [ ] `findPendingBootFallback` cobre os dois casos de restart (`emit_and_start` e `start_only`)
-- [ ] Testes unitários criados em `tests/fallback.test.ts` cobrindo todas as funções e edge cases
-- [ ] Gate passa: `npx vitest run tests/fallback.test.ts && npx tsc --noEmit -p .`
+- [x] `nextFallbackTier` rejeita `open`, sem role, sem binding, erro não-`USAGE_LIMIT`, `shuttingDown`, `stopRequested` e último tier
+- [x] `deriveTierProgress` deriva índice atual, tiers tentados e `usageLimitFallbacks` exclusivamente dos eventos `session.fallback`
+- [x] `resolveFallbackEffort` usa `tier.effort ?? sessionEffort` e `undefined` para `opencode`
+- [x] `pickStartingTier` pula harnesses em cooldown ativo e retorna índice `0` se todos estiverem em cooldown
+- [x] `extractOriginalPrompt` prioriza `raw.rawPrompt` do primeiro `turn.started` e cai para `event.prompt` em sessões legadas
+- [x] `findPendingBootFallback` cobre os dois casos de restart (`emit_and_start` e `start_only`)
+- [x] Testes unitários criados em `tests/fallback.test.ts` cobrindo todas as funções e edge cases
+- [x] Gate passa: `npx vitest run tests/fallback.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: unit
 **Gate**: full
