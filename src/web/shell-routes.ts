@@ -34,18 +34,16 @@ export function createShellRoutes(options: ShellRoutesOptions): WebRoute[] {
 
   let detecting: Promise<void> | undefined;
 
-  // Detection takes seconds, and the counts beside it are wanted at once. So
-  // the answer never waits for it: it carries the last count, a stale one
-  // included, and a fresh detection runs behind it.
-  function detected(): number | null {
+  // Detection takes seconds and keeps the daemon busy meanwhile, so the
+  // answer never waits for it: it carries the last count, a stale one
+  // included, and a fresh detection starts only once the answer is out.
+  function refreshDetection(): void {
     const at = clock();
-    if ((!detection || at - detection.at >= DETECTION_TTL_MS) && !detecting) {
-      detecting = detectHarnesses()
-        .then((count) => { detection = { at: clock(), detected: count }; })
-        .catch(() => {})
-        .finally(() => { detecting = undefined; });
-    }
-    return detection ? detection.detected : null;
+    if (detecting || (detection && at - detection.at < DETECTION_TTL_MS)) return;
+    detecting = detectHarnesses()
+      .then((count) => { detection = { at: clock(), detected: count }; })
+      .catch(() => {})
+      .finally(() => { detecting = undefined; });
   }
 
   return [{
@@ -57,13 +55,14 @@ export function createShellRoutes(options: ShellRoutesOptions): WebRoute[] {
         return;
       }
       try {
-        const count = detected();
         const snapshot = await options.loadNow();
+        const count = detection ? detection.detected : null;
         writeJson(response, 200, {
           needsYou: snapshot.needsYou.length + snapshot.more,
           runningRuns: snapshot.running.length,
           harnesses: count === null ? null : { detected: count, total: SUPPORTED_HARNESSES },
         } satisfies ShellStatus);
+        refreshDetection();
       } catch (error) {
         writeJson(response, 500, { error: error instanceof Error ? error.message : String(error) });
       }
