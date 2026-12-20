@@ -242,22 +242,22 @@ CodeDeck records sessions, but nothing above a session. The unit a human cares a
 | -------------- | ----- | ----- | ------ |
 | BOARD-01 | P1: Cards per project | Design | In Tasks |
 | BOARD-02 | P1: Cards per project | Design | In Tasks |
-| BOARD-03 | P1: Cards per project | Design | In Tasks |
+| BOARD-03 | P1: Cards per project | Design | Implementing |
 | BOARD-04 | P1: Cards per project | Design | In Tasks |
 | BOARD-05 | P1: Cards per project | Design | In Tasks |
 | BOARD-06 | P1: Cards per project | Design | In Tasks |
 | BOARD-07 | P1: Cards per project | Design | In Tasks |
-| BOARD-08 | P1: Cards per project | Design | In Tasks |
+| BOARD-08 | P1: Cards per project | Design | Implementing |
 | BOARD-09 | P1: Cards per project | Design | In Tasks |
 | BOARD-10 | P1: Cards per project | Design | In Tasks |
 | BOARD-43 | P1: Cards per project | Design | In Tasks |
-| BOARD-44 | P1: Cards per project | Design | In Tasks |
+| BOARD-44 | P1: Cards per project | Design | Implementing |
 | BOARD-52 | P1: Cards per project | Design | In Tasks |
 | BOARD-57 | P1: Cards per project | Design | In Tasks |
 | BOARD-11 | P1: Spec on the card | Design | In Tasks |
 | BOARD-12 | P1: Spec on the card | Design | In Tasks |
 | BOARD-13 | P1: Spec on the card | Design | In Tasks |
-| BOARD-18 | P1: Spec on the card | Design | In Tasks |
+| BOARD-18 | P1: Spec on the card | Design | Implementing |
 | BOARD-19 | P1: Spec on the card | Design | In Tasks |
 | BOARD-20 | P1: Spec on the card | Design | In Tasks |
 | BOARD-21 | P1: Spec on the card | Design | In Tasks |
@@ -271,16 +271,16 @@ CodeDeck records sessions, but nothing above a session. The unit a human cares a
 | BOARD-17 | P1: Audit log | Design | In Tasks |
 | BOARD-24 | P1: Audit log | Design | In Tasks |
 | BOARD-30 | P1: Audit log | Design | In Tasks |
-| BOARD-46 | P1: Audit log | Design | In Tasks |
+| BOARD-46 | P1: Audit log | Design | Implementing |
 | BOARD-22 | P1: Sessions linked to cards | Design | In Tasks |
 | BOARD-25 | P1: Sessions linked to cards | Design | In Tasks |
 | BOARD-26 | P1: Sessions linked to cards | Design | In Tasks |
 | BOARD-27 | P1: Sessions linked to cards | Design | In Tasks |
-| BOARD-28 | P1: Sessions linked to cards | Design | In Tasks |
+| BOARD-28 | P1: Sessions linked to cards | Design | Implementing |
 | BOARD-29 | P1: Sessions linked to cards | Design | In Tasks |
 | BOARD-50 | P1: Sessions linked to cards | Design | In Tasks |
-| BOARD-55 | P1: Sessions linked to cards | Design | In Tasks |
-| BOARD-56 | P1: Sessions linked to cards | Design | In Tasks |
+| BOARD-55 | P1: Sessions linked to cards | Design | Implementing |
+| BOARD-56 | P1: Sessions linked to cards | Design | Implementing |
 | BOARD-32 | P2: Board page | Design | In Tasks |
 | BOARD-33 | P2: Board page | Design | In Tasks |
 | BOARD-34 | P2: Board page | Design | In Tasks |
@@ -295,7 +295,7 @@ CodeDeck records sessions, but nothing above a session. The unit a human cares a
 | BOARD-41 | P3: Archive and reference | Design | In Tasks |
 | BOARD-42 | P3: Archive and reference | Design | In Tasks |
 | BOARD-49 | P3: Archive and reference | Design | In Tasks |
-| BOARD-53 | P3: Archive and reference | Design | In Tasks |
+| BOARD-53 | P3: Archive and reference | Design | Implementing |
 | BOARD-54 | P3: Archive and reference | Design | In Tasks |
 
 **Coverage:** 57 total, 57 mapped to tasks, 0 unmapped.

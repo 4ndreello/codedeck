@@ -100,12 +100,12 @@ T23 → T24 → T25 → T26
 
 **Done when**:
 
-- [ ] Title is trimmed, then rejected when empty or over 200 characters with `INVALID_TITLE`
-- [ ] A stage outside the four names throws `INVALID_STAGE`
-- [ ] Spec and note bounds are measured in UTF-8 bytes (a 3-byte character at the limit is tested)
-- [ ] `cardColumn` returns `attention` for `needs_input`, `dead`, `failed`, `orphaned`, `interrupted`; never for `stopped`; never when the stage is `done`; equals the stage with no sessions
-- [ ] Tests live in `tests/board-rules.test.ts` and assert the outcomes the spec states for the requirements above
-- [ ] Gate check passes: `npx vitest run tests/board-rules.test.ts`
+- [x] Title is trimmed, then rejected when empty or over 200 characters with `INVALID_TITLE`
+- [x] A stage outside the four names throws `INVALID_STAGE`
+- [x] Spec and note bounds are measured in UTF-8 bytes (a 3-byte character at the limit is tested)
+- [x] `cardColumn` returns `attention` for `needs_input`, `dead`, `failed`, `orphaned`, `interrupted`; never for `stopped`; never when the stage is `done`; equals the stage with no sessions
+- [x] Tests live in `tests/board-rules.test.ts` and assert the outcomes the spec states for the requirements above
+- [x] Gate check passes: `npx vitest run tests/board-rules.test.ts`
 
 **Tests**: unit
 **Gate**: quick
