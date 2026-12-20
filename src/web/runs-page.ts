@@ -19,6 +19,10 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     var date = new Date(iso);
     return ("0" + date.getHours()).slice(-2) + ":" + ("0" + date.getMinutes()).slice(-2);
   }
+  function groupOf(run) {
+    if (run.active > 0) return "running";
+    return sameDay(run.updatedAt, state.data.generatedAt) ? "today" : "older";
+  }
   function findRun(id) { return state.data.runs.filter(function (run) { return run.runId === id; })[0]; }
   // A finished run shows what its workers still need, so a failed run never reads as done.
   function runKind(run) {
@@ -45,7 +49,11 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     var run = state.run ? findRun(state.run) : null;
     if (!run) {
       state.missing = !!state.run;
-      run = runs[0] || null;
+      // The first run of an open group; a folded group's rows cannot show the selection.
+      run = runs.filter(function (candidate) {
+        var key = groupOf(candidate);
+        return !isFolded("runs:" + key) && (key !== "older" || state.all);
+      })[0] || runs[0] || null;
       state.run = run ? run.runId : null;
       state.session = null;
     }
@@ -105,7 +113,7 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     // take the keyboard focus or the hover off the row under the user.
     var listed = JSON.stringify([data.runs.map(function (run) {
       return [run.runId, run.active, run.total, run.updatedAt, runTitle(run), runKind(run).label];
-    }), state.all, state.run, String(data.generatedAt).slice(0, 16), folds]);
+    }), state.all, state.run, String(data.generatedAt).slice(0, 16), isFolded("runs:running"), isFolded("runs:today"), isFolded("runs:older")]);
     if (listed !== state.listed) {
       var first = !state.listed;
       state.listed = listed;
@@ -267,7 +275,7 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
   // take the focus away; it catches up once the draft is sent or cleared.
   function signatureOf(run) {
     var typing = !!(state.session && state.drafts[state.session]);
-    return JSON.stringify([typing ? state.run : run, state.session, state.missing, typing ? null : state.events, state.busy, state.notes, folds]);
+    return JSON.stringify([typing ? state.run : run, state.session, state.missing, typing ? null : state.events, state.busy, state.notes, isFolded("runs:events"), isFolded("runs:workers")]);
   }
 
   function renderDetail() {

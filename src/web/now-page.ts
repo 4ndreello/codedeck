@@ -16,9 +16,13 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
 
   function select() {
     var data = state.data;
-    var keys = data.needsYou.map(needKey).concat(data.running.map(runKey));
+    var needs = data.needsYou.map(needKey);
+    var running = data.running.map(runKey);
+    var keys = needs.concat(running);
     if (state.selected && keys.indexOf(state.selected) >= 0) return;
-    state.selected = keys.length ? keys[0] : null;
+    // The first item of an open group; a folded group's rows cannot show the selection.
+    var shown = (isFolded("now:needs") ? [] : needs).concat(isFolded("now:running") ? [] : running);
+    state.selected = shown[0] || keys[0] || null;
   }
 
   // The role and the harness as marks alone: the list is narrow, and the names
@@ -62,7 +66,7 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     children.push(h("p", { class: "empty", text: "Showing the last 24 hours" }));
     // Rows are replaced only when what they show changed, so a poll does not
     // take the keyboard focus or the hover off the row under the user.
-    var listed = JSON.stringify([data.needsYou, data.more, data.running, state.selected, String(data.generatedAt).slice(0, 16), folds]);
+    var listed = JSON.stringify([data.needsYou, data.more, data.running, state.selected, String(data.generatedAt).slice(0, 16), isFolded("now:needs"), isFolded("now:running")]);
     if (listed !== state.listed) {
       var first = !state.listed;
       state.listed = listed;
@@ -209,7 +213,7 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
   function signatureOf(chosen) {
     if (!chosen) return "";
     var events = !state.drafts[chosen.id] && state.events && state.events.id === chosen.id ? state.events.events : null;
-    return JSON.stringify([state.selected, chosen.value, !!state.busy[chosen.id], state.notes[chosen.id] || null, events, folds]);
+    return JSON.stringify([state.selected, chosen.value, !!state.busy[chosen.id], state.notes[chosen.id] || null, events, isFolded("now:events"), isFolded("now:workers")]);
   }
 
   function renderDetail() {

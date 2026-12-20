@@ -63,14 +63,19 @@ function tile(name, color, large) {
 // localStorage, read once per page. Without storage the fold still works
 // for the visit.
 var FOLD_STORE = "codedeck.folded";
-var folds = (function () {
+function readFolds() {
   try {
     var parsed = JSON.parse(window.localStorage.getItem(FOLD_STORE) || "{}");
     return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
   } catch (error) { return {}; }
-})();
+}
+var folds = readFolds();
 function isFolded(key) { return folds[key] === 1; }
 function setFolded(key, folded) {
+  // Start from what is stored, so a fold made in another tab since this page
+  // read the map is kept. Without storage that is empty, so keep this page's.
+  var stored = readFolds();
+  if (Object.keys(stored).length || !Object.keys(folds).length) folds = stored;
   if (folded) folds[key] = 1;
   else delete folds[key];
   try { window.localStorage.setItem(FOLD_STORE, JSON.stringify(folds)); } catch (error) {}

@@ -593,4 +593,11 @@ describe("Runs page script", () => {
     expect(again.list.findAll((element) => element.getAttribute("data-run") !== null).map((element) => element.getAttribute("data-run"))).toEqual(["A"]);
     expect(again.fold("runs:workers")!.getAttribute("aria-expanded")).toBe("false");
   });
+
+  it("selects the first run of an open group when Running is folded", async () => {
+    const storage = new Map([["codedeck.folded", JSON.stringify({ "runs:running": 1 })]]);
+    const page = open(TWO_RUNS(), { storage });
+    await page.settle();
+    expect(page.selectedRun()).toBe("B");
+  });
 });

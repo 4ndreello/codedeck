@@ -444,4 +444,20 @@ describe("Now page script", () => {
     expect(page.rows()).toHaveLength(0);
     expect(page.fold("now:needs")!.getAttribute("aria-expanded")).toBe("false");
   });
+
+  it("selects the first item of an open group when Needs you is folded", async () => {
+    const storage = new Map([["codedeck.folded", JSON.stringify({ "now:needs": 1 })]]);
+    const page = open(snapshot([need({ id: "q", kind: "question" })], [run([node({ id: "w" })])]), { storage });
+    await page.settle();
+    expect(page.selectedKey()).toBe("run:run-9");
+  });
+
+  it("keeps a fold made in another tab when it folds here", async () => {
+    const storage = new Map<string, string>();
+    const page = open(snapshot([need({ id: "q", kind: "question" })], [run([node({ id: "w" })])]), { storage });
+    await page.settle();
+    storage.set("codedeck.folded", JSON.stringify({ "runs:today": 1 }));
+    page.fold("now:running")!.click();
+    expect(JSON.parse(storage.get("codedeck.folded")!)).toEqual({ "runs:today": 1, "now:running": 1 });
+  });
 });
