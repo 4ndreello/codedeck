@@ -348,7 +348,7 @@ describe("pty input gate", () => {
   });
 
   it.each([
-    { name: "a kitty Esc key", input: "\u001b[27u", segments: [{ csi: "u", params: 1 }] },
+    { name: "a kitty Esc key", input: "\u001b[27u", segments: [{ csi: true, params: 1, bytes: 5 }] },
     { name: "an SGR mouse report", input: "\u001b[<35;48;1M", segments: ["1b5b3c33353b34383b314d"] },
     { name: "an SS3 arrow key", input: "\u001bOA", segments: ["1b4f41"] },
     { name: "an SS3 keypad key", input: "\u001bOp", segments: [{ ss3: true }] },
@@ -374,19 +374,19 @@ describe("pty input gate", () => {
     {
       name: "kitty keyboard protocol keys",
       input: "\u001b[112u\u001b[97u\u001b[115u\u001b[115u",
-      segments: [{ csi: "u", params: 1 }, { csi: "u", params: 1 }, { csi: "u", params: 1 }, { csi: "u", params: 1 }],
+      segments: [{ csi: true, params: 1, bytes: 6 }, { csi: true, params: 1, bytes: 5 }, { csi: true, params: 1, bytes: 6 }, { csi: true, params: 1, bytes: 6 }],
       leaks: ["112", "97", "115", "70", "61", "73"],
     },
     {
       name: "kitty keys with modifiers and associated text",
       input: "\u001b[97;3u\u001b[112;1;112u",
-      segments: [{ csi: "u", params: 2 }, { csi: "u", params: 3 }],
+      segments: [{ csi: true, params: 2, bytes: 7 }, { csi: true, params: 3, bytes: 12 }],
       leaks: ["97", "112", "61", "70"],
     },
     {
       name: "modifyOtherKeys keys",
       input: "\u001b[27;5;97~\u001b[27;2;80~",
-      segments: [{ csi: "~", params: 3 }, { csi: "~", params: 3 }],
+      segments: [{ csi: true, params: 3, bytes: 10 }, { csi: true, params: 3, bytes: 10 }],
       leaks: ["97", "80", "61", "50"],
     },
     {
@@ -398,8 +398,14 @@ describe("pty input gate", () => {
     {
       name: "a CSI that swallows typed text up to a letter",
       input: "\u001b[1234 5678 9012 3456x",
-      segments: [{ csi: "x", params: 1 }],
-      leaks: ["1234", "5678", "3132", "3536"],
+      segments: [{ csi: true, params: 1, bytes: 22 }],
+      leaks: ["1234", "5678", "3132", "3536", "x", "78", "120"],
+    },
+    {
+      name: "Alt+[ then a typed letter",
+      input: "\u001b[j\u001b[k",
+      segments: [{ csi: true, params: 0, bytes: 3 }, { csi: true, params: 0, bytes: 3 }],
+      leaks: ["j", "k", "6a", "6b", "106", "107"],
     },
     {
       name: "an OSC 52 clipboard reply",

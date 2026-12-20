@@ -54,7 +54,7 @@ export type RedactedInputSegment =
   | { printable: number }
   | { alt: true }
   | { ss3: true }
-  | { csi: string; params: number }
+  | { csi: true; params: number; bytes: number }
   | { unterminated: "csi"; bytes: number }
   | { osc: number | null; bytes: number }
   | { dcs: true; bytes: number }
@@ -65,9 +65,12 @@ const ESC = 0x1b;
 const BEL = 0x07;
 
 // CSI forms that never carry the codepoint of a typed key, so they stay
-// verbatim. Every other CSI keeps only its final byte and parameter count:
-// the kitty keyboard protocol (`ESC[112u`) and modifyOtherKeys
-// (`ESC[27;5;97~`) put the typed character in the parameters.
+// verbatim. Every other CSI keeps only its parameter count and size: the
+// kitty keyboard protocol (`ESC[112u`) and modifyOtherKeys (`ESC[27;5;97~`)
+// put the typed character in the parameters, and Alt+[ then a typed letter
+// reads as a CSI whose final byte is that letter.
+// Known residual: typed text that happens to form an allowlisted shape
+// (Alt+[ then "1;5A", Alt+Shift+O then "A") looks like a real key without timing.
 const VERBATIM_CSI = [
   /^\u001b\[[IO]$/, // NOSONAR: focus in and out
   /^\u001b\[20[01]~$/, // NOSONAR: bracketed paste markers
@@ -105,9 +108,10 @@ function csiSequence(chunk: Buffer, start: number): EscapeSequence {
   const sequence = chunk.subarray(start, end + 1).toString("latin1");
   if (VERBATIM_CSI.some((form) => form.test(sequence))) return { length: end + 1 - start };
   const parameters = sequence.slice(2, -1);
+  const bytes = end + 1 - start;
   return {
-    length: end + 1 - start,
-    redacted: { csi: sequence.slice(-1), params: parameters === "" ? 0 : parameters.split(";").length },
+    length: bytes,
+    redacted: { csi: true, params: parameters === "" ? 0 : parameters.split(";").length, bytes },
   };
 }
 
