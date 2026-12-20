@@ -1,5 +1,6 @@
 import { BRAND_CSS, LOGO_FAVICON_HREF, renderLogoSvg } from "./brand.js";
 import { icon, type IconName } from "./icons.js";
+import { renderHarnessSprite } from "./setup-icons.js";
 
 export const SHELL_DESTINATIONS = [
   { label: "Now", path: "/", icon: "inbox", count: "needsYou" },
@@ -43,7 +44,41 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--link); outline-
 .sidebar nav a:hover { background: var(--surface-hover); color: var(--text); }
 .sidebar nav a[aria-current="page"] { background: var(--surface-selected); color: var(--text); }
 .sidebar nav .count { margin-left: auto; color: var(--text-dim); font-size: 12px; font-variant-numeric: tabular-nums; }
-.sidebar .daemon { margin: auto 0 0; padding: 12px 10px 0; color: var(--text-dim); font-size: 12px; line-height: 18px; }
+.sidebar .sidebar-foot { display: flex; flex-direction: column; gap: 10px; margin: auto 0 0; padding: 12px 0 0; }
+.sidebar .daemon { margin: 0; padding: 0 10px; color: var(--text-dim); font-size: 12px; line-height: 18px; }
+.sidebar .quota { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 0 5px; }
+.sidebar .quota:empty { display: none; }
+.quota-icon { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: var(--surface-hover); color: var(--text-dim); cursor: pointer; transition: background-color 140ms ease; }
+.quota-icon:hover, .quota-icon[aria-expanded="true"] { background: var(--control-line); }
+.quota-icon .quota-ring { position: absolute; inset: 0; width: 28px; height: 28px; pointer-events: none; }
+.quota-ring .quota-track { fill: none; stroke: var(--line); stroke-width: 2; }
+.quota-ring .quota-arc { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.quota-icon.tone-green { color: var(--green); }
+.quota-icon.tone-amber { color: var(--amber); }
+.quota-icon.tone-red { color: var(--red); }
+.quota-icon.tone-red .quota-track { stroke: color-mix(in srgb, var(--red) 35%, var(--line)); }
+.quota-logo { display: inline-flex; align-items: center; justify-content: center; flex: none; color: var(--text-muted); }
+.quota-logo svg { display: block; width: 14px; height: 14px; }
+.quota-icon .quota-logo { position: relative; }
+.quota-pop { position: fixed; z-index: 45; width: 320px; max-width: calc(100% - 16px); max-height: calc(100% - 16px); overflow: auto; padding: 16px; border: 1px solid var(--control-line); border-radius: 12px; background: var(--surface-raised); box-shadow: 0 12px 32px color-mix(in srgb, var(--bg) 75%, transparent); }
+.quota-head { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; font-size: 14px; font-weight: 600; }
+.quota-head .quota-logo { width: 26px; height: 26px; border-radius: var(--radius-control); background: var(--surface-hover); color: var(--text); }
+.quota-head .quota-logo svg { width: 16px; height: 16px; }
+.quota-cooldown { margin-top: 12px; color: var(--red); font-size: 12px; line-height: 17px; overflow-wrap: anywhere; }
+.quota-row { display: grid; grid-template-columns: 44px minmax(0, 1fr) 65px 58px; align-items: center; gap: 8px; font-size: 12px; line-height: 18px; white-space: nowrap; }
+.quota-row + .quota-row { margin-top: 10px; }
+.quota-label { color: var(--text-muted); }
+.quota-left { font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; }
+.quota-left.tone-green { color: var(--green); }
+.quota-left.tone-amber { color: var(--amber); }
+.quota-left.tone-red { color: var(--red); }
+.quota-bar { height: 6px; border-radius: 3px; background: var(--control-line); overflow: hidden; }
+.quota-bar i { display: block; height: 100%; border-radius: 3px; }
+.quota-bar i.tone-green { background: var(--green); }
+.quota-bar i.tone-amber { background: var(--amber); }
+.quota-bar i.tone-red { background: var(--red); }
+.quota-reset { color: var(--text-dim); font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; }
+.quota-foot { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--text-dim); font-size: 11px; line-height: 15px; }
 .list-col { border-right: 1px solid var(--line); overflow-y: auto; }
 .detail-col { min-width: 0; overflow-y: auto; }
 .col-head { padding: 20px 20px 12px; }
@@ -156,12 +191,217 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--link); outline-
 }
 `;
 
-/** Fills the sidebar counts and the daemon line from /api/shell, on load and every 10 s. */
+/** Fills the sidebar counts, quota icons and the daemon line from /api/shell, on load and every 10 s. */
 export const SHELL_SCRIPT = `
 (function () {
+  var HARNESS_NAMES = { claude: "Claude", codex: "Codex", opencode: "OpenCode", omp: "OMP", antigravity: "Antigravity", grok: "Grok" };
+  var quotaEl = document.querySelector("[data-quota]");
+  var quotaPop = document.querySelector("#quota-popover");
+  var sidebar = document.querySelector(".sidebar");
+  var quotaEntries = new Map();
+  var activeQuota = null;
+  var pinned = false;
+  var hoverTimer, closeTimer;
+  var lastCardMarkup = "";
   function set(selector, value) {
     var element = document.querySelector(selector);
     if (element) element.textContent = value;
+  }
+  function esc(value) {
+    return String(value).replace(/[&<>"']/g, function (character) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[character] || character;
+    });
+  }
+  function tone(left) {
+    if (left < 10) return "red";
+    if (left < 25) return "amber";
+    return "green";
+  }
+  function percentLeft(window, now) {
+    if (!window) return null;
+    var used = Number(window.usedPercent);
+    if (!isFinite(used)) used = 0;
+    used = Math.max(0, Math.min(100, used));
+    var resetsMs = Number(window.resetsAt) * 1000;
+    if (isFinite(resetsMs) && resetsMs <= now) return 100;
+    return Math.max(0, Math.min(100, 100 - used));
+  }
+  function compactDuration(seconds) {
+    if (!isFinite(seconds) || seconds <= 0) return "now";
+    var days = Math.floor(seconds / 86400);
+    var hours = Math.floor((seconds % 86400) / 3600);
+    var minutes = Math.floor((seconds % 3600) / 60);
+    if (days > 0) return days + "d " + hours + "h";
+    if (hours > 0) return hours + "h " + minutes + "m";
+    if (minutes > 0) return minutes + "m";
+    return "<1m";
+  }
+  function age(iso, now) {
+    var then = Date.parse(iso);
+    if (!isFinite(then)) return "";
+    var seconds = Math.max(0, Math.round((now - then) / 1000));
+    if (seconds < 60) return seconds + "s";
+    if (seconds < 3600) return Math.floor(seconds / 60) + "m";
+    if (seconds < 86400) return Math.floor(seconds / 3600) + "h";
+    return Math.floor(seconds / 86400) + "d";
+  }
+  function harnessName(harness) {
+    return HARNESS_NAMES[harness] || harness;
+  }
+  function harnessIcon(harness, size) {
+    return '<svg width="' + size + '" height="' + size + '" aria-hidden="true" focusable="false"><use href="#hi-' + esc(harness) + '"/></svg>';
+  }
+  function quotaWindowHtml(label, window, now) {
+    if (!window) return "";
+    var left = percentLeft(window, now);
+    var color = tone(left);
+    var resetsMs = Number(window.resetsAt) * 1000;
+    var remaining = isFinite(resetsMs) ? compactDuration((resetsMs - now) / 1000) : "";
+    return '<div class="quota-row">'
+      + '<span class="quota-label">' + label + '</span>'
+      + '<div class="quota-bar"><i class="tone-' + color + '" style="width:' + left + '%"></i></div>'
+      + '<span class="quota-left tone-' + color + '">' + Math.round(left) + '% left</span>'
+      + '<div class="quota-reset">' + esc(remaining) + '</div></div>';
+  }
+  function renderQuotaCard(item) {
+    var now = Date.now();
+    var windows = item.windows || {};
+    var rows = quotaWindowHtml("5-hour", windows.fiveHour, now) + quotaWindowHtml("Weekly", windows.weekly, now);
+    var cooldown = "";
+    if (item.cooldown) {
+      var until = Date.parse(item.cooldown.until);
+      var back = isFinite(until) ? compactDuration((until - now) / 1000) : "";
+      cooldown = '<div class="quota-cooldown">Usage limit' + (back ? ' \\u00b7 back in ' + esc(back) : '') + (item.cooldown.reason ? ' \\u00b7 ' + esc(item.cooldown.reason) : '') + '</div>';
+    }
+    var updated = item.capturedAt ? age(item.capturedAt, now) : "";
+    var foot = updated ? '<div class="quota-foot">updated ' + esc(updated) + ' ago</div>' : "";
+    return '<div class="quota-head"><span class="quota-logo">' + harnessIcon(item.harness, 16) + '</span><strong id="quota-title">' + esc(harnessName(item.harness)) + '</strong></div>'
+      + rows + cooldown + foot;
+  }
+  function positionQuota() {
+    if (!activeQuota || quotaPop.hidden) return;
+    var rect = activeQuota.button.getBoundingClientRect();
+    var width = quotaPop.offsetWidth, height = quotaPop.offsetHeight;
+    var viewportWidth = document.documentElement.clientWidth, viewportHeight = document.documentElement.clientHeight;
+    var left = sidebar.getBoundingClientRect().right + 10;
+    var top = rect.bottom - height;
+    if (left + width > viewportWidth - 8) {
+      left = rect.left;
+      top = rect.top - height - 8;
+      if (top < 8) top = rect.bottom + 8;
+    }
+    quotaPop.style.left = Math.max(8, Math.min(left, viewportWidth - width - 8)) + "px";
+    quotaPop.style.top = Math.max(8, Math.min(top, viewportHeight - height - 8)) + "px";
+  }
+  function updateQuotaCard() {
+    var markup = renderQuotaCard(activeQuota.item);
+    if (markup !== lastCardMarkup) {
+      quotaPop.innerHTML = markup;
+      lastCardMarkup = markup;
+    }
+    quotaPop.hidden = false;
+    positionQuota();
+  }
+  function clearQuotaTimers() {
+    clearTimeout(hoverTimer);
+    clearTimeout(closeTimer);
+  }
+  function closeQuota() {
+    clearQuotaTimers();
+    if (activeQuota) {
+      activeQuota.button.setAttribute("aria-expanded", "false");
+      activeQuota.button.removeAttribute("aria-describedby");
+    }
+    activeQuota = null;
+    pinned = false;
+    quotaPop.hidden = true;
+  }
+  function showQuota(entry, pin) {
+    clearQuotaTimers();
+    if (activeQuota !== entry) closeQuota();
+    activeQuota = entry;
+    pinned = pinned || pin;
+    updateQuotaCard();
+    entry.button.setAttribute("aria-expanded", "true");
+    entry.button.setAttribute("aria-describedby", "quota-popover");
+  }
+  function scheduleQuotaClose() {
+    clearQuotaTimers();
+    if (activeQuota && !pinned && document.activeElement !== activeQuota.button) {
+      // Give the pointer time to travel from the sidebar to the floating card.
+      closeTimer = setTimeout(closeQuota, 300);
+    }
+  }
+  function createQuotaEntry(harness) {
+    var button = document.createElement("button");
+    button.setAttribute("type", "button");
+    button.setAttribute("data-harness", harness);
+    button.setAttribute("aria-controls", "quota-popover");
+    button.setAttribute("aria-expanded", "false");
+    var entry = { button: button, item: null, ringMarkup: "" };
+    button.addEventListener("pointerenter", function () {
+      clearQuotaTimers();
+      if (activeQuota !== entry) hoverTimer = setTimeout(function () {
+        if (quotaEntries.get(harness) === entry) showQuota(entry, false);
+      }, 140);
+    });
+    button.addEventListener("pointerleave", scheduleQuotaClose);
+    button.addEventListener("focus", function () { showQuota(entry, false); });
+    button.addEventListener("blur", function () {
+      if (activeQuota === entry && !pinned) closeQuota();
+    });
+    button.addEventListener("click", function () {
+      if (activeQuota === entry && pinned) closeQuota();
+      else showQuota(entry, true);
+    });
+    return entry;
+  }
+  function updateQuota(items) {
+    var now = Date.now();
+    items = (items || []).filter(function (item) {
+      return item && (item.cooldown || (item.windows && (item.windows.fiveHour || item.windows.weekly)));
+    });
+    var visible = new Set(items.map(function (item) { return item.harness; }));
+    quotaEntries.forEach(function (entry, harness) {
+      if (visible.has(harness)) return;
+      if (activeQuota === entry) closeQuota();
+      entry.button.remove();
+      quotaEntries.delete(harness);
+    });
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i];
+      var windows = item.windows || {};
+      var lefts = [];
+      var five = percentLeft(windows.fiveHour, now);
+      var week = percentLeft(windows.weekly, now);
+      if (five !== null) lefts.push(five);
+      if (week !== null) lefts.push(week);
+      var baseLeft = lefts.length ? Math.min.apply(null, lefts) : 100;
+      var ringColor = item.cooldown ? "red" : tone(baseLeft);
+      var ringLeft = item.cooldown ? 100 : baseLeft;
+      var name = harnessName(item.harness);
+      var label = item.cooldown
+        ? name + " quota, usage limit"
+        : name + " quota, " + Math.round(ringLeft) + "% left";
+      var entry = quotaEntries.get(item.harness);
+      if (!entry) {
+        entry = createQuotaEntry(item.harness);
+        quotaEntries.set(item.harness, entry);
+      }
+      entry.item = item;
+      entry.button.className = "quota-icon tone-" + ringColor;
+      entry.button.setAttribute("aria-label", label);
+      var ringMarkup = '<svg class="quota-ring" width="28" height="28" viewBox="0 0 32 32" aria-hidden="true"><circle class="quota-track" cx="16" cy="16" r="14"/><circle class="quota-arc" cx="16" cy="16" r="14" pathLength="100" stroke-dasharray="' + ringLeft + ' 100" transform="rotate(-90 16 16)"/></svg>'
+        + '<span class="quota-logo">' + harnessIcon(item.harness, 14) + '</span>';
+      if (ringMarkup !== entry.ringMarkup) {
+        entry.button.innerHTML = ringMarkup;
+        entry.ringMarkup = ringMarkup;
+      }
+      if (quotaEl.children[i] !== entry.button) {
+        quotaEl.insertBefore(entry.button, quotaEl.children[i] || null);
+      }
+    }
+    if (activeQuota) updateQuotaCard();
   }
   function refresh() {
     fetch("/api/shell", { credentials: "same-origin" })
@@ -172,6 +412,7 @@ export const SHELL_SCRIPT = `
       .then(function (state) {
         set('[data-count="needsYou"]', String(state.needsYou));
         set('[data-count="runningRuns"]', String(state.runningRuns));
+        if (quotaEl && quotaPop) updateQuota(state.quota);
         // The harness count comes a few seconds after the first answer.
         if (state.harnesses) set("[data-daemon]", "Daemon running \\u00b7 " + state.harnesses.detected + "/" + state.harnesses.total + " harnesses");
         else { set("[data-daemon]", "Daemon running"); setTimeout(refresh, 2000); }
@@ -179,6 +420,18 @@ export const SHELL_SCRIPT = `
       .catch(function () {
         set("[data-daemon]", "Daemon not reachable");
       });
+  }
+  if (quotaEl && quotaPop) {
+    quotaPop.addEventListener("pointerenter", clearQuotaTimers);
+    quotaPop.addEventListener("pointerleave", scheduleQuotaClose);
+    document.addEventListener("click", function (event) {
+      if (!quotaEl.contains(event.target) && !quotaPop.contains(event.target)) closeQuota();
+    });
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape") closeQuota();
+    });
+    document.addEventListener("scroll", positionQuota, true);
+    window.addEventListener("resize", positionQuota);
   }
   refresh();
   setInterval(refresh, 10000);
@@ -216,18 +469,21 @@ export function escapeHtml(value: string): string {
   })[character] ?? character);
 }
 
-function renderSidebar(active: ShellPath): string {
+function renderSidebar(active: ShellPath, includeSprite: boolean): string {
   const links = SHELL_DESTINATIONS.map((destination) => {
     const current = destination.path === active ? ' aria-current="page"' : "";
     const count = destination.count ? `<span class="count" data-count="${destination.count}"></span>` : "";
     return `<a href="${destination.path}"${current}>${icon(destination.icon)}<span>${destination.label}</span>${count}</a>`;
   }).join("");
-  return `<aside class="sidebar"><a class="brand" href="/" aria-label="CodeDeck home">${renderLogoSvg(20)}<span>codedeck</span></a><span class="new-run" role="button" aria-disabled="true" title="Use codedeck run for now">${icon("plus")}<span>New run</span></span><nav aria-label="Main navigation">${links}</nav><p class="daemon" data-daemon></p></aside>`;
+  const sprite = includeSprite ? renderHarnessSprite() : "";
+  return `<aside class="sidebar">${sprite}<a class="brand" href="/" aria-label="CodeDeck home">${renderLogoSvg(20)}<span>codedeck</span></a><span class="new-run" role="button" aria-disabled="true" title="Use codedeck run for now">${icon("plus")}<span>New run</span></span><nav aria-label="Main navigation">${links}</nav><div class="sidebar-foot"><div class="quota" data-quota></div><p class="daemon" data-daemon></p></div></aside>`;
 }
 
 export function renderShell(options: ShellOptions): string {
   const list = options.list === undefined ? "" : `<section class="list-col" aria-label="List">${options.list}</section>`;
   const page = options.script ? `<script>${options.script}</script>` : "";
+  const pageMarkup = `${options.list ?? ""}${options.detail}`;
+  const includeSprite = !pageMarkup.includes('id="hi-claude"');
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -238,7 +494,8 @@ export function renderShell(options: ShellOptions): string {
 <style>${BRAND_CSS}${SHELL_CSS}${options.css ?? ""}</style>
 </head>
 <body>
-<div class="shell${options.list === undefined ? " no-list" : ""}">${renderSidebar(options.active)}${list}<main class="detail-col">${options.detail}</main></div>
+<div class="shell${options.list === undefined ? " no-list" : ""}">${renderSidebar(options.active, includeSprite)}${list}<main class="detail-col">${options.detail}</main></div>
+<div id="quota-popover" class="quota-pop" role="region" aria-labelledby="quota-title" hidden></div>
 <script>${SHELL_SCRIPT}</script>${page}
 </body>
 </html>`;

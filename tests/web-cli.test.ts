@@ -216,7 +216,7 @@ describe("ui route table", () => {
       routes: createUiRoutes({
         sessions: { listSessions: listSessions as never, recentEvents: async () => [] },
         now: { sessionDiff: async () => ({ files: [] }) },
-        shell: { detectHarnesses: async () => 4 },
+        shell: { detectHarnesses: async () => 4, loadQuota: () => [] },
       }),
       initialPath: "/", open: false, log: vi.fn(),
     });
@@ -224,7 +224,7 @@ describe("ui route table", () => {
     // The first answer does not wait for the harness detection.
     await (await get(`${started.baseUrl}/api/shell`)).json();
     const shell = await (await get(`${started.baseUrl}/api/shell`)).json();
-    expect(shell).toEqual({ needsYou: 1, runningRuns: 0, harnesses: { detected: 4, total: 6 } });
+    expect(shell).toEqual({ needsYou: 1, runningRuns: 0, harnesses: { detected: 4, total: 6 }, quota: [] });
     const now = await (await get(`${started.baseUrl}/api/now`)).json();
     expect(now.needsYou.map((item: { id: string; kind: string }) => [item.id, item.kind])).toEqual([["w1", "failed"]]);
     const sessions = await (await get(`${started.baseUrl}/api/sessions?all=1`)).json();
