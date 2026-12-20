@@ -173,6 +173,23 @@ describe("session.create card linkage", () => {
     expect(seam(daemon).board.log(1).filter((event) => event.type === "stage_changed")).toHaveLength(1);
   });
 
+  it("links a child to its explicit card instead of the parent's card", async () => {
+    await addCardViaDaemon();
+    await addCardViaDaemon("Other work");
+    const parent = await create({ cardId: 1 });
+
+    const child = await create({ parentId: parent.id, cardId: 2 });
+
+    expect(child.cardId).toBe(2);
+    expect(seam(daemon).sessions.get(child.id)?.cardId).toBe(2);
+    expect(seam(daemon).board.log(1).filter((event) => event.type === "session_linked")
+      .map((event) => event.data)).toEqual([{ sessionId: parent.id }]);
+    expect(seam(daemon).board.log(2).filter((event) => event.type === "session_linked")
+      .map((event) => ({ author: event.author, data: event.data }))).toEqual([
+      { author: "system", data: { sessionId: child.id } },
+    ]);
+  });
+
   it("gives a session with no card and no linked parent no cardId", async () => {
     const session = await create();
 

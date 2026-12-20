@@ -170,6 +170,34 @@ describe("archive with linked sessions", () => {
     expect(seam(daemon).board.get(cardId).archived).toBe(false);
   });
 
+  it.each(["starting", "idle"] as const)("refuses to archive with a live %s session", async (status) => {
+    const cardId = await addCard();
+    seed(daemon, "session-a", status, { cardId, pid: process.pid });
+    expect((await listCards())[0].sessions[0].status).toBe(status);
+
+    const response = await request("board.archive", { cardId, archived: true, author: "human" });
+
+    expect(response.error?.code).toBe("CARD_HAS_ACTIVE_SESSIONS");
+    expect(seam(daemon).board.get(cardId).archived).toBe(false);
+    expect(seam(daemon).board.log(cardId).map((event) => event.type)).toEqual(["created"]);
+  });
+
+  it("restores an archived card with a live linked session", async () => {
+    const cardId = await addCard();
+    const archived = await request("board.archive", { cardId, archived: true, author: "human" });
+    expect(archived.result!.card.archived).toBe(true);
+    seed(daemon, "session-a", "working", { cardId, pid: process.pid });
+
+    const response = await request("board.archive", { cardId, archived: false, author: "human" });
+
+    expect(response.error).toBeUndefined();
+    expect(response.result!.card.archived).toBe(false);
+    expect(response.result!.card.sessions[0].status).toBe("working");
+    expect(seam(daemon).board.log(cardId).map((event) => event.type)).toEqual([
+      "created", "archived", "unarchived",
+    ]);
+  });
+
   it("archives a card whose linked session process is gone", async () => {
     const cardId = await addCard();
     seed(daemon, "s-corpse", "working", { cardId, pid: 999999999 });
@@ -185,9 +213,9 @@ describe("archive with linked sessions", () => {
     ]);
   });
 
-  it("archives a card whose linked session is finished", async () => {
+  it.each(["completed", "failed", "stopped"] as const)("archives a card whose linked session is %s", async (status) => {
     const cardId = await addCard();
-    seed(daemon, "session-a", "completed", { cardId });
+    seed(daemon, "session-a", status, { cardId });
 
     const response = await request("board.archive", { cardId, archived: true, author: "human" });
 
