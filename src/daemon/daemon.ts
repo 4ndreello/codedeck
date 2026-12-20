@@ -759,7 +759,7 @@ class Daemon {
       const tiers = resolveRoleTiers(role, cfg);
       if (tiers.length === 0) continue;
       const allEvents = this.events.listAll(s.id);
-      const plan = findPendingBootFallback(s, allEvents, tiers);
+      const plan = findPendingBootFallback(s, allEvents, tiers, readSessionProcessMetadata(s.id) !== undefined);
       if (!plan) continue;
 
       // Mark non-terminal synchronously so recover() skips it and IPC never

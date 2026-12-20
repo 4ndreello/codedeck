@@ -219,6 +219,7 @@ export function findPendingBootFallback(
   session: Session,
   events: readonly AgentEvent[],
   tiers: readonly RoleTier[],
+  hasProcessMetadata = false,
 ): PendingBootFallback | null {
   if (session.origin === "open" || !session.role || tiers.length === 0) return null;
 
@@ -266,18 +267,23 @@ export function findPendingBootFallback(
   if (session.status === "starting" || session.status === "working") {
     const meaningful = ordered.filter((event) => event.type !== "usage.updated");
     const last = meaningful[meaningful.length - 1];
-    if (last?.type === "session.fallback" && last.reason === "USAGE_LIMIT") {
-      const configuredTier = tiers[last.tier];
+    // A durable turn is only an intent to spawn until a process identity exists.
+    const pendingStart = last?.type === "turn.started" &&
+      session.pid == null && session.pidStartTime == null && !hasProcessMetadata
+      ? meaningful.findLast((event) => event.type !== "turn.started")
+      : last;
+    if (pendingStart?.type === "session.fallback" && pendingStart.reason === "USAGE_LIMIT") {
+      const configuredTier = tiers[pendingStart.tier];
       const effort =
-        configuredTier?.harness === last.to.harness && configuredTier?.model === last.to.model
+        configuredTier?.harness === pendingStart.to.harness && configuredTier?.model === pendingStart.to.model
           ? configuredTier.effort
           : undefined;
       return {
         mode: "start_only",
-        index: last.tier,
+        index: pendingStart.tier,
         to: {
-          harness: last.to.harness,
-          model: last.to.model,
+          harness: pendingStart.to.harness,
+          model: pendingStart.to.model,
           ...(effort !== undefined ? { effort } : {}),
         },
         logGeneration: progress.usageLimitFallbacks,

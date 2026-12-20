@@ -988,6 +988,31 @@ describe("Daemon harness tier fallback (TIER-07..TIER-13)", { timeout: 15000 }, 
     expect(tier2.starts.map((s) => s.sessionId).sort()).toEqual(["sess-boot-emit", "sess-boot-start"]);
   });
 
+  it("recovers a fallback turn recorded before its process was spawned", async () => {
+    daemon = env.startRole({ harness: "claude", model: "claude-opus-4", fallbacks: [{ harness: "opencode", model: "deepseek-r1" }] });
+    const tier2 = completedDriver("opencode");
+    registerDrivers(tier2);
+    const sessionId = "sess-before-spawn";
+    seedWorkingTurn(daemon, sessionId, workDir, "composed", "task");
+    seam(daemon).sessions.update(sessionId, { agent: "opencode", model: "deepseek-r1" });
+    seam(daemon).events.append(sessionId, {
+      type: "session.fallback", sessionId, timestamp: new Date().toISOString(),
+      from: { harness: "claude", model: "claude-opus-4" },
+      to: { harness: "opencode", model: "deepseek-r1" },
+      reason: "USAGE_LIMIT", tier: 1,
+    } as SessionFallbackEvent);
+    seam(daemon).events.append(sessionId, {
+      type: "turn.started", sessionId, timestamp: new Date().toISOString(), prompt: "fallback task",
+    } as AgentEvent);
+
+    await seam(daemon).recover();
+    await waitForStatus(daemon, sessionId, "completed");
+    expect(tier2.starts).toHaveLength(1);
+    expect(tier2.starts[0]).toMatchObject({ logGeneration: 1, model: "deepseek-r1" });
+    expect(seam(daemon).events.listByType(sessionId, "session.fallback")).toHaveLength(1);
+    expect(seam(daemon).events.listByType(sessionId, "session.failed")).toHaveLength(0);
+  });
+
   // TIER-13: the daemon died between the COMMIT of the intermediate
   // USAGE_LIMIT failure and session.fallback. The row is working with no
   // failure and a dead PID; recover() must start the next tier instead of
