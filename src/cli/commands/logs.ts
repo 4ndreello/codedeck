@@ -5,6 +5,10 @@ import { exitCodeForOutcome } from "../../core/errors.js";
 
 const POLL_INTERVAL_MS = 2000;
 const MAX_POLL_FAILURES = 3;
+// A daemon restart closes the stream and refuses connections for a moment,
+// then reattaches running sessions: lost contact must outlast this before
+// the follow gives up on the outcome.
+const LOST_CONTACT_GRACE_MS = 10_000;
 
 export function formatEvent(ev: any): string {
   const t = new Date(ev.timestamp).toLocaleTimeString();
@@ -119,6 +123,9 @@ export function registerLogsCommand(program: Command): void {
       let off = () => {};
       let followDone = false;
       let streamEnded = false;
+      // Failed reads in a row since the stream ended, and when the run began.
+      let lostReads = 0;
+      let lostSince = 0;
       let settling: Promise<void> | null = null;
       const onEvent = (ev: any) => {
         if (opts.json) {
@@ -152,6 +159,16 @@ export function registerLogsCommand(program: Command): void {
         process.exit(3);
       };
 
+      // A failed read once the stream is gone. One is not enough: a daemon
+      // restart fails reads until it is back. Give up only after
+      // MAX_POLL_FAILURES in a row spanning LOST_CONTACT_GRACE_MS.
+      const lostContact = (): void => {
+        if (!streamEnded || followDone) return;
+        if (lostReads === 0) lostSince = Date.now();
+        lostReads++;
+        if (lostReads >= MAX_POLL_FAILURES && Date.now() - lostSince >= LOST_CONTACT_GRACE_MS) giveUp();
+      };
+
       // A terminal frame is not the end while the daemon is still switching
       // tiers: it persists the intermediate USAGE_LIMIT failure with the row
       // left working and starts the next tier. Only a terminal row ends the
@@ -166,9 +183,10 @@ export function registerLogsCommand(program: Command): void {
             finish({ status, failure }, `\n— session ${status} —`);
           } catch {
             // Store unreachable: the terminal frame is all we have. Without
-            // one, a closed stream means the daemon is gone too.
+            // one, a closed stream may mean the daemon is gone or restarting:
+            // let the poll find out.
             if (!ev) {
-              if (streamEnded) giveUp();
+              lostContact();
               return;
             }
             const outcome = ev.type === "session.failed"
@@ -184,17 +202,27 @@ export function registerLogsCommand(program: Command): void {
 
       // The stream ending (done frame or socket close) is not an outcome by
       // itself: read the row, and keep polling below if it is still active.
-      // IpcClient.subscribe calls this on the done frame and again on close.
-      off = client.subscribe(id, onEvent, () => {
-        if (streamEnded) return;
-        streamEnded = true;
-        if (!followDone) banner("\n— stream ended —");
-        void finishIfTerminal();
-      }, (err) => {
-        console.error(`Subscribe error: ${err.message}`);
-        process.exit(1);
-      });
-
+      // IpcClient.subscribe calls this on the done frame and again on close;
+      // the generation drops a late close from a stream already replaced.
+      let streamGen = 0;
+      const openStream = (resumed: boolean): void => {
+        const gen = ++streamGen;
+        streamEnded = false;
+        off = client.subscribe(id, onEvent, () => {
+          if (gen !== streamGen || streamEnded) return;
+          streamEnded = true;
+          lostReads = 0;
+          if (!followDone) banner("\n— stream ended —");
+          void finishIfTerminal();
+        }, (err) => {
+          // A resumed stream that fails just ends: its close reports it and
+          // the poll carries on.
+          if (resumed) return;
+          console.error(`Subscribe error: ${err.message}`);
+          process.exit(1);
+        });
+      };
+      openStream(false);
 
       process.on("SIGINT", () => {
         banner("\nDetached.");
@@ -203,20 +231,25 @@ export function registerLogsCommand(program: Command): void {
       });
 
       // Also poll status as fallback. Once the stream has ended the poll is
-      // the only link left, so a few failures in a row end the follow.
+      // the only link left: an active row resumes the stream (the daemon is
+      // back, or is between tiers), and lost contact ends the follow.
       const poll = async () => {
-        let failures = 0;
         while (!followDone) {
           await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
           if (followDone) return;
           try {
             const info: any = await client.request("session.get", { id });
-            failures = 0;
+            if (followDone) return;
+            lostReads = 0;
             const { status, failure } = info.session;
             if (isTerminalStatus(status)) finish({ status, failure }, `\nSession ${status}`);
+            else if (streamEnded) {
+              banner(`\n— stream resumed —`);
+              off();
+              openStream(true);
+            }
           } catch {
-            failures++;
-            if (streamEnded && failures >= MAX_POLL_FAILURES) giveUp();
+            lostContact();
           }
         }
       };

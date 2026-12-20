@@ -202,49 +202,121 @@ describe("codedeck logs --follow --json", () => {
 });
 
 // A daemon crash closes the stream and takes session.get with it: the follow
-// must end as infra (3) instead of polling a dead socket forever.
+// must end as infra (3) instead of polling a dead socket forever. A restart
+// does the same for a moment, then reattaches the session: no exit then.
 describe("codedeck logs --follow when the daemon goes away", () => {
-  it("exits 3 when the stream ends and the session cannot be read", async () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  function daemonSwitch() {
+    const state = { up: true };
     request.mockImplementation(async (method: string) => {
       if (method === "session.logs") return { session: sessionRow(), events: [] };
-      throw new Error("connect ECONNREFUSED");
+      if (!state.up) throw new Error("connect ECONNREFUSED");
+      return { session: current };
     });
+    return state;
+  }
+
+  it("does not exit on the first failed read after the stream ends", async () => {
+    const daemon = daemonSwitch();
+    daemon.up = false;
+    void followLogs();
+    await vi.waitFor(() => expect(onDone).toBeDefined());
+
+    onDone?.();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(exits).toEqual([]);
+    // Past MAX_POLL_FAILURES but inside the restart grace: still following.
+    await vi.advanceTimersByTimeAsync(2000 * 4);
+    expect(exits).toEqual([]);
+  });
+
+  it("exits 3 once failed reads span the grace after the stream ends", async () => {
+    const daemon = daemonSwitch();
+    daemon.up = false;
     const run = followLogs();
     await vi.waitFor(() => expect(onDone).toBeDefined());
 
     onDone?.();
-
-    await vi.waitFor(() => expect(exits).toEqual([3]));
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(exits).toEqual([]);
+    // The first failure lands between poll ticks: the tick after 10 s ends it.
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(exits).toEqual([3]);
     await run;
     const stderr = vi.mocked(console.error).mock.calls.map((args) => args.join(" "));
     expect(stderr.some((line) => line.includes("daemon"))).toBe(true);
   });
 
-  it("exits 3 after repeated poll failures once the stream has ended", async () => {
-    vi.useFakeTimers();
-    try {
-      let daemonUp = true;
-      request.mockImplementation(async (method: string) => {
-        if (method === "session.logs") return { session: sessionRow(), events: [] };
-        if (!daemonUp) throw new Error("connect ECONNREFUSED");
-        return { session: current };
-      });
-      const run = followLogs();
-      await vi.waitFor(() => expect(onDone).toBeDefined());
+  it("exits 3 when polls keep failing after the stream ended on a live row", async () => {
+    const daemon = daemonSwitch();
+    const run = followLogs();
+    await vi.waitFor(() => expect(onDone).toBeDefined());
 
-      onDone?.(); // row still working: keep polling
-      await vi.advanceTimersByTimeAsync(0);
-      expect(exits).toEqual([]);
+    onDone?.(); // row still working: keep polling
+    await vi.advanceTimersByTimeAsync(0);
+    expect(exits).toEqual([]);
 
-      daemonUp = false;
-      await vi.advanceTimersByTimeAsync(2000 * 2);
-      expect(exits).toEqual([]);
-      await vi.advanceTimersByTimeAsync(2000);
-      expect(exits).toEqual([3]);
-      await run;
-    } finally {
-      vi.useRealTimers();
-    }
+    daemon.up = false;
+    await vi.advanceTimersByTimeAsync(2000 * 5);
+    expect(exits).toEqual([]);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(exits).toEqual([3]);
+    await run;
+  });
+
+  it("ignores poll failures from before the stream ended", async () => {
+    const daemon = daemonSwitch();
+    void followLogs();
+    await vi.waitFor(() => expect(onDone).toBeDefined());
+
+    daemon.up = false;
+    await vi.advanceTimersByTimeAsync(2000 * 6); // stream still open
+    expect(exits).toEqual([]);
+
+    onDone?.();
+    await vi.advanceTimersByTimeAsync(2000 * 4);
+    expect(exits).toEqual([]);
+  });
+
+  it("resubscribes when the daemon comes back and exits on the real outcome", async () => {
+    const daemon = daemonSwitch();
+    daemon.up = false;
+    const run = followLogs();
+    await vi.waitFor(() => expect(onDone).toBeDefined());
+    expect(subscribe).toHaveBeenCalledTimes(1);
+
+    onDone?.(); // daemon restarting
+    await vi.advanceTimersByTimeAsync(2000 * 3);
+    expect(exits).toEqual([]);
+
+    daemon.up = true; // reattached, still working
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(exits).toEqual([]);
+    expect(subscribe).toHaveBeenCalledTimes(2);
+
+    current = sessionRow({ status: "failed", failure: { code: "X", blame: "harness", retryable: true } });
+    onEvent?.(failedEvent("harness"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(exits).toEqual([2]);
+    await run;
+  });
+
+  it("drops a late close from the stream it replaced", async () => {
+    daemonSwitch();
+    void followLogs();
+    await vi.waitFor(() => expect(onDone).toBeDefined());
+    const firstDone = onDone;
+
+    firstDone?.(); // done frame on a live row
+    await vi.advanceTimersByTimeAsync(2000); // poll: active, resubscribe
+    expect(subscribe).toHaveBeenCalledTimes(2);
+
+    firstDone?.(); // the old socket's close arrives late
+    await vi.advanceTimersByTimeAsync(0);
+    const stdout = vi.mocked(console.log).mock.calls.map((args) => args.join(" "));
+    expect(stdout.filter((line) => line.includes("stream ended"))).toHaveLength(1);
   });
 });
 
