@@ -77,7 +77,6 @@ describe("open worktree prompt", () => {
       root: "/repo",
       head: "abc",
       branch: "main",
-      isDirty: false,
     });
     const ask = vi.fn().mockResolvedValue(false);
 
@@ -99,7 +98,6 @@ describe("open worktree prompt", () => {
       root: "/repo",
       head: "abc",
       branch: "main",
-      isDirty: false,
     });
     const create = vi
       .spyOn(worktree, "createWorktree")
@@ -150,7 +148,6 @@ describe("open worktree prompt", () => {
       root: "/repo",
       head: "abc",
       branch: "main",
-      isDirty: false,
     });
 
     await expect(runOpen(["reviewer", "--no-theme"])).rejects.toThrow(
@@ -225,7 +222,6 @@ describe("open worktree prompt", () => {
       root: "/repo",
       head: "abc",
       branch: "main",
-      isDirty: false,
     });
     const ask = vi.fn().mockResolvedValue(true);
 

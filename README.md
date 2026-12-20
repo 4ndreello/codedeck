@@ -170,6 +170,9 @@ runs skip harnesses on cooldown and emit `session.fallback` with `reason: "COOLD
 | 2 | harness crashed (EPIPE, signal, unhandled rejection) — retryable |
 | 3 | infra — `USAGE_LIMIT` (when no fallback remains), daemon, worktree, spawn, or usage errors; `interrupted` sessions after power loss |
 
+Every command exits 3 on a usage error (bad option, missing argument, unknown
+command) or an unexpected error.
+
 `run` blocks and follows events by default. `run --bg` starts the session,
 prints its session object or ID, and exits without waiting. `--detach` remains
 accepted as an alias for `--bg`.

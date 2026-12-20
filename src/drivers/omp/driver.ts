@@ -4,6 +4,7 @@ import type { AgentCapabilities } from "../../core/capabilities.js";
 import type { AgentEvent } from "../../core/events.js";
 import type { ListModelsOptions, ModelInfo, ProviderModels } from "../../core/models.js";
 import { classifyFailure } from "../../core/errors.js";
+import { resolveCommand } from "../../utils/command.js";
 import { createRuntimeHooks, SessionDriver } from "../session-driver.js";
 
 export function parseOmpLine(line: string, sessionId: string): AgentEvent[] {
@@ -268,6 +269,9 @@ export function buildOmpArgs(options: StartOptions): string[] {
 
 export class OmpDriver extends SessionDriver {
   readonly id = "omp" as const;
+  // detect() accepts a `pi` binary when no `omp` is on PATH, so the spawn must
+  // use the binary detect() found, not the driver id.
+  private detectedPath?: string;
 
   protected readonly hooks = createRuntimeHooks({
     parse: parseOmpLine,
@@ -277,6 +281,12 @@ export class OmpDriver extends SessionDriver {
   });
 
   protected readonly resumeError = "No native session id for OMP resume";
+
+  protected override getCommand(): string {
+    // The daemon starts sessions without calling detect() first, so resolve
+    // the same omp-then-pi order here when detect() has not run.
+    return this.detectedPath ?? resolveCommand("omp") ?? resolveCommand("pi") ?? "omp";
+  }
 
   protected buildArgs(options: StartOptions): string[] {
     return buildOmpArgs(options);
@@ -301,9 +311,14 @@ export class OmpDriver extends SessionDriver {
     if (!res.installed) {
       // Also try pi binary? OMP may be installed as pi?
       const res2 = await detectBinary("pi");
-      if (!res2.installed) return { installed: false, error: "omp/pi binary not found" };
+      if (!res2.installed) {
+        this.detectedPath = undefined;
+        return { installed: false, error: "omp/pi binary not found" };
+      }
+      this.detectedPath = res2.path;
       return { installed: true, path: res2.path, version: res2.version, details: "omp via pi binary" };
     }
+    this.detectedPath = res.path;
     return { installed: true, path: res.path, version: res.version, details: "omp -p --mode json" };
   }
 

@@ -154,7 +154,8 @@ export interface LogsSessionRequest {
 
 export interface DiffSessionRequest {
   method: "session.diff";
-  params: { id: string };
+  /** filesOnly skips the patch and stat: `diff` and `stat` come back empty. */
+  params: { id: string; filesOnly?: boolean };
 }
 
 export interface SubscribeSessionRequest {

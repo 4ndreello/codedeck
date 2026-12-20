@@ -75,7 +75,7 @@ function addCardViaDaemon(title = "Login flow"): Promise<DaemonResponse> {
 
 describe("session.create card validation", () => {
   it("answers CARD_NOT_FOUND and leaves no worktree, row or process", async () => {
-    vi.mocked(getGitInfo).mockResolvedValue({ root: dir, head: null, branch: null, isDirty: false });
+    vi.mocked(getGitInfo).mockResolvedValue({ root: dir, head: null, branch: null });
 
     const response = await request("session.create", {
       prompt: "task",
@@ -96,7 +96,7 @@ describe("session.create card validation", () => {
   });
 
   it("answers CARD_ARCHIVED and leaves no worktree, row or process", async () => {
-    vi.mocked(getGitInfo).mockResolvedValue({ root: dir, head: null, branch: null, isDirty: false });
+    vi.mocked(getGitInfo).mockResolvedValue({ root: dir, head: null, branch: null });
     await addCardViaDaemon();
     await request("board.archive", { cardId: 1, archived: true, author: "human" });
 

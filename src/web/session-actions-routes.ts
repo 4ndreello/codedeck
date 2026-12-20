@@ -49,7 +49,12 @@ function sessionId(body: Record<string, unknown>): string | null {
   return typeof body.id === "string" && body.id.trim() !== "" ? body.id : null;
 }
 
-async function forward(response: ServerResponse, call: () => Promise<unknown>, answer: (result: unknown) => unknown): Promise<void> {
+async function forward(
+  response: ServerResponse,
+  call: () => Promise<unknown>,
+  answer: (result: unknown) => unknown,
+  onChanged?: () => void,
+): Promise<void> {
   let result: unknown;
   try {
     result = await call();
@@ -63,6 +68,7 @@ async function forward(response: ServerResponse, call: () => Promise<unknown>, a
     writeJson(response, STATUS_BY_CODE[code] ?? 502, { error: { code, message } });
     return;
   }
+  onChanged?.();
   writeJson(response, 200, answer(result));
 }
 
@@ -70,7 +76,8 @@ async function ipcRequest(method: string, params: unknown): Promise<unknown> {
   return new IpcClient().request(method, params);
 }
 
-export function createSessionActionRoutes(request: DaemonRequest = ipcRequest): WebRoute[] {
+/** `onChanged` runs after the daemon accepted a send, stop or dismiss, before the answer goes out. */
+export function createSessionActionRoutes(request: DaemonRequest = ipcRequest, onChanged?: () => void): WebRoute[] {
   const action = (
     path: string,
     run: (body: Record<string, unknown>, id: string, response: ServerResponse) => Promise<void>,
@@ -98,11 +105,11 @@ export function createSessionActionRoutes(request: DaemonRequest = ipcRequest): 
       await forward(response, () => request("session.send", { id, message }), (result) => ({
         ok: true,
         queued: (result as { queued?: unknown } | undefined)?.queued === true,
-      }));
+      }), onChanged);
     }),
     action("/api/sessions/stop", (_body, id, response) =>
-      forward(response, () => request("session.stop", { id }), () => ({ ok: true }))),
+      forward(response, () => request("session.stop", { id }), () => ({ ok: true }), onChanged)),
     action("/api/sessions/dismiss", (_body, id, response) =>
-      forward(response, () => request("session.dismiss", { id }), () => ({ ok: true }))),
+      forward(response, () => request("session.dismiss", { id }), () => ({ ok: true }), onChanged)),
   ];
 }

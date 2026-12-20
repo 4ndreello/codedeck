@@ -168,6 +168,15 @@ describe("getLocalReview", () => {
     expect(byPath["notes.txt"].hunks[0].lines[0]).toMatchObject({ type: "add", newNo: 1 });
   });
 
+  it("reports a patch past its read buffer as truncated, not as no changes", async () => {
+    const dir = makeRepo();
+    const line = "y".repeat(99) + "\n";
+    fs.writeFileSync(path.join(dir, "a.txt"), line.repeat(170_000)); // 17 MB, past the 16 MB buffer
+    const review = await getLocalReview(dir);
+    expect(review.truncated).toBe(true);
+    expect(review.files).toHaveLength(0);
+  });
+
   it("rejects flag-like refs and non-repos", async () => {
     const dir = makeRepo();
     await expect(getLocalReview(dir, { ref: "--stat" })).rejects.toThrow(/invalid ref/);

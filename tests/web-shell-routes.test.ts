@@ -6,7 +6,7 @@ import type { HarnessQuota } from "../src/core/quota.js";
 import { Database } from "../src/store/database.js";
 import { CooldownStore } from "../src/store/cooldowns.js";
 import type { NowSnapshot } from "../src/web/now-routes.js";
-import { createShellRoutes } from "../src/web/shell-routes.js";
+import { DETECTION_TTL_MS, SHELL_NOW_MAX_AGE_MS, createShellRoutes } from "../src/web/shell-routes.js";
 import { callRoute } from "./helpers/route-call.js";
 
 function snapshot(needs: number, more: number, running: number): NowSnapshot {
@@ -42,7 +42,7 @@ describe("GET /api/shell", () => {
     const routes = createShellRoutes({ loadNow: async () => snapshot(0, 0, 0), now: () => time, detectHarnesses: async () => { if (fail) throw new Error("no daemon"); return 3; } });
     await callRoute(routes, "/api/shell");
     fail = true;
-    time += 60_000;
+    time += DETECTION_TTL_MS;
     await callRoute(routes, "/api/shell");
     expect((await callRoute(routes, "/api/shell")).json.harnesses).toEqual({ detected: 3, total: 6 });
   });
@@ -52,7 +52,8 @@ describe("GET /api/shell", () => {
     expect((await callRoute(routes, "/api/shell")).json.needsYou).toBe(57);
   });
 
-  it("detects once within 60 s and again after it", async () => {
+  it("detects once within ten minutes and again after them", async () => {
+    expect(DETECTION_TTL_MS).toBe(600_000);
     let time = 1_000_000;
     let detections = 0;
     const routes = createShellRoutes({
@@ -62,7 +63,7 @@ describe("GET /api/shell", () => {
     });
     await callRoute(routes, "/api/shell");
     expect((await callRoute(routes, "/api/shell")).json.harnesses.detected).toBe(1);
-    time += 59_999;
+    time += DETECTION_TTL_MS - 1;
     expect((await callRoute(routes, "/api/shell")).json.harnesses.detected).toBe(1);
     expect(detections).toBe(1);
     time += 1;
@@ -70,6 +71,14 @@ describe("GET /api/shell", () => {
     expect((await callRoute(routes, "/api/shell")).json.harnesses.detected).toBe(1);
     expect((await callRoute(routes, "/api/shell")).json.harnesses.detected).toBe(2);
     expect(detections).toBe(2);
+  });
+
+  it("lets the Now loader answer with a snapshot up to five seconds old", async () => {
+    const ages: (number | undefined)[] = [];
+    const routes = createShellRoutes({ loadNow: async (maxAgeMs) => { ages.push(maxAgeMs); return snapshot(1, 0, 1); }, detectHarnesses: async () => 1 });
+    await callRoute(routes, "/api/shell");
+    expect(ages).toEqual([SHELL_NOW_MAX_AGE_MS]);
+    expect(SHELL_NOW_MAX_AGE_MS).toBe(5_000);
   });
 
   it("answers 500 with the error when the snapshot fails", async () => {

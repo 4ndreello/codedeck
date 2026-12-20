@@ -90,7 +90,7 @@ describe("opencode dispatch", () => {
   // OP-13 retires OO-20: --worktree isolates through a CodeDeck-side
   // checkout instead of warning and continuing.
   it("isolates --worktree in a fresh checkout", async () => {
-    vi.spyOn(repository, "getGitInfo").mockResolvedValue({ root: "/repo", head: "abc", branch: "main", isDirty: false });
+    vi.spyOn(repository, "getGitInfo").mockResolvedValue({ root: "/repo", head: "abc", branch: "main" });
     const create = vi
       .spyOn(worktree, "createWorktree")
       .mockResolvedValue({ path: "/wt/123", branch: "ra/reviewer-x", baseCommit: "abc" });
@@ -105,7 +105,7 @@ describe("opencode dispatch", () => {
   });
 
   it("aborts before spawn when the checkout fails", async () => {
-    vi.spyOn(repository, "getGitInfo").mockResolvedValue({ root: "/repo", head: "abc", branch: "main", isDirty: false });
+    vi.spyOn(repository, "getGitInfo").mockResolvedValue({ root: "/repo", head: "abc", branch: "main" });
     vi.spyOn(worktree, "createWorktree").mockRejectedValue(new Error("git blew up"));
 
     await expect(runOpen(["reviewer", "--no-theme", "--worktree"])).rejects.toThrow(

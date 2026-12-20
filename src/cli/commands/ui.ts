@@ -1,9 +1,7 @@
-import { isIP } from "node:net";
-import type { Command } from "commander";
 import { createReviewRoutes } from "./review.js";
 import { fetchUsageQuery } from "./usage.js";
 import { createSetupRoutes, type SetupRoutesDependencies } from "../../web/setup-routes.js";
-import { parseOptionalWebPort, type WebRoute } from "../../web/server.js";
+import type { WebRoute } from "../../web/server.js";
 import { createUsageRoutes, type UsageRoutesOptions } from "../../web/usage-routes.js";
 import { createSessionsRoutes, type SessionsRoutesOptions } from "../../web/sessions-routes.js";
 import { createNowLoader, createNowRoutes, type NowDependencies } from "../../web/now-routes.js";
@@ -12,7 +10,7 @@ import { createSessionActionRoutes } from "../../web/session-actions-routes.js";
 import { createFontRoutes } from "../../web/font-routes.js";
 import { renderNowPage } from "../../web/now-page.js";
 import { renderRunsPage } from "../../web/runs-page.js";
-import { launchWebPage } from "../web-launch.js";
+import type { launchWebPage } from "../web-launch.js";
 
 export interface UiCommandOptions {
   port?: string;
@@ -71,7 +69,8 @@ export function createUiRoutes(dependencies: UiRoutesDependencies = {}): WebRout
     ...createSessionsRoutes({ ...dependencies.sessions, loadNow }).filter((route) => route.path !== "/sessions"),
     ...createNowRoutes(loadNow),
     ...createShellRoutes({ ...dependencies.shell, loadNow }),
-    ...createSessionActionRoutes(dependencies.daemonRequest),
+    // An accepted action changes what the next poll must show: drop the reused snapshot.
+    ...createSessionActionRoutes(dependencies.daemonRequest, loadNow.invalidate),
     ...createFontRoutes(dependencies.fontDir),
     ...createReviewRoutes().filter((route) => route.path !== "/"),
     ...createSetupRoutes(dependencies.setup),
@@ -79,36 +78,4 @@ export function createUiRoutes(dependencies: UiRoutesDependencies = {}): WebRout
   ];
 }
 
-export function registerUiCommand(program: Command, dependencies: UiCommandDependencies = {}): void {
-  program
-    .command("ui")
-    .description("Open the local CodeDeck console")
-    .option("--port <n>", "port for a new console (default: web.port from config, else 7777)")
-    .option("--host <addr>", "IP address for the console to bind")
-    .option("--no-open", "print the console URL without opening a browser")
-    .action(async (opts: UiCommandOptions) => {
-      if (opts.host !== undefined && isIP(opts.host) === 0) {
-        console.error("--host must be an IP address");
-        process.exitCode = 1;
-        return;
-      }
-
-      let port: number | undefined;
-      try {
-        port = parseOptionalWebPort(opts.port);
-      } catch (error) {
-        console.error(error instanceof Error ? error.message : String(error));
-        process.exitCode = 1;
-        return;
-      }
-
-      const code = await (dependencies.launch ?? launchWebPage)({
-        path: "/",
-        title: "CodeDeck UI",
-        port,
-        ...(opts.host === undefined ? {} : { host: opts.host }),
-        open: opts.open !== false,
-      });
-      if (code !== 0) process.exitCode = code;
-    });
-}
+export { registerUiCommand } from "../definitions/ui.js";
