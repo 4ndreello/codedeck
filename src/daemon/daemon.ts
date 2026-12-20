@@ -23,7 +23,7 @@ import { createWorktree } from "../git/worktree.js";
 import { getDiff } from "../git/diff.js";
 import { killTree, pidIdentity, processAlive, processStartTime, sleep, type PidIdentity } from "../utils/process.js";
 import { readSessionProcessMetadata, rotateSessionLogs } from "../drivers/session-runtime.js";
-import type { AgentEvent, SessionFallbackEvent } from "../core/events.js";
+import { withSchemaVersion, type AgentEvent, type SessionFallbackEvent } from "../core/events.js";
 import { loadConfig, resolveCooldownMinutes, resolveDefaultSandbox, resolveRoleTiers } from "../config/config.js";
 import { buildAutoResumePrompt, isAutoResumeEligible } from "./auto-resume.js";
 import {
@@ -86,6 +86,9 @@ function withLiveStatus(s: Session): Session {
 
 // Send-queue cap: bytes, matching MAX_SEND_BODY_BYTES on the web route.
 const MAX_SEND_MESSAGE_BYTES = 64 * 1024;
+// session.logs returns the newest events: a long session must show its end
+// (and its terminal frame, which `run` looks for), not its first page.
+const LOGS_TAIL_LIMIT = 1000;
 
 interface LiveTranscriptCursor extends IncrementalTranscriptState {
   byteOffset: number;
@@ -661,7 +664,9 @@ class Daemon {
       const identityVerified = !alive || (recordedStart !== undefined && currentStart === recordedStart);
 
       if (typeof driver.attach === "function" && pid != null && hasDetachedLogs && identityVerified) {
-        const logGeneration = deriveTierProgress(this.events.listAll(s.id)).usageLimitFallbacks;
+        const logGeneration = deriveTierProgress(
+          this.events.listByType(s.id, "session.fallback"),
+        ).usageLimitFallbacks;
         try {
           await driver.attach({
             sessionId: s.id,
@@ -1120,6 +1125,7 @@ class Daemon {
             failure,
             raw: e,
           };
+          try { this.events.append(sessionId, failEv); } catch {}
           try { this.sessions.setStatus(sessionId, "failed", { lastEvent: msg.slice(0, 200), failure }); } catch {}
           this.broadcast(sessionId, failEv);
         });
@@ -1458,7 +1464,21 @@ class Daemon {
             send({ error: { code, message: errText } });
             return;
           }
-          try { this.sessions.setStatus(s.id, "failed"); } catch {}
+          // The turn may already be on record (turn.started), so the failure
+          // has to be too, with a classified failure: without one `run`/`wait`
+          // read a harness or spawn error as a task failure (exit 1).
+          const failure = classifyStartFailure(e);
+          const failEv: AgentEvent = {
+            type: "session.failed",
+            sessionId: s.id,
+            timestamp: new Date().toISOString(),
+            error: errText,
+            failure,
+            raw: e,
+          };
+          try { this.events.append(s.id, failEv); } catch {}
+          try { this.sessions.setStatus(s.id, "failed", { lastEvent: errText.slice(0, 200), failure }); } catch {}
+          this.broadcast(s.id, failEv);
           send({ error: { code: "SEND_FAILED", message: errText } });
         } finally {
           if (!this.shuttingDown) this.sessionLocks.delete(s.id);
@@ -1588,14 +1608,14 @@ class Daemon {
           // For follow, we upgrade to subscribe behavior? But spec says logs --follow streams
           // We'll handle by keeping socket open and streaming
           // Send existing events as result then keep streaming live
-          const all = this.events.list(s.id, 1000);
+          const all = this.events.listTail(s.id, LOGS_TAIL_LIMIT);
           send({ result: { session: s, events: all } });
           // Then subscribe
           this.addSubscriber(s.id, socket);
           // Don't close socket
           return;
         } else {
-          const all = this.events.list(s.id, 1000);
+          const all = this.events.listTail(s.id, LOGS_TAIL_LIMIT);
           send({ result: { session: s, events: all } });
         }
         break;
@@ -1845,18 +1865,20 @@ class Daemon {
   private addSubscriber(sessionId: string, socket: net.Socket): void {
     if (!this.subscribers.has(sessionId)) this.subscribers.set(sessionId, new Set());
     this.subscribers.get(sessionId)!.add(socket);
-    socket.on("close", () => {
-      this.subscribers.get(sessionId)?.delete(socket);
-    });
-    socket.on("error", () => {
-      this.subscribers.get(sessionId)?.delete(socket);
-    });
+    const drop = () => {
+      const subs = this.subscribers.get(sessionId);
+      if (!subs) return;
+      subs.delete(socket);
+      if (subs.size === 0) this.subscribers.delete(sessionId);
+    };
+    socket.on("close", drop);
+    socket.on("error", drop);
   }
 
   private broadcast(sessionId: string, event: AgentEvent): void {
     const subs = this.subscribers.get(sessionId);
     if (!subs) return;
-    const msg = JSON.stringify({ type: "event", event, id: sessionId }) + "\n";
+    const msg = JSON.stringify({ type: "event", event: withSchemaVersion(event), id: sessionId }) + "\n";
     for (const s of subs) {
       try { s.write(msg); } catch {}
     }
@@ -2107,8 +2129,14 @@ class Daemon {
       throw early;
     }
     // A new turn puts the session back in play: a later failure or question
-    // must reach the console again.
-    this.sessions.setStatus(s.id, "working", { lastEvent: `send: ${message.slice(0, 80)}`, dismissedAt: null });
+    // must reach the console again, and the previous turn's failure and end
+    // time no longer describe it.
+    this.sessions.setStatus(s.id, "working", {
+      lastEvent: `send: ${message.slice(0, 80)}`,
+      dismissedAt: null,
+      failure: null,
+      completedAt: null,
+    });
     const turnEvent: AgentEvent = {
       type: "turn.started",
       sessionId: s.id,
@@ -2122,7 +2150,7 @@ class Daemon {
       nativeSessionId: s.nativeSessionId,
       // Keep the rotated-log namespace: this turn runs on the tier the
       // session is on, and an earlier tier may have written at these offsets.
-      logGeneration: deriveTierProgress(this.events.listAll(s.id)).usageLimitFallbacks,
+      logGeneration: deriveTierProgress(this.events.listByType(s.id, "session.fallback")).usageLimitFallbacks,
       cwd: s.worktree || s.cwd,
       model: s.model,
       effort: s.effort,

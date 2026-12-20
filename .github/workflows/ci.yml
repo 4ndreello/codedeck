@@ -3,19 +3,27 @@ name: CI
 on:
   pull_request:
     branches: [main, master]
+  # A merge is tested too: a PR run checks the branch, not what main becomes
+  # once several land.
+  push:
+    branches: [main, master]
 
 # Every job here only reads the checkout, and none of them posts back.
 permissions:
   contents: read
 
-# A new push to the same branch makes the in-flight run pointless.
+# A new push to a PR branch makes the in-flight PR run pointless. A run on
+# main is never cancelled: each merge needs a completed run of its own, or a
+# broken commit could land without one when the next merge follows quickly.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    # A hung test or gate would otherwise hold a runner for the 6 h default.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -52,6 +60,7 @@ jobs:
     # a word, which is why tests/plugin-manifest.test.ts pins the theme
     # spellings separately and runs in the job above.
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     # `secrets` is not one of the contexts a step-level `if` can read, so the
     # secret is lifted into env here. A fork PR gets an empty string, which is
     # exactly the signal the skip branch below needs.
@@ -87,11 +96,14 @@ jobs:
       - name: Validate the plugin manifest
         run: claude plugin validate --strict plugin/
 
+      # The two real-session gates below run on pull requests only. A push to
+      # main repeats what the PR already ran, and each run costs API calls and
+      # can flake on a live session, so a merge does not pay for them again.
       - name: Theme render gate
         # The only end-to-end theme check is launching a real session under a
         # pty and grepping the paint for our colours, which needs an
         # authenticated claude. It builds first because it drives dist/.
-        if: env.ANTHROPIC_API_KEY != ''
+        if: github.event_name == 'pull_request' && env.ANTHROPIC_API_KEY != ''
         run: |
           npm ci --ignore-scripts
           npm run build
@@ -102,11 +114,13 @@ jobs:
         # `/rename` queued during a turn executes as a command instead of
         # reaching the model as a prompt. Only a real session answers that,
         # so this needs the same credential the theme gate does.
-        if: env.ANTHROPIC_API_KEY != ''
+        if: github.event_name == 'pull_request' && env.ANTHROPIC_API_KEY != ''
         run: ./scripts/rename-gate.sh
 
+      # The skip warnings only fire on a PR without the key: on push the gates
+      # are left out by design, so a warning there would be misleading.
       - name: Session rename gate skipped
-        if: env.ANTHROPIC_API_KEY == ''
+        if: github.event_name == 'pull_request' && env.ANTHROPIC_API_KEY == ''
         run: echo "::warning title=Rename gate skipped::No ANTHROPIC_API_KEY, the automatic rename was not verified against a real session."
 
       - name: Theme render gate skipped
@@ -114,5 +128,5 @@ jobs:
         # trap this gate exists for (slug spelled differently from the theme
         # filename) is still caught by tests/plugin-manifest.test.ts in the
         # job above, which needs no credential.
-        if: env.ANTHROPIC_API_KEY == ''
+        if: github.event_name == 'pull_request' && env.ANTHROPIC_API_KEY == ''
         run: echo "::warning title=Theme gate skipped::No ANTHROPIC_API_KEY, the theme was not verified against a real launch."

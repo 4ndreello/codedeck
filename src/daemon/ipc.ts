@@ -60,6 +60,9 @@ export class IpcClient {
       const client = net.createConnection(this.socketPath, () => {
         client.write(JSON.stringify(req) + "\n");
       });
+      // Decode as a UTF-8 stream so a multi-byte character split across two
+      // chunks is not turned into U+FFFD.
+      client.setEncoding("utf8");
 
       let buf = "";
       let resolved = false;
@@ -79,8 +82,8 @@ export class IpcClient {
         try { client.removeAllListeners(); } catch {}
       };
 
-      client.on("data", (chunk) => {
-        buf += chunk.toString();
+      client.on("data", (chunk: string) => {
+        buf += chunk;
         let idx: number;
         while ((idx = buf.indexOf("\n")) >= 0) {
           const line = buf.slice(0, idx).trim();
@@ -156,9 +159,11 @@ export class IpcClient {
       client.write(JSON.stringify(req) + "\n");
     });
 
+    client.setEncoding("utf8");
+
     let buf = "";
-    client.on("data", (chunk) => {
-      buf += chunk.toString();
+    client.on("data", (chunk: string) => {
+      buf += chunk;
       let idx: number;
       while ((idx = buf.indexOf("\n")) >= 0) {
         const line = buf.slice(0, idx).trim();
@@ -224,6 +229,10 @@ export class IpcClient {
   }
 }
 
+// Upper bound on one unterminated request line (UTF-16 code units) before the
+// server drops the connection.
+export const MAX_REQUEST_LINE_CHARS = 64 * 1024 * 1024;
+
 export function createIpcServer(
   handler: (req: IpcRequest, socket: net.Socket) => Promise<void>,
 ): net.Server {
@@ -235,9 +244,10 @@ export function createIpcServer(
   } catch {}
 
   const server = net.createServer((socket) => {
+    socket.setEncoding("utf8");
     let buf = "";
-    socket.on("data", async (chunk) => {
-      buf += chunk.toString();
+    socket.on("data", async (chunk: string) => {
+      buf += chunk;
       let idx: number;
       while ((idx = buf.indexOf("\n")) >= 0) {
         const line = buf.slice(0, idx).trim();
@@ -250,6 +260,12 @@ export function createIpcServer(
           const errRes: IpcResponse = { id: "unknown", error: { code: "PROTOCOL_ERROR", message: e instanceof Error ? e.message : String(e) } };
           try { socket.write(JSON.stringify(errRes) + "\n"); } catch {}
         }
+      }
+      // A peer that never sends a newline would otherwise grow buf without
+      // bound. No real request comes near this size.
+      if (buf.length > MAX_REQUEST_LINE_CHARS) {
+        buf = "";
+        socket.destroy(new Error("IPC request line too long"));
       }
     });
     socket.on("error", () => {});

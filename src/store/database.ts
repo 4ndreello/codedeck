@@ -179,6 +179,10 @@ export class Database {
       );
 
       CREATE INDEX IF NOT EXISTS idx_events_session_seq ON events(session_id, sequence);
+      -- Per-type lookups (session.started counts on every usage.updated,
+      -- session.fallback scans on every session.list) would otherwise walk
+      -- every event of the session through idx_events_session_seq.
+      CREATE INDEX IF NOT EXISTS idx_events_session_type_seq ON events(session_id, type, sequence);
       CREATE INDEX IF NOT EXISTS idx_sessions_status ON sessions(status);
       CREATE INDEX IF NOT EXISTS idx_sessions_created ON sessions(created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_usage_attributions_source_key ON usage_attributions(source_key);
