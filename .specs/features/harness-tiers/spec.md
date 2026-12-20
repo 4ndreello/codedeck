@@ -196,8 +196,8 @@ O usuário quer declarar uma ordem por role (ex.: claude, depois deepseek via op
 
 | Requirement ID | Story | Phase | Status |
 | -------------- | ----- | ----- | ------ |
-| TIER-01 | P1: Limite de conta reconhecido | Phase 1 (T1-T7) | Pending |
-| TIER-02 | P1: Limite de conta reconhecido | Phase 1 (T1-T3, T6-T7) | Pending |
+| TIER-01 | P1: Limite de conta reconhecido | Phase 1 (T1-T7) | Done |
+| TIER-02 | P1: Limite de conta reconhecido | Phase 1 (T1-T3, T6-T7) | Done |
 | TIER-03 | P1: Limite de conta reconhecido | Phase 1 (T1) | Done |
 | TIER-04 | P1: Tiers por role no config | Phase 2 (T8, T11) | Pending |
 | TIER-05 | P1: Tiers por role no config | Phase 2 (T8) | Pending |

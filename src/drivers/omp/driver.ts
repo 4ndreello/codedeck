@@ -23,7 +23,7 @@ export function parseOmpLine(line: string, sessionId: string): AgentEvent[] {
       sessionId,
       timestamp: ts,
       error: errText,
-      failure: classifyFailure(errText),
+      failure: classifyFailure(errText, undefined, undefined, { now: new Date(ts) }),
       raw,
     } as AgentEvent);
     return events;
@@ -195,7 +195,7 @@ export function parseOmpLine(line: string, sessionId: string): AgentEvent[] {
         sessionId,
         timestamp: ts,
         error: errText,
-        failure: classifyFailure(errText),
+        failure: classifyFailure(errText, undefined, undefined, { now: new Date(ts) }),
         raw,
       } as AgentEvent);
     } else {

@@ -123,6 +123,16 @@ describe("parseOmpLine — harness-reported error frames", () => {
       expect(ev.failure).toMatchObject({ code: "HARNESS_CRASH", blame: "harness", retryable: true });
     }
   });
+
+  it("populates structured failure on result error frames without inventing OMP usage-limit patterns", () => {
+    const evs = parseOmpLine(JSON.stringify({ type: "result", is_error: true, error: "OMP quota exceeded" }), S);
+    expect(evs).toHaveLength(1);
+    const ev = evs[0];
+    expect(ev.type).toBe("session.failed");
+    if (ev.type === "session.failed") {
+      expect(ev.failure).toMatchObject({ code: "UNKNOWN", blame: "harness", retryable: true });
+    }
+  });
 });
 
 describe("synthesizeTerminalEvent — close without a terminal frame", () => {

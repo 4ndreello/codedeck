@@ -290,9 +290,9 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] `src/drivers/omp/driver.ts` (linhas 26 e 198) passa `{ now: new Date(ts) }` para `classifyFailure`
-- [ ] Testes em `tests/omp-driver.test.ts` continuam passando com caso cobrindo `failure` preenchido
-- [ ] Gate passa: `npx vitest run tests/omp-driver.test.ts && npx tsc --noEmit -p .`
+- [x] `src/drivers/omp/driver.ts` (linhas 26 e 198) passa `{ now: new Date(ts) }` para `classifyFailure`
+- [x] Testes em `tests/omp-driver.test.ts` continuam passando com caso cobrindo `failure` preenchido
+- [x] Gate passa: `npx vitest run tests/omp-driver.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: unit
 **Gate**: full
