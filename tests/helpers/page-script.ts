@@ -47,10 +47,13 @@ export function jsonResponse(body: unknown, status = 200): FakeResponse {
 
 export interface PageRun {
   elements: Map<string, FakeElement>;
+  /** Pending timers: setInterval ones, and with deferTimeouts the setTimeout ones until they fire or are cleared. */
   timers: { fn: () => void; ms: number }[];
   context: Record<string, unknown>;
   /** Let every pending promise callback run. */
   settle(): Promise<void>;
+  /** Sets document.hidden and dispatches visibilitychange. */
+  setHidden(hidden: boolean): void;
 }
 
 export function runPageScript(script: string, options: {
@@ -58,20 +61,35 @@ export function runPageScript(script: string, options: {
   selectors?: readonly string[];
   search?: string;
   confirm?: (message: string) => boolean;
+  /** Keep setTimeout callbacks in `timers` until fired, instead of running them at once. */
+  deferTimeouts?: boolean;
 }): PageRun {
   const elements = new Map<string, FakeElement>();
   for (const selector of options.selectors ?? []) elements.set(selector, new FakeElement());
   const timers: { fn: () => void; ms: number }[] = [];
   const location = { search: options.search ?? "", pathname: "/" };
+  const visibility: (() => void)[] = [];
+  const document = {
+    hidden: false,
+    addEventListener: (type: string, listener: () => void) => { if (type === "visibilitychange") visibility.push(listener); },
+    querySelector: (selector: string) => elements.get(selector) ?? null,
+    getElementById: (id: string) => elements.get(`#${id}`) ?? null,
+    createElement: (tag: string) => new FakeElement(tag),
+  };
   const context: Record<string, unknown> = {
-    document: {
-      querySelector: (selector: string) => elements.get(selector) ?? null,
-      getElementById: (id: string) => elements.get(`#${id}`) ?? null,
-      createElement: (tag: string) => new FakeElement(tag),
-    },
+    document,
     fetch: options.fetch,
     setInterval: (fn: () => void, ms: number) => { timers.push({ fn, ms }); return timers.length; },
-    setTimeout: (fn: () => void) => { fn(); return 0; },
+    setTimeout: (fn: () => void, ms: number) => {
+      if (!options.deferTimeouts) { fn(); return 0; }
+      const timer = { fn: () => { timers.splice(timers.indexOf(timer), 1); fn(); }, ms };
+      timers.push(timer);
+      return timer;
+    },
+    clearTimeout: (timer: unknown) => {
+      const index = timers.indexOf(timer as { fn: () => void; ms: number });
+      if (index >= 0) timers.splice(index, 1);
+    },
     confirm: options.confirm ?? (() => true),
     location,
     history: {
@@ -93,5 +111,9 @@ export function runPageScript(script: string, options: {
     timers,
     context,
     settle: async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve)); },
+    setHidden: (hidden: boolean) => {
+      document.hidden = hidden;
+      for (const listener of visibility) listener();
+    },
   };
 }

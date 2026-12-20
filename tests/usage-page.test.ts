@@ -24,6 +24,7 @@ import {
   restoreUsageSearchFocus,
   renderUsagePage,
   startUsagePage,
+  USAGE_DEFAULT_INTERVAL_SECONDS,
   topRows,
   USAGE_CSS,
   toUsagePageData,
@@ -77,13 +78,13 @@ function response(value: unknown, ok = true): UsagePageFetchResponse {
 
 function controllerOptions(overrides: Partial<UsagePageControllerOptions> = {}) {
   const fetch = vi.fn(async () => response(usageResult));
-  const setInterval = vi.fn((_callback: () => void, _milliseconds: number) => 1);
-  const clearInterval = vi.fn();
+  const stop = vi.fn();
+  const poll = vi.fn((_run: () => Promise<unknown>, _milliseconds: number) => ({ stop }));
   const render = vi.fn((_state: UsagePageState) => {});
   return {
     fetch,
-    setInterval,
-    clearInterval,
+    poll,
+    stop,
     render,
     ...overrides,
   };
@@ -93,6 +94,7 @@ function createUsageDashboardDom() {
   let activeElement: Record<string, unknown> | null = null;
   let currentSearch: ReturnType<typeof makeElement> | null = null;
   let dashboardHtml = "";
+  let writes = 0;
   function makeElement() {
     const listeners = new Map<string, (event: Record<string, unknown>) => void>();
     const element = {
@@ -124,6 +126,7 @@ function createUsageDashboardDom() {
   Object.defineProperty(dashboard, "innerHTML", {
     get: () => dashboardHtml,
     set: (html: string) => {
+      writes += 1;
       dashboardHtml = html;
       currentSearch = makeElement();
       currentSearch.value = html.match(/<input data-search[^>]* value="([^"]*)"/)?.[1] ?? "";
@@ -141,6 +144,7 @@ function createUsageDashboardDom() {
   return {
     document,
     get html() { return dashboardHtml; },
+    get writes() { return writes; },
     get search() { return currentSearch; },
     focusSearch() { currentSearch?.focus(); },
   };
@@ -243,14 +247,15 @@ describe("usage page behavior", () => {
   });
 
   it("polls using the normalized interval and the active filter set", async () => {
-    let poll: (() => void) | undefined;
+    let poll: (() => Promise<unknown>) | undefined;
+    const stop = vi.fn();
     const options = controllerOptions({
       initialFilters: { period: "7d", repo: "", model: "", agent: "", since: "", until: "" },
       interval: "2",
-      setInterval: vi.fn((callback: () => void, milliseconds: number) => {
-        poll = callback;
+      poll: vi.fn((run: () => Promise<unknown>, milliseconds: number) => {
+        poll = run;
         expect(milliseconds).toBe(2000);
-        return 24;
+        return { stop };
       }),
     });
     const controller = createUsagePageController(options);
@@ -265,7 +270,7 @@ describe("usage page behavior", () => {
     expect(lastUrl.searchParams.get("period")).toBeNull();
     expect(lastUrl.searchParams.get("model")).toBe("gpt-5.6-luna");
     controller.stop();
-    expect(options.clearInterval).toHaveBeenCalledWith(24);
+    expect(stop).toHaveBeenCalledOnce();
   });
 
   it.each([
@@ -316,14 +321,13 @@ describe("usage page behavior", () => {
     expect(replaceUrl).toHaveBeenLastCalledWith("?period=7d&repo=%2Fworkspace&by=repo");
   });
 
-  it("does not show loading for a background poll and clears its timer when stopped", async () => {
-    let poll: (() => void) | undefined;
+  it("does not show loading for a background poll and stops polling when stopped", async () => {
+    let poll: (() => Promise<unknown>) | undefined;
     const render = vi.fn((_state: UsagePageState) => {});
-    const clearInterval = vi.fn();
+    const stop = vi.fn();
     const options = controllerOptions({
       render,
-      clearInterval,
-      setInterval: vi.fn((callback: () => void) => { poll = callback; return 42; }),
+      poll: vi.fn((run: () => Promise<unknown>) => { poll = run; return { stop }; }),
     });
     const controller = createUsagePageController(options);
     await controller.start();
@@ -332,7 +336,7 @@ describe("usage page behavior", () => {
     await vi.waitFor(() => expect(options.fetch).toHaveBeenCalledTimes(2));
     expect(render.mock.calls.every(([state]) => !state.loading)).toBe(true);
     controller.stop();
-    expect(clearInterval).toHaveBeenCalledWith(42);
+    expect(stop).toHaveBeenCalledOnce();
   });
 
   it("injects executable behavior functions into the standalone page", async () => {
@@ -342,8 +346,6 @@ describe("usage page behavior", () => {
     const document = { getElementById: () => null };
     const context = vm.createContext({
       fetch: vi.fn(),
-      setInterval: vi.fn(),
-      clearInterval: vi.fn(),
       document,
     });
     vm.runInContext(script, context);
@@ -351,16 +353,13 @@ describe("usage page behavior", () => {
     const pageFunctions = context as unknown as {
       createUsagePageController: typeof createUsagePageController;
       fetch: UsagePageControllerOptions["fetch"];
-      setInterval: UsagePageControllerOptions["setInterval"];
-      clearInterval: UsagePageControllerOptions["clearInterval"];
     };
     const fetch = vi.fn(async () => response({ ...usageResult, byOrigin: undefined }));
     const render = vi.fn((_state: UsagePageState) => {});
     const controller = pageFunctions.createUsagePageController({
       initialBy: "origin",
       fetch,
-      setInterval: pageFunctions.setInterval,
-      clearInterval: pageFunctions.clearInterval,
+      poll: () => ({ stop() {} }),
       render,
     });
 
@@ -408,13 +407,13 @@ describe("usage page behavior", () => {
     });
     vm.runInContext(`
       fetch = function() { if (this !== globalThis) throw new TypeError("Illegal invocation"); fetchCalls += 1; return Promise.resolve({}); };
-      setInterval = function() { if (this !== globalThis) throw new TypeError("Illegal invocation"); return 19; };
-      clearInterval = function(handle) { if (this !== globalThis || handle !== 19) throw new TypeError("Illegal invocation"); };
+      setTimeout = function() { if (this !== globalThis) throw new TypeError("Illegal invocation"); return 19; };
+      clearTimeout = function(handle) { if (this !== globalThis || (handle !== 19 && handle !== undefined)) throw new TypeError("Illegal invocation"); };
     `, context);
     const script = [...USAGE_PAGE.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)?.[1];
     if (!script) throw new Error("usage page inline script is missing");
     vm.runInContext(script, context);
-    await vm.runInContext("usageEnvironment.fetch('/api/usage').then(() => { const timer=usageEnvironment.setInterval(() => {},20); usageEnvironment.clearInterval(timer); })", context);
+    await vm.runInContext("usageEnvironment.fetch('/api/usage').then(() => { const poller=usageEnvironment.poll(async () => {},20); poller.stop(); const timer=usageEnvironment.setTimeout(() => {},20); usageEnvironment.clearTimeout(timer); })", context);
     expect((context as unknown as { fetchCalls: number }).fetchCalls).toBe(1);
   });
 });
@@ -429,7 +428,7 @@ describe("usage page shipped script", () => {
     const context = vm.createContext({
       document: dom.document,
       fetch: async () => response(calls++ === 0 ? usageResult : previous),
-      setInterval: () => 0, clearInterval() {}, setTimeout: () => 0, clearTimeout() {},
+      setTimeout: () => 0, clearTimeout() {},
       URLSearchParams, Intl, location: { search: "?period=7d", pathname: "/usage" }, history: { replaceState() {} }, navigator: { clipboard: { writeText() {} } },
       addEventListener() {},
     });
@@ -486,7 +485,7 @@ describe("usage page formatting and chart helpers", () => {
     const result = { ...usageResult, byRun: rows };
     const dom = createUsageDashboardDom();
     startUsagePage({ by: "run" }, {
-      fetch: async () => response(result), setInterval: () => 1, clearInterval: () => {}, document: dom.document as never,
+      fetch: async () => response(result), poll: () => ({ stop() {} }), document: dom.document as never,
     });
     await vi.waitFor(() => expect(dom.html).toContain('data-search'));
     const search = dom.search!;
@@ -500,12 +499,41 @@ describe("usage page formatting and chart helpers", () => {
     expect(dom.search?.selectionEnd).toBe(5);
   });
 
+  it("leaves the dashboard alone when a poll brings the same figures under a later range end", async () => {
+    const dom = createUsageDashboardDom();
+    let tick: (() => Promise<unknown>) | undefined;
+    let answer: UsageQueryResult = usageResult;
+    startUsagePage({ by: "run" }, {
+      fetch: async () => response(answer),
+      poll: (run) => { tick = run; return { stop() {} }; },
+      document: dom.document as never,
+    });
+    await vi.waitFor(() => expect(tick).toBeDefined());
+    const settled = dom.writes;
+    expect(settled).toBeGreaterThan(0);
+
+    answer = { ...usageResult, range: { ...usageResult.range, until: "2026-09-22T23:59:58.000Z" } };
+    await tick!();
+    expect(dom.writes).toBe(settled);
+
+    answer = { ...usageResult, totals: { ...totals, sessionCount: totals.sessionCount + 1 } };
+    await tick!();
+    expect(dom.writes).toBeGreaterThan(settled);
+  });
+
+  it("refreshes every 30 s unless an interval was asked for", () => {
+    const options = (html: string) => JSON.parse(/startUsagePage\((\{.*?\}),usageEnvironment\)/.exec(html)![1]) as { interval: unknown };
+    expect(USAGE_DEFAULT_INTERVAL_SECONDS).toBe(30);
+    expect(normalizeUsageInterval(options(renderUsagePage()).interval)).toBe(30);
+    expect(normalizeUsageInterval(options(renderUsagePage({ interval: "5" })).interval)).toBe(5);
+  });
+
   it("filters dashboard rows before applying the top ten limit", async () => {
     const rows = Array.from({ length: 30 }, (_, index) => ({ ...bucket, key: `run-${index + 1}`, label: `row-${index + 1}` }));
     const result = { ...usageResult, byRun: rows };
     const dom = createUsageDashboardDom();
     startUsagePage({ by: "run" }, {
-      fetch: async () => response(result), setInterval: () => 1, clearInterval: () => {}, document: dom.document as never,
+      fetch: async () => response(result), poll: () => ({ stop() {} }), document: dom.document as never,
     });
     await vi.waitFor(() => expect(dom.html).toContain("row-10"));
     const search = dom.search!;

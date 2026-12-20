@@ -1,5 +1,6 @@
 import type { BoardCardView } from "../daemon/protocol.js";
 import type { BoardCardSnapshot, BoardSnapshot } from "./board-routes.js";
+import { poll } from "./console-client.js";
 import { icon } from "./icons.js";
 import { renderShell, skeletonList } from "./shell.js";
 
@@ -167,7 +168,8 @@ interface BoardPageElement {
 
 export interface BoardPageEnvironment {
   fetch: (url: string) => Promise<{ ok: boolean; status?: number; json(): Promise<unknown> }>;
-  setInterval: (callback: () => void, milliseconds: number) => unknown;
+  /** Calls `run` every `milliseconds` once the previous run settled; see poll in console-client. */
+  poll: (run: () => Promise<void>, milliseconds: number) => unknown;
   document: { getElementById(id: string): BoardPageElement | null };
   storage?: { getItem(key: string): string | null; setItem(key: string, value: string): void };
 }
@@ -285,7 +287,7 @@ export function startBoardPage(environment: BoardPageEnvironment, intervalMs = 2
   detailElement?.addEventListener("click", onEvent);
 
   paint();
-  environment.setInterval(() => { void refresh(); }, intervalMs);
+  environment.poll(refresh, intervalMs);
   return {
     refresh,
     act,
@@ -299,14 +301,14 @@ export function renderBoardPage(): string {
     `const BOARD_COLUMNS = ${JSON.stringify(BOARD_COLUMNS)};`,
     `const BOARD_GROUP_ORDER = ${JSON.stringify(BOARD_GROUP_ORDER)};`,
     `const BOARD_ICONS = ${JSON.stringify(BOARD_ICONS)};`,
-    escapeBoardHtml, formatBoardTime, boardColumn, boardTile, renderBoardCard, renderBoardColumns, renderBoardProjects, renderBoardDetail, startBoardPage,
+    escapeBoardHtml, formatBoardTime, boardColumn, boardTile, renderBoardCard, renderBoardColumns, renderBoardProjects, renderBoardDetail, poll, startBoardPage,
   ].map((entry) => typeof entry === "string" ? entry : Function.prototype.toString.call(entry)).join("\n\n");
   const list = `<div class="col-head"><h1>Board</h1><p>Cards of one project. Writes go through the CLI.</p></div>`
     + `<div id="board-projects"></div><div id="board-error" class="board-error" role="alert" hidden></div>`
     + `<div id="board-columns">${skeletonList(5)}</div>`;
   const detail = `<div id="board-detail" aria-live="polite">${renderBoardDetail(null)}</div>`;
   const script = `${behavior}
-const boardPage = startBoardPage({fetch:(url)=>globalThis.fetch(url,{credentials:"same-origin"}),setInterval:(cb,ms)=>globalThis.setInterval(cb,ms),document:globalThis.document,storage:globalThis.localStorage});
+const boardPage = startBoardPage({fetch:(url)=>globalThis.fetch(url,{credentials:"same-origin"}),poll:(run,ms)=>poll(run,ms,globalThis,true),document:globalThis.document,storage:globalThis.localStorage});
 boardPage.refresh();`;
   return renderShell({ active: "/board", title: "Board", list, detail, css: BOARD_CSS, script });
 }

@@ -38,6 +38,7 @@ function open(initial: NowSnapshot | Error, options: { post?: (posted: Posted) =
   const gets: string[] = [];
   const page = { now: initial as NowSnapshot | Error };
   const run = runPageScript(NOW_PAGE_SCRIPT, {
+    deferTimeouts: true,
     selectors: ["#now-list", "#now-detail", "#now-sub"],
     confirm: options.confirm,
     fetch: async (url, init) => {
@@ -112,6 +113,34 @@ describe("Now page script", () => {
   it("polls /api/now every 2 s", async () => {
     const page = open(snapshot([]));
     await page.settle();
+    expect(page.timers.map((timer) => timer.ms)).toEqual([2000]);
+  });
+
+  it("waits for a slow answer before the next poll, and pauses while the tab is hidden", async () => {
+    const page = open(snapshot([]));
+    await page.settle();
+    const nowGets = () => page.gets.filter((url) => url === "/api/now").length;
+    expect(nowGets()).toBe(1);
+
+    let release: () => void = () => {};
+    const slow = new Promise<void>((resolve) => { release = resolve; });
+    page.context.fetch = async () => { await slow; return jsonResponse(snapshot([])); };
+    await page.poll();
+    // The answer is still out: no timer is pending, so no request stacks behind it.
+    expect(page.timers).toEqual([]);
+    release();
+    await page.settle();
+    expect(page.timers.map((timer) => timer.ms)).toEqual([2000]);
+
+    const fetched: string[] = [];
+    page.context.fetch = async (url: string) => { fetched.push(url); return jsonResponse(snapshot([])); };
+    page.setHidden(true);
+    await page.poll();
+    expect(fetched).toEqual([]);
+    expect(page.timers).toEqual([]);
+    page.setHidden(false);
+    await page.settle();
+    expect(fetched).toEqual(["/api/now"]);
     expect(page.timers.map((timer) => timer.ms)).toEqual([2000]);
   });
 

@@ -226,7 +226,7 @@ describe("startBoardPage", () => {
     const intervals = vi.fn((_callback: () => void, _milliseconds: number) => 0);
     const controller = startBoardPage({
       fetch,
-      setInterval: intervals,
+      poll: intervals,
       document,
       storage: { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => { stored.set(key, value); } },
     });
@@ -259,7 +259,7 @@ describe("startBoardPage", () => {
     ]);
     const fetch = vi.fn(async () => ({ ok: true, json: async () => snapshot }));
     const intervals = vi.fn((_callback: () => void, _milliseconds: number) => 0);
-    const controller = startBoardPage({ fetch, setInterval: intervals, document });
+    const controller = startBoardPage({ fetch, poll: intervals, document });
 
     expect(intervals).toHaveBeenCalledOnce();
     expect(intervals.mock.calls[0]![1]).toBe(2000);
@@ -288,7 +288,7 @@ describe("startBoardPage", () => {
       return { ok: true, json: async () => snapshot };
     });
     const intervals = vi.fn((_callback: () => void, _milliseconds: number) => 0);
-    const controller = startBoardPage({ fetch, setInterval: intervals, document });
+    const controller = startBoardPage({ fetch, poll: intervals, document });
     const target = (attribute: string, value: string) => ({
       closest: (selector: string) => selector === `[${attribute}]` ? { getAttribute: () => value } : null,
     });
@@ -321,7 +321,7 @@ describe("startBoardPage", () => {
 
     const controller = startBoardPage({
       fetch,
-      setInterval: () => 0,
+      poll: () => undefined,
       document,
       storage: {
         getItem: (key) => key === "codedeck.board.project" ? "/other" : null,
@@ -347,7 +347,7 @@ describe("startBoardPage", () => {
     });
     const controller = startBoardPage({
       fetch,
-      setInterval: () => 0,
+      poll: () => undefined,
       document,
     });
     const target = (attribute: string, value: string) => ({
@@ -381,7 +381,7 @@ describe("startBoardPage", () => {
     });
     const controller = startBoardPage({
       fetch,
-      setInterval: () => 0,
+      poll: () => undefined,
       document,
       storage: { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => { stored.set(key, value); } },
     });
@@ -413,7 +413,7 @@ describe("startBoardPage", () => {
     });
     const controller = startBoardPage({
       fetch,
-      setInterval: () => 0,
+      poll: () => undefined,
       document,
     });
 
@@ -438,7 +438,7 @@ describe("renderBoardPage", () => {
     const fetch = vi.fn(async (_url: string, _options: { credentials: string }) => ({
       ok: true, json: async () => ({ ...snapshot, project: "/other" }),
     }));
-    const setInterval = vi.fn((_callback: () => void, _milliseconds: number) => 0);
+    const setTimeout = vi.fn((_callback: () => void, _milliseconds: number) => 0);
     const localStorage = {
       getItem: vi.fn((key: string) => key === "codedeck.board.project" ? "/other" : null),
       setItem: vi.fn(),
@@ -446,11 +446,11 @@ describe("renderBoardPage", () => {
     const page = renderBoardPage();
     const script = page.slice(page.lastIndexOf("<script>") + 8, page.lastIndexOf("</script>"));
 
-    runInNewContext(script, { document, fetch, setInterval, localStorage });
+    runInNewContext(script, { document, fetch, setTimeout, clearTimeout: () => {}, localStorage });
 
     expect(fetch.mock.calls).toEqual([["/api/board?project=%2Fother", { credentials: "same-origin" }]]);
-    expect(setInterval).toHaveBeenCalledOnce();
-    expect(setInterval.mock.calls[0]![1]).toBe(2000);
+    expect(setTimeout).toHaveBeenCalledOnce();
+    expect(setTimeout.mock.calls[0]![1]).toBe(2000);
     await vi.waitFor(() => expect(elements["board-projects"].innerHTML)
       .toContain('data-project="/other" aria-pressed="true"'));
     expect(elements["board-columns"].innerHTML).toContain('<span>Needs attention</span><span class="count">1</span>');
@@ -462,7 +462,7 @@ describe("renderBoardPage", () => {
     const fetch = vi.fn(async (url: string) => ({ ok: true, json: async () => url.startsWith("/api/board/card") ? detail : snapshot }));
     const page = renderBoardPage();
     const script = page.slice(page.lastIndexOf("<script>") + 8, page.lastIndexOf("</script>")).replace("boardPage.refresh();", "globalThis.boardPage = boardPage;");
-    const context: Record<string, unknown> = { document, fetch, setInterval: () => 0, localStorage: { getItem: () => null, setItem() {} } };
+    const context: Record<string, unknown> = { document, fetch, setTimeout: () => 0, clearTimeout: () => {}, localStorage: { getItem: () => null, setItem() {} } };
     runInNewContext(script, context);
     const controller = context.boardPage as ReturnType<typeof startBoardPage>;
     await controller.refresh();
@@ -479,14 +479,14 @@ describe("renderBoardPage", () => {
     let html = "";
     Object.defineProperty(elements["board-columns"], "innerHTML", { get: () => html, set: (value: string) => { writes += 1; html = value; } });
     const fetch = vi.fn(async () => ({ ok: true, json: async () => snapshot }));
-    const controller = startBoardPage({ fetch, setInterval: () => 0, document });
+    const controller = startBoardPage({ fetch, poll: () => undefined, document });
     await controller.refresh();
     await controller.refresh();
     expect(writes).toBe(1);
 
     const failing = fakeDocument(["board-columns", "board-projects", "board-detail", "board-error"]);
     failing.elements["board-columns"].innerHTML = "loading";
-    const broken = startBoardPage({ fetch: async () => ({ ok: false, status: 500, json: async () => ({ error: "no daemon" }) }), setInterval: () => 0, document: failing.document });
+    const broken = startBoardPage({ fetch: async () => ({ ok: false, status: 500, json: async () => ({ error: "no daemon" }) }), poll: () => undefined, document: failing.document });
     await broken.refresh();
     expect(failing.elements["board-columns"].innerHTML).toContain("The board is not available right now.");
   });
@@ -513,7 +513,7 @@ describe("renderBoardPage", () => {
       if (url === "/api/board/card?id=2") return { ok: true, json: async () => detail };
       return { ok: true, json: async () => snapshot };
     });
-    const controller = startBoardPage({ fetch, setInterval: () => 0, document });
+    const controller = startBoardPage({ fetch, poll: () => undefined, document });
     const target = (attribute: string, value: string) => ({
       closest: (selector: string) => selector === `[${attribute}]`
         ? { getAttribute: (name: string) => name === attribute ? value : null }
@@ -570,7 +570,7 @@ it.each(["board", "card"])("keeps the last render when the %s request returns HT
     }
     return { ok: true, json: async () => isCard ? detail : snapshot };
   });
-  const controller = startBoardPage({ fetch, setInterval: () => 0, document });
+  const controller = startBoardPage({ fetch, poll: () => undefined, document });
   await controller.refresh();
   controller.act({ target: {
     closest: (selector: string) => selector === "[data-card]" ? { getAttribute: () => "2" } : null,

@@ -155,7 +155,7 @@ export function registerUsageCommand(program: Command, dependencies: UsageComman
     .option("--no-open", "print the usage URL without opening a browser")
     .option("-i, --tui", "open interactive full-screen TUI dashboard")
     .option("-w, --watch", "watch usage in real time with live updates")
-    .option("--interval <seconds>", "refresh interval for --watch (default: 2)", "2")
+    .option("--interval <seconds>", "refresh interval for --watch (default: 2) or --web (default: 30)")
     .option("--plain", "output plain text table without ANSI colors")
     .option("--json", "output usage data as JSON")
     .action(async (runId: string | undefined, opts: UsageCommandOptions) => {

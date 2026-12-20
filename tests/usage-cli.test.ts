@@ -370,6 +370,14 @@ describe("usage web options", () => {
     });
   });
 
+  it("leaves the interval to the page when --interval is not given", async () => {
+    const launch = vi.fn(async () => 0);
+
+    await runProgramWithDependencies(["--web", "--today"], { launch });
+
+    expect(launch).toHaveBeenCalledWith(expect.objectContaining({ query: { period: "today" } }));
+  });
+
   it("rejects an invalid --port without launching", async () => {
     const launch = vi.fn(async () => 0);
 

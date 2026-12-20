@@ -1,5 +1,6 @@
 import type { UsageMetricBucket, UsageQueryResult } from "../daemon/protocol.js";
 import type { WebPageLink } from "./brand.js";
+import { poll } from "./console-client.js";
 import { icon } from "./icons.js";
 import { renderHarnessSprite } from "./setup-icons.js";
 import { renderShell } from "./shell.js";
@@ -23,8 +24,8 @@ export interface UsagePageControllerOptions {
   initialBy?: UsageBreakdown;
   interval?: unknown;
   fetch: (url: string) => Promise<UsagePageFetchResponse>;
-  setInterval: (callback: () => void, milliseconds: number) => unknown;
-  clearInterval: (handle: unknown) => void;
+  /** Calls `run` every `milliseconds` once the previous run settled; see poll in console-client. */
+  poll: (run: () => Promise<unknown>, milliseconds: number) => { stop(): void };
   replaceUrl?: (search: string) => void;
   render: (state: UsagePageState) => void;
 }
@@ -40,8 +41,7 @@ export interface UsagePageController {
 export interface UsagePageOptions { by?: UsageBreakdown; interval?: unknown; filters?: Partial<UsagePageFilters>; pages?: WebPageLink[]; }
 export interface UsagePageEnvironment {
   fetch: (url: string) => Promise<UsagePageFetchResponse>;
-  setInterval: (callback: () => void, milliseconds: number) => unknown;
-  clearInterval: (handle: unknown) => void;
+  poll: UsagePageControllerOptions["poll"];
   document: UsagePageDocument;
   location?: { search: string; href?: string };
   replaceUrl?: (search: string) => void;
@@ -79,6 +79,8 @@ interface UsagePageDocument {
 interface UsagePageEvent { target?: UsagePageElement | null; key?: string; clientX?: number; clientY?: number; preventDefault?(): void; }
 
 export function normalizeUsageInterval(value: unknown): number { return Math.max(1, Number(value) || 2); }
+/** Seconds between refreshes when no interval was asked for: each one runs two aggregations. */
+export const USAGE_DEFAULT_INTERVAL_SECONDS = 30;
 
 export function buildUsageApiUrl(filters: UsagePageFilters): string {
   const params: string[] = [];
@@ -297,7 +299,7 @@ export function createUsagePageController(options: UsagePageControllerOptions): 
     selectedBreakdown: breakdowns.includes(options.initialBy as UsageBreakdown) ? options.initialBy as UsageBreakdown : "day",
     breakdowns, intervalSeconds: normalizeUsageInterval(options.interval),
   };
-  let timer: unknown;
+  let poller: { stop(): void } | undefined;
   let started = false;
   let hasLoaded = false;
   let requestSequence = 0;
@@ -364,13 +366,13 @@ export function createUsagePageController(options: UsagePageControllerOptions): 
     if (started) return;
     started = true;
     await refresh(true);
-    timer = options.setInterval(() => { void refresh(false); }, state.intervalSeconds * 1000);
+    if (started && !poller) poller = options.poll(() => refresh(false), state.intervalSeconds * 1000);
   }
   function stop(): void {
     if (!started) return;
     started = false;
-    options.clearInterval(timer);
-    timer = undefined;
+    poller?.stop();
+    poller = undefined;
   }
   return { getState: snapshot, refresh, setFilter, setFilters, setBreakdown, start, stop };
 }
@@ -388,11 +390,24 @@ export function startUsagePage(options: UsagePageOptions, environment: UsagePage
   const tableView = { sortKey: "costUsd", direction: -1, expanded: false, search: "" };
   const chartView = createUsageChartView();
   let resizeTimer: unknown;
+  let rendered = "";
   const controller = createUsagePageController({
     initialFilters: filters, initialBy, interval: options.interval,
-    fetch: environment.fetch, setInterval: environment.setInterval, clearInterval: environment.clearInterval,
+    fetch: environment.fetch, poll: environment.poll,
     replaceUrl: environment.replaceUrl,
-    render: (state) => renderUsageDashboard(root, state, environment.document, controller, tableView, chartView),
+    render: (state) => {
+      // A poll that brings the same figures leaves the dashboard alone, so the
+      // hover, the tooltip and the table's scroll survive. The range, which
+      // moves with the clock and is not drawn, is left out; the current hour
+      // stays in, as it marks the partial point of the chart.
+      const stable = (data: UsagePageData | null) => data && { ...data, range: undefined };
+      const hour = new Date();
+      hour.setMinutes(0, 0, 0);
+      const key = JSON.stringify([{ ...state, result: stable(state.result), previous: stable(state.previous) }, hour.getTime()]);
+      if (key === rendered) return;
+      rendered = key;
+      renderUsageDashboard(root, state, environment.document, controller, tableView, chartView);
+    },
   });
   environment.window?.addEventListener("resize", () => {
     if (resizeTimer !== undefined) environment.clearTimeout?.(resizeTimer);
@@ -619,9 +634,9 @@ function selectedRows(data: UsagePageData, by: UsageBreakdown): UsageMetricBucke
 function escapeHtml(value: string): string { return value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] ?? char); }
 
 export function renderUsagePage(options: UsagePageOptions = {}): string {
-  const pageOptions = { by: options.by ?? "day", interval: options.interval ?? 2, filters: options.filters ?? {} };
+  const pageOptions = { by: options.by ?? "day", interval: options.interval ?? USAGE_DEFAULT_INTERVAL_SECONDS, filters: options.filters ?? {} };
   const serializedOptions = JSON.stringify(pageOptions).replaceAll("<", "\\u003c");
-  const behaviorSource = [normalizeUsageInterval, buildUsageApiUrl, buildUsagePageSearch, formatCompact, formatUsd, formatAxisTick, formatShare, formatCost, previousWindow, computeDelta, topRows, renderUsageLines, renderLineChartSvg, chartRows, createUsageChartView, formatChartTooltip, attachChartInteractions, toUsagePageData, createUsagePageController, startUsagePage, filterAndSortUsageRows, captureUsageSearchFocus, restoreUsageSearchFocus, csvQuote, renderUsageFilterOptions, renderUsageTableRows, renderUsageDashboard, renderActiveUsageChart, selectedRows, escapeHtml]
+  const behaviorSource = [normalizeUsageInterval, buildUsageApiUrl, buildUsagePageSearch, formatCompact, formatUsd, formatAxisTick, formatShare, formatCost, previousWindow, computeDelta, topRows, renderUsageLines, renderLineChartSvg, chartRows, createUsageChartView, formatChartTooltip, attachChartInteractions, toUsagePageData, poll, createUsagePageController, startUsagePage, filterAndSortUsageRows, captureUsageSearchFocus, restoreUsageSearchFocus, csvQuote, renderUsageFilterOptions, renderUsageTableRows, renderUsageDashboard, renderActiveUsageChart, selectedRows, escapeHtml]
     .map((behavior) => Function.prototype.toString.call(behavior)).join("\n\n");
   const ranges = [["today", "Today"], ["3d", "Last 3 days"], ["7d", "Last 7 days"], ["30d", "Last 30 days"], ["all", "All time"], ["", "Custom"]]
     .map(([value, label]) => `<option value="${value}">${label}</option>`).join("");
@@ -636,7 +651,7 @@ export function renderUsagePage(options: UsagePageOptions = {}): string {
 const USAGE_ICONS=${JSON.stringify(USAGE_ICONS)};
 ${behaviorSource}
 const usageScript=document.currentScript;
-const usageEnvironment={fetch:(...args)=>globalThis.fetch(...args),setInterval:(...args)=>globalThis.setInterval(...args),clearInterval:(...args)=>globalThis.clearInterval(...args),setTimeout:(...args)=>globalThis.setTimeout(...args),clearTimeout:(...args)=>globalThis.clearTimeout(...args),document:globalThis.document,location:globalThis.location,window:globalThis,replaceUrl:(search)=>globalThis.history.replaceState(null,"",globalThis.location.pathname+search),copyToClipboard:(text)=>globalThis.navigator.clipboard.writeText(text)};
+const usageEnvironment={fetch:(...args)=>globalThis.fetch(...args),poll:(run,ms)=>poll(run,ms,globalThis,true),setTimeout:(...args)=>globalThis.setTimeout(...args),clearTimeout:(...args)=>globalThis.clearTimeout(...args),document:globalThis.document,location:globalThis.location,window:globalThis,replaceUrl:(search)=>globalThis.history.replaceState(null,"",globalThis.location.pathname+search),copyToClipboard:(text)=>globalThis.navigator.clipboard.writeText(text)};
 startUsagePage(${serializedOptions},usageEnvironment);
 `;
   return renderShell({ active: "/usage", title: "Usage", detail, css: USAGE_CSS, script });

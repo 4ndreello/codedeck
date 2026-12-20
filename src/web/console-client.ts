@@ -1,11 +1,66 @@
 import { ICON_PATHS, ROLE_ICONS } from "./icons.js";
 import { SETUP_HARNESS_ICONS } from "./setup-icons.js";
 
+export interface PollEnvironment {
+  setTimeout(callback: () => void, milliseconds: number): unknown;
+  clearTimeout(handle: unknown): void;
+  document?: { hidden?: boolean; addEventListener?(type: string, listener: () => void): void };
+}
+
+export interface Poller {
+  /** Runs at once (or joins the run in flight) and restarts the wait after it. */
+  now(): Promise<void>;
+  stop(): void;
+}
+
+/**
+ * Runs `run`, then again `milliseconds` after each run settles, so a slow
+ * answer never has a second request stacked behind it. A hidden tab does not
+ * poll, and showing it again runs at once. With `wait`, the first run comes
+ * after one period, for a page that loads itself first.
+ *
+ * Shipped to the browser as its source text, so it uses nothing from outside.
+ */
+export function poll(run: () => unknown, milliseconds: number, environment: PollEnvironment, wait = false): Poller {
+  let timer: unknown;
+  let running: Promise<void> | undefined;
+  let stopped = false;
+  const hidden = () => environment.document?.hidden === true;
+  const schedule = () => {
+    if (!stopped && !hidden()) timer = environment.setTimeout(() => { void tick(); }, milliseconds);
+  };
+  const tick = (): Promise<void> => {
+    environment.clearTimeout(timer);
+    timer = undefined;
+    if (stopped || hidden()) return Promise.resolve();
+    if (running) return running;
+    running = Promise.resolve().then(() => run()).then(() => undefined, () => undefined).then(() => {
+      running = undefined;
+      schedule();
+    });
+    return running;
+  };
+  environment.document?.addEventListener?.("visibilitychange", () => {
+    if (!hidden()) void tick();
+  });
+  if (wait) schedule();
+  else void tick();
+  return {
+    now: tick,
+    stop: () => {
+      stopped = true;
+      environment.clearTimeout(timer);
+      timer = undefined;
+    },
+  };
+}
+
 /**
  * Browser helpers shared by the console pages. Text from sessions only ever
  * reaches the DOM through textContent; innerHTML is used for the icon set alone.
  */
 export const CONSOLE_CLIENT_JS = `
+${Function.prototype.toString.call(poll)}
 var ICONS = ${JSON.stringify(ICON_PATHS)};
 function h(tag, props, children) {
   var element = document.createElement(tag);
