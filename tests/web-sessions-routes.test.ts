@@ -11,6 +11,7 @@ import {
   RECENT_EVENTS,
   loadSessionsSnapshot,
 } from "../src/web/sessions-routes.js";
+import { createUiRoutes } from "../src/cli/commands/ui.js";
 import { callRoute } from "./helpers/route-call.js";
 
 const T = "2026-12-18T17:00:00.000Z";
@@ -334,5 +335,100 @@ describe("describeEvent", () => {
       kind: "fallback",
       argument: "claude/claude-opus-4 -> opencode/deepseek-r1 (USAGE_LIMIT)",
     });
+  });
+});
+
+describe("console IPC budget", () => {
+  // 20 sessions, 8 of them active, the rest finished and already summarized.
+  function startConsole(daemon: { request?: (method: string, params: unknown) => Promise<unknown> } = {}) {
+    const calls = { list: [] as (boolean | undefined)[], get: [] as string[], diff: [] as string[] };
+    let time = 0;
+    const sessions = Array.from({ length: 20 }, (_, index) => session({
+      id: `s${index}`,
+      runId: `run-${index % 4}`,
+      status: index < 8 ? "working" : "completed",
+      cwd: `/repo/${index % 4}`,
+    }));
+    const routes = createUiRoutes({
+      sessions: {
+        listSessions: async (all) => { calls.list.push(all); return sessions; },
+        recentEvents: async (id) => { calls.get.push(id); return [ev({ type: "turn.started" })]; },
+        now: () => new Date(T),
+      },
+      now: { sessionDiff: async (id) => { calls.diff.push(id); return { files: ["a.ts"] }; }, clock: () => time },
+      shell: { detectHarnesses: async () => 6, loadQuota: () => [] },
+      daemonRequest: daemon.request ?? (async () => ({})),
+    });
+    const reset = () => { calls.list.length = 0; calls.get.length = 0; calls.diff.length = 0; };
+    return { routes, calls, reset, advance: (ms: number) => { time += ms; } };
+  }
+
+  it("answers a Runs poll and the sidebar with one listing and one read per active session", async () => {
+    const deck = startConsole();
+    await callRoute(deck.routes, "/api/sessions");
+    deck.reset();
+    deck.advance(10_000);
+
+    // Before: /api/sessions listed twice and read 16 events, /api/shell once and 8.
+    const sessions = await callRoute(deck.routes, "/api/sessions");
+    const shell = await callRoute(deck.routes, "/api/shell");
+    expect(sessions.json.active).toBe(8);
+    expect(sessions.json.runs[0].roots[0].activity).toBe("thinking");
+    expect(shell.json).toMatchObject({ needsYou: 12, runningRuns: 4 });
+    expect(deck.calls.list).toEqual([undefined]);
+    expect(deck.calls.get).toHaveLength(8);
+    expect(deck.calls.diff).toEqual([]);
+  });
+
+  it("answers a Now poll and the sidebar with one listing and one read per active session", async () => {
+    const deck = startConsole();
+    await callRoute(deck.routes, "/api/now");
+    deck.reset();
+    deck.advance(10_000);
+
+    await callRoute(deck.routes, "/api/now");
+    await callRoute(deck.routes, "/api/shell");
+    expect(deck.calls.list).toHaveLength(1);
+    expect(deck.calls.get).toHaveLength(8);
+  });
+
+  it("reads no event twice for all=1 and marks needs from the shared snapshot", async () => {
+    const deck = startConsole();
+    await callRoute(deck.routes, "/api/now");
+    deck.reset();
+    const result = await callRoute(deck.routes, "/api/sessions?all=1");
+    expect(deck.calls.list).toEqual([true]);
+    expect(deck.calls.get).toEqual([]);
+    const nodes = result.json.runs.flatMap((run: { roots: { need: string | null; activity: string }[] }) => run.roots);
+    expect(nodes.filter((node: { need: string | null }) => node.need === "review")).toHaveLength(12);
+    expect(nodes.filter((node: { activity: string }) => node.activity === "thinking")).toHaveLength(8);
+  });
+
+  it("does not let one answer change the shared snapshot of the next", async () => {
+    const deck = startConsole();
+    const first = await callRoute(deck.routes, "/api/sessions");
+    const now = await callRoute(deck.routes, "/api/now");
+    expect(first.json.runs.flatMap((run: { roots: { need: string | null }[] }) => run.roots).some((node: { need: string | null }) => node.need)).toBe(true);
+    expect(now.json.running.flatMap((run: { roots: { need: string | null }[] }) => run.roots).every((node: { need: string | null }) => node.need === null)).toBe(true);
+  });
+
+  it("reads the daemon again after an accepted dismiss", async () => {
+    const deck = startConsole();
+    await callRoute(deck.routes, "/api/now");
+    await callRoute(deck.routes, "/api/now");
+    expect(deck.calls.list).toHaveLength(1);
+    const dismissed = await callRoute(deck.routes, "/api/sessions/dismiss", { method: "POST", body: { id: "s9" } });
+    expect(dismissed.status).toBe(200);
+    await callRoute(deck.routes, "/api/now");
+    expect(deck.calls.list).toHaveLength(2);
+  });
+
+  it("keeps the reused snapshot when the daemon refuses the action", async () => {
+    const refusal = Object.assign(new Error("no such session"), { code: "SESSION_NOT_FOUND" });
+    const deck = startConsole({ request: async () => { throw refusal; } });
+    await callRoute(deck.routes, "/api/now");
+    expect((await callRoute(deck.routes, "/api/sessions/stop", { method: "POST", body: { id: "nope" } })).status).toBe(404);
+    await callRoute(deck.routes, "/api/now");
+    expect(deck.calls.list).toHaveLength(1);
   });
 });

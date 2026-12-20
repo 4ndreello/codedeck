@@ -84,7 +84,7 @@ describe("usage web routes", () => {
 
   it.each([
     ["5", 5],
-    ["0", 2],
+    ["0", 30],
   ])("configures the page poll from interval=%s", async (interval, seconds) => {
     const handle = await startUsageServer(vi.fn(async () => usageResult));
 

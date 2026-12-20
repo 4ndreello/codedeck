@@ -3,7 +3,7 @@ import type { AgentEvent } from "../core/events.js";
 import type { Session } from "../core/session.js";
 import { IpcClient } from "../daemon/ipc.js";
 import type { WebRoute } from "./server.js";
-import { RECENT_EVENTS, describeActivity, snapshotFromSessions, type SessionRun } from "./sessions-routes.js";
+import { RECENT_EVENTS, describeActivity, rememberSessionTree, snapshotFromSessions, type SessionRun } from "./sessions-routes.js";
 
 export type NeedKind = "question" | "failed" | "interrupted" | "review";
 
@@ -12,6 +12,12 @@ export const NEED_ORDER: readonly NeedKind[] = ["question", "failed", "interrupt
 export const NEEDS_LIMIT = 50;
 const DETAIL_LIMIT = 4000;
 const FACT_CONCURRENCY = 8;
+/**
+ * How long one snapshot answers every caller. The Now, Runs and sidebar polls
+ * of every open tab then share one listing and one read of each active
+ * session's events instead of each making its own.
+ */
+export const NOW_REUSE_MS = 1_000;
 
 export interface NeedItem {
   kind: NeedKind;
@@ -52,7 +58,17 @@ export interface NowDependencies {
   /** Paths the session changed against its base commit. */
   sessionDiff?: (id: string) => Promise<{ files: string[] }>;
   now?: () => Date;
+  /** Milliseconds clock of the reuse window; Date.now when omitted. */
+  clock?: () => number;
 }
+
+/** Loads the Now snapshot, reusing one younger than `maxAgeMs` (NOW_REUSE_MS by default). */
+export interface NowLoader {
+  (maxAgeMs?: number): Promise<NowSnapshot>;
+  /** Drops the reused snapshot, so the next call reads the daemon again (after a send, stop or dismiss). */
+  invalidate(): void;
+}
+
 
 function iso(value: string | Date | undefined | null): string {
   if (value == null) return "";
@@ -160,8 +176,9 @@ async function ipcSessionDiff(id: string): Promise<{ files: string[] }> {
  * once: a terminal session's updatedAt does not move, so id + updatedAt is a
  * stable key and git runs once per session, not once per poll.
  */
-export function createNowLoader(dependencies: NowDependencies = {}): () => Promise<NowSnapshot> {
+export function createNowLoader(dependencies: NowDependencies = {}): NowLoader {
   const listSessions = dependencies.listSessions ?? ipcListSessions;
+  const clock = dependencies.clock ?? Date.now;
   const recentEvents = dependencies.recentEvents ?? ipcRecentEvents;
   const sessionDiff = dependencies.sessionDiff ?? ipcSessionDiff;
   const cache = new Map<string, SessionFacts>();
@@ -184,7 +201,7 @@ export function createNowLoader(dependencies: NowDependencies = {}): () => Promi
     return { facts: { lastAssistantMessage: message, changedFiles }, complete };
   }
 
-  return async () => {
+  async function compute(): Promise<NowSnapshot> {
     const sessions = await listSessions();
     const facts = new Map<string, SessionFacts>();
     const pending: { key: string; session: Session }[] = [];
@@ -208,8 +225,40 @@ export function createNowLoader(dependencies: NowDependencies = {}): () => Promi
     }
     const now = dependencies.now?.() ?? new Date();
     const tree = await snapshotFromSessions(sessions, recentEvents, now);
-    return buildNowSnapshot(sessions, facts, tree.runs, now);
+    const snapshot = buildNowSnapshot(sessions, facts, tree.runs, now);
+    rememberSessionTree(snapshot, tree);
+    return snapshot;
+  }
+
+  // Callers that arrive while a snapshot is being read share it, and a
+  // snapshot read less than maxAgeMs ago answers without reading again.
+  let last: { at: number; snapshot: NowSnapshot } | undefined;
+  let pending: Promise<NowSnapshot> | undefined;
+  let generation = 0;
+  const load = (maxAgeMs = NOW_REUSE_MS): Promise<NowSnapshot> => {
+    if (last && clock() - last.at < maxAgeMs) return Promise.resolve(last.snapshot);
+    if (pending) return pending;
+    const startedAt = clock();
+    const started = generation;
+    const current: Promise<NowSnapshot> = compute()
+      .then((snapshot) => {
+        // A read that began before invalidate() may predate the change.
+        if (started === generation) last = { at: startedAt, snapshot };
+        return snapshot;
+      })
+      .finally(() => {
+        if (pending === current) pending = undefined;
+      });
+    pending = current;
+    return current;
   };
+  return Object.assign(load, {
+    invalidate: () => {
+      generation += 1;
+      last = undefined;
+      pending = undefined;
+    },
+  });
 }
 
 export function createNowRoutes(load: () => Promise<NowSnapshot> = createNowLoader()): WebRoute[] {

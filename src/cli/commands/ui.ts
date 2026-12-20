@@ -69,7 +69,8 @@ export function createUiRoutes(dependencies: UiRoutesDependencies = {}): WebRout
     ...createSessionsRoutes({ ...dependencies.sessions, loadNow }).filter((route) => route.path !== "/sessions"),
     ...createNowRoutes(loadNow),
     ...createShellRoutes({ ...dependencies.shell, loadNow }),
-    ...createSessionActionRoutes(dependencies.daemonRequest),
+    // An accepted action changes what the next poll must show: drop the reused snapshot.
+    ...createSessionActionRoutes(dependencies.daemonRequest, loadNow.invalidate),
     ...createFontRoutes(dependencies.fontDir),
     ...createReviewRoutes().filter((route) => route.path !== "/"),
     ...createSetupRoutes(dependencies.setup),

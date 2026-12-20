@@ -317,14 +317,24 @@ function flatten(nodes: SessionNode[]): SessionNode[] {
   return nodes.flatMap((node) => [node, ...flatten(node.children)]);
 }
 
-/** Build the run tree of already listed sessions, reading the latest events of the active ones. */
+/**
+ * Build the run tree of already listed sessions, reading the latest events of
+ * the active ones. An active session found in `known` keeps that activity and
+ * is not read again.
+ */
 export async function snapshotFromSessions(
   sessions: readonly Session[],
   recentEvents: (id: string) => Promise<AgentEvent[]>,
   now: Date = new Date(),
+  known: ReadonlyMap<string, string> = new Map(),
 ): Promise<SessionsSnapshot> {
   const activities = new Map<string, string>();
   await Promise.all(sessions.filter((session) => isActiveStatus(session.status)).map(async (session) => {
+    const activity = known.get(session.id);
+    if (activity !== undefined) {
+      activities.set(session.id, activity);
+      return;
+    }
     try {
       activities.set(session.id, describeActivity(session, await recentEvents(session.id)));
     } catch {
@@ -332,6 +342,23 @@ export async function snapshotFromSessions(
     }
   }));
   return buildSessionTree(sessions, activities, now);
+}
+
+const sessionTrees = new WeakMap<NowSnapshot, SessionsSnapshot>();
+
+/** Records the run tree a Now snapshot was built from (see sessionTreeOf). */
+export function rememberSessionTree(snapshot: NowSnapshot, tree: SessionsSnapshot): void {
+  sessionTrees.set(snapshot, tree);
+}
+
+/**
+ * The run tree of the default (24 h) listing a snapshot of createNowLoader was
+ * built from, so /api/sessions can answer from it instead of listing and
+ * reading the events of every active session a second time. Undefined for a
+ * snapshot from anywhere else. Shared: copy it before changing it.
+ */
+export function sessionTreeOf(snapshot: NowSnapshot): SessionsSnapshot | undefined {
+  return sessionTrees.get(snapshot);
 }
 
 /** Fetch every listed session plus the latest events of the active ones. */
@@ -392,8 +419,23 @@ export function createSessionsRoutes(options: SessionsRoutesOptions = {}): WebRo
         }
         try {
           const all = new URL(request.url ?? "/", "http://localhost").searchParams.get("all") === "1";
-          const [sessions, needs] = await Promise.all([listSessions(all), needKinds(options.loadNow)]);
-          const snapshot = await snapshotFromSessions(sessions, recentEvents, options.now?.() ?? new Date());
+          const now = options.now?.() ?? new Date();
+          const [current, listed] = await Promise.all([
+            nowSnapshot(options.loadNow),
+            all || !options.loadNow ? listSessions(all) : undefined,
+          ]);
+          const needs = new Map((current?.needsYou ?? []).map((item) => [item.id, item.kind]));
+          // The Now snapshot was built from the same default listing: answer
+          // from its tree instead of listing and reading events again. With
+          // all=1 only the sessions it did not cover are read.
+          const shared = current ? sessionTreeOf(current) : undefined;
+          let snapshot: SessionsSnapshot;
+          if (shared && !all) {
+            snapshot = { ...structuredClone(shared), generatedAt: now.toISOString() };
+          } else {
+            const sessions = listed ?? await listSessions(all);
+            snapshot = await snapshotFromSessions(sessions, recentEvents, now, shared ? activeActivities(shared) : undefined);
+          }
           for (const node of snapshot.runs.flatMap((run) => flatten(run.roots))) node.need = needs.get(node.id) ?? null;
           writeJson(response, 200, snapshot);
         } catch (error) {
@@ -431,13 +473,17 @@ export function createSessionsRoutes(options: SessionsRoutesOptions = {}): WebRo
 }
 
 /** A failing need lookup leaves every node without a need instead of failing the listing. */
-async function needKinds(loadNow: SessionsRoutesOptions["loadNow"]): Promise<Map<string, NeedKind>> {
-  if (!loadNow) return new Map();
+async function nowSnapshot(loadNow: SessionsRoutesOptions["loadNow"]): Promise<NowSnapshot | undefined> {
+  if (!loadNow) return undefined;
   try {
-    return new Map((await loadNow()).needsYou.map((item) => [item.id, item.kind]));
+    return await loadNow();
   } catch {
-    return new Map();
+    return undefined;
   }
+}
+
+function activeActivities(tree: SessionsSnapshot): Map<string, string> {
+  return new Map(tree.runs.flatMap((run) => flatten(run.roots)).filter((node) => node.active).map((node) => [node.id, node.activity]));
 }
 
 function writeJson(response: ServerResponse, status: number, body: unknown): void {

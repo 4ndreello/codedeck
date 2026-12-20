@@ -38,6 +38,7 @@ function open(initial: SessionsSnapshot | Error, options: Options = {}) {
   const posts: { url: string; body: any }[] = [];
   const page = { sessions: initial as SessionsSnapshot | Error };
   const result = runPageScript(RUNS_PAGE_SCRIPT, {
+    deferTimeouts: true,
     selectors: ["#runs-list", "#runs-detail", "#runs-sub"],
     search: options.search,
     storage: options.storage,
@@ -452,6 +453,7 @@ describe("Runs page script", () => {
     let release: () => void = () => {};
     const held = new Promise<void>((resolve) => { release = resolve; });
     const result = runPageScript(RUNS_PAGE_SCRIPT, {
+    deferTimeouts: true,
       selectors: ["#runs-list", "#runs-detail", "#runs-sub"],
       fetch: async (url) => {
         if (url.startsWith("/api/sessions/events")) { await held; return jsonResponse({ id: "w1", message: null, events: [] }); }
