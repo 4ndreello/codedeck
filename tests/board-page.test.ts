@@ -186,6 +186,13 @@ describe("renderBoardDetail", () => {
     expect(renderBoardDetail(detail)).toContain('<button data-revision="2" aria-pressed="true">');
   });
 
+  it("renders an empty revision as an empty spec block", () => {
+    const html = renderBoardDetail({ ...detail, spec: "" });
+
+    expect(html).toContain('<pre class="spec"></pre>');
+    expect(html).not.toContain("No spec yet.");
+  });
+
   it("says so when a card has no spec", () => {
     expect(renderBoardDetail({ ...detail, spec: null })).toContain("No spec yet");
   });
