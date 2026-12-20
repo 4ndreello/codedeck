@@ -66,14 +66,24 @@ export function renderBoardDetail(
       `<li><button data-revision="${escapeBoardHtml(revision.revision)}" aria-pressed="${revision.revision === shownRevision}"><strong>revision ${escapeBoardHtml(revision.revision)}</strong><span>${escapeBoardHtml(revision.author)} · ${escapeBoardHtml(revision.createdAt)}</span></button></li>`,
     ).join("")}</ol>`
     : `<p class="muted">No revisions.</p>`;
+  // What an entry changed: a note's text, a move's old and new value, a
+  // revision number or the linked session.
+  const describe = (data: Record<string, unknown> | undefined): string => {
+    if (!data) return "";
+    if (typeof data.text === "string") return data.text;
+    if ("from" in data || "to" in data) return `${data.from ?? "(none)"} → ${data.to ?? "(none)"}`;
+    if (data.revision !== undefined) return `revision ${data.revision}`;
+    if (typeof data.sessionId === "string") return data.sessionId;
+    return "";
+  };
   const log = detail.log?.length
     ? `<ol class="log">${detail.log.map((event) =>
       `<li><strong>${escapeBoardHtml(event.type)}</strong><span>${escapeBoardHtml(event.author)} · ${escapeBoardHtml(event.createdAt)}</span>`
-      + `${typeof event.data?.text === "string" ? `<p>${escapeBoardHtml(event.data.text)}</p>` : ""}</li>`,
+      + `${describe(event.data) ? `<p>${escapeBoardHtml(describe(event.data))}</p>` : ""}</li>`,
     ).join("")}</ol>`
     : `<p class="muted">No entries.</p>`;
   return `<section class="detail"><header><h2>${escapeBoardHtml(card.title)}</h2>`
-    + `<div class="chips"><span class="chip stage">${escapeBoardHtml(card.stage)}</span><span class="chip">${escapeBoardHtml(card.column)}</span>`
+    + `<div class="chips"><span class="chip stage">${escapeBoardHtml(card.stage)}</span>${card.column !== card.stage ? `<span class="chip attention">needs attention</span>` : ""}`
     + `${card.ref ? `<span class="chip ref">${escapeBoardHtml(card.ref)}</span>` : ""}</div></header>`
     + `<h3>Spec · revision ${escapeBoardHtml(shownRevision)}</h3>${spec}`
     + `<h3>Revisions</h3>${revisions}`

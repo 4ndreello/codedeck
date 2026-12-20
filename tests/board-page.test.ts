@@ -144,6 +144,31 @@ describe("renderBoardDetail", () => {
     expect(html).toContain("moved on");
   });
 
+  it("shows what each log entry changed, escaped", () => {
+    const html = renderBoardDetail({
+      ...detail,
+      log: [
+        { seq: 1, cardId: 2, type: "stage_changed", author: "system", createdAt: T, data: { from: "backlog", to: "doing" } },
+        { seq: 2, cardId: 2, type: "spec_revised", author: "human", createdAt: T, data: { revision: 2 } },
+        { seq: 3, cardId: 2, type: "session_linked", author: "system", createdAt: T, data: { sessionId: "abc123" } },
+        { seq: 4, cardId: 2, type: "title_changed", author: "human", createdAt: T, data: { from: "<b>Old</b>", to: "New" } },
+        { seq: 5, cardId: 2, type: "ref_changed", author: "human", createdAt: T, data: { from: null, to: "MEG-1" } },
+      ],
+    });
+
+    expect(html).toContain("<p>backlog → doing</p>");
+    expect(html).toContain("<p>revision 2</p>");
+    expect(html).toContain("<p>abc123</p>");
+    expect(html).toContain("<p>&lt;b&gt;Old&lt;/b&gt; → New</p>");
+    expect(html).toContain("<p>(none) → MEG-1</p>");
+  });
+
+  it("shows the attention chip only when the column differs from the stage", () => {
+    expect(renderBoardDetail(detail)).not.toContain("chip attention");
+    const flagged = { ...detail, card: card({ id: 2, title: "Search", stage: "doing", column: "attention", attention: true }) };
+    expect(renderBoardDetail(flagged)).toContain('<span class="chip attention">needs attention</span>');
+  });
+
   it("asks for a card when none is selected", () => {
     expect(renderBoardDetail(null)).toContain("Select a card");
   });
