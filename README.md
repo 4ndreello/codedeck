@@ -1,12 +1,12 @@
 # CodeDeck
 
-The local runtime another agent calls to run coding agents. An orchestrator hands CodeDeck a prompt and a role; CodeDeck starts the harness bound to that role, streams one normalized event format whatever the harness, and ends every run with a machine-readable result. When an account runs out of quota, the run moves to the next harness in the role's tiers instead of failing.
+The local runtime another agent calls to run coding agents. An orchestrator hands CodeDeck a prompt and a role; CodeDeck starts the harness bound to that role, streams one normalized event format whatever the harness, and ends every run with a machine-readable result. When a role's account runs out of quota, the run can move to the next harness in that role's tiers instead of failing.
 
 > **Process manager for coding agents**: PM2 + tmux + git worktrees + normalized events
 
 CodeDeck is not an agent. It supervises the harnesses you already use (Claude Code, Codex, OpenCode, OMP, Antigravity and Grok) and gives the agent on top of them four guarantees:
 
-- **Quota fallback.** Each role has up to three tiers. A `run --role` worker that hits `USAGE_LIMIT` continues on the next tier under the same session ID, and the exhausted harness stays on cooldown until the reset time it reported, or for `tiers.cooldownMinutes`. Detection covers codex, antigravity and opencode today. See [Role tiers and cooldowns](#role-tiers-and-cooldowns).
+- **Quota fallback.** Each role has up to three tiers. A `run --role` worker that hits `USAGE_LIMIT` continues on the next tier under the same session ID, and the exhausted harness goes on cooldown until the reset time it reported, or for `tiers.cooldownMinutes`. Detection covers codex, antigravity and opencode today. See [Role tiers and cooldowns](#role-tiers-and-cooldowns).
 - **A failure contract.** A failed run ends with `session.failed` carrying `failure { code, blame, retryable }`, and `run`/`wait` exit with `0` to `3`, so the caller branches on facts instead of parsing error text. A harness that dies without a terminal frame is reported as a failure, never as a silent `completed`. See [Agent contract](#agent-contract).
 - **One event stream.** Every harness's output is normalized to the same `AgentEvent` types, with the original payload kept as `raw`. See [Normalized events](#normalized-events).
 - **Recovery.** Harnesses run detached from the daemon, so a daemon restart reattaches to running sessions, and a reboot or logout leaves them `interrupted` with `code: SHUTDOWN`, ready to resume with `send`. See [Daemon restart resilience](#daemon-restart-resilience) and [Power loss and resume](#power-loss-and-resume).
@@ -16,20 +16,23 @@ The [web console](#web-console) is the window a person uses to watch those runs 
 ## Calling CodeDeck from another agent
 
 ```bash
-# start a worker on the harness bound to the role, in its own worktree
-id=$(codedeck run "fix the failing tests" --role general --worktree --bg --json | jq -r .id)
+set -o pipefail
+
+# start a worker on the harness bound to the role (bind it, with an effort, in
+# `codedeck setup` first), in its own worktree
+id=$(codedeck run "fix the failing tests" --role general --worktree --bg --json | jq -er .id) || exit $?
 
 # block until it ends; prints the final session as one JSON line
 codedeck wait "$id" --json
 case $? in
   0) codedeck diff "$id" ;;                   # completed or stopped
   1) echo "the work failed: change the task" ;;
-  2) codedeck send "$id" "continue" ;;        # harness crashed, retryable
+  2) codedeck send "$id" "continue" ;;        # harness crashed, retryable: resume, then wait again
   3) echo "infra: no tier left, daemon, worktree or shutdown" ;;
 esac
 ```
 
-A blocking `codedeck run --json` prints the same events as NDJSON on stdout instead, one event per line, and exits with the same codes. `codedeck logs <id> --json` replays them later. The wire protocol under the CLI is in [docs/protocol.md](docs/protocol.md).
+A blocking `codedeck run --json` prints every event as NDJSON on stdout, one event per line, and exits with the same codes. `codedeck logs <id> --json` prints a session's events later as one JSON array. The wire protocol under the CLI is in [docs/protocol.md](docs/protocol.md).
 
 ## Harnesses
 
@@ -215,7 +218,7 @@ never a silent `completed`.
 Session {
   id: string          // e.g. a83f0123456789ab (CodeDeck)
   nativeSessionId?    // internal harness id
-  agent: "claude" | "codex" | "opencode" | "omp"
+  agent: "claude" | "codex" | "opencode" | "omp" | "antigravity" | "grok"
   status: "starting" | "working" | "needs_input" | "idle" | "completed" | "failed" | "stopped" | "orphaned" | "interrupted"
   cwd, worktree, branch, repository, baseCommit
   pid, usage, createdAt, updatedAt
@@ -264,7 +267,7 @@ Global config: `~/.config/codedeck/config.json` or `~/.codedeck/` (fallback)
 
 ## Web console
 
-The console supervises what the runtime is doing: it shows runs started by any caller, agent or person, and lets you answer or stop them. It adds nothing a caller needs; everything on it goes through the same daemon methods the CLI uses.
+The console supervises what the runtime is doing: it shows runs started by any caller, agent or person, and lets you answer or stop them. It adds nothing a caller needs; everything on it goes through the same daemon protocol the CLI uses.
 
 `codedeck ui` opens on **Now**, the list of what needs you: a worker that ended on a question, a run that finished with changes to review, a session that failed or was interrupted. Each item is handled on the page:
 
@@ -305,7 +308,9 @@ CodeDeck Daemon
         ├── ClaudeDriver (stream-json)
         ├── CodexDriver (exec --json)
         ├── OpencodeDriver (run --format json)
-        └── OmpDriver (rpc)
+        ├── OmpDriver (rpc)
+        ├── AntigravityDriver (-p --output-format stream-json)
+        └── GrokDriver (-p --output-format streaming-messages-json)
 ```
 
 The daemon owns the sessions. The CLI only follows events — closing the terminal does not kill the agent.
