@@ -24,6 +24,12 @@ export function registerDiffCommand(program: Command): void {
         return;
       }
 
+      // The patch ends with a note saying why, but --stat prints no patch and
+      // a long patch scrolls the note away. stderr keeps stdout a clean patch.
+      if (result.truncated) {
+        console.error("warning: the diff was truncated (too large, or git timed out)");
+      }
+
       if (opts.stat) {
         console.log(result.stat || "(no stat)");
         if (result.files?.length) {
