@@ -167,7 +167,7 @@ export function renderUsageLines(rows: UsageMetricBucket[], total: number, kind:
       : USAGE_ICONS[kind];
     const unpriced = !row.costComplete && row.costUsd === 0;
     const cost = unpriced ? '<span class="pill">unpriced</span>' : `${row.costComplete ? "" : "≥ "}${formatUsd(row.costUsd)}`;
-    return `<li title="${escapeHtml(label)}"><span class="icon">${mark}</span><span class="name">${escapeHtml(label)}</span><span class="share-bar" title="${share}"><i style="width:${share}%"></i></span><span class="dim share-pct" title="${share}">${formatShare(share, "spend")}</span><span class="dim sessions" title="${row.sessionCount} sessions${sessionTotal ? `, ${(row.sessionCount / sessionTotal * 100).toFixed(1)}% of sessions` : ""}">${formatCompact(row.sessionCount)} sessions</span><span class="dim tokens" title="${row.totalTokens}">${formatCompact(row.totalTokens)} tokens</span><span class="num" title="${row.costUsd}">${cost}</span></li>`;
+    return `<li title="${escapeHtml(label)}"><span class="icon">${mark}</span><span class="name">${escapeHtml(label)}</span><span class="share-bar" title="${formatShare(share, "spend")}"><i style="width:${share}%"></i></span><span class="dim share-pct" title="${share}">${formatShare(share, "spend")}</span><span class="dim sessions" title="${row.sessionCount} sessions${sessionTotal ? `, ${(row.sessionCount / sessionTotal * 100).toFixed(1)}% of sessions` : ""}">${formatCompact(row.sessionCount)} sessions</span><span class="dim tokens" title="${row.totalTokens}">${formatCompact(row.totalTokens)} tokens</span><span class="num" title="${row.costUsd}">${cost}</span></li>`;
   }).join("")}</ul>`;
 }
 export function renderLineChartSvg(rows: UsageMetricBucket[], metric: "costUsd" | "totalTokens" | "sessionCount" = "costUsd", width = 880): string {
@@ -563,7 +563,7 @@ function renderUsageDashboard(
     ["By repository", renderUsageLines(topRows(data.byRepository), totals.costUsd, "repo", totals.sessionCount)],
     ["By harness", renderUsageLines([...data.byAgent].sort((a, b) => b.costUsd - a.costUsd), totals.costUsd, "agent", totals.sessionCount)],
     ["By origin", renderUsageLines([...data.byOrigin].sort((a, b) => b.costUsd - a.costUsd), totals.costUsd, "origin", totals.sessionCount)],
-  ].map(([title, body]) => `<div class="section-head"><h3>${title}</h3></div>${body}`).join("");
+  ].map(([title, body]) => `<div class="breakdown"><div class="section-head"><h3>${title}</h3></div>${body}</div>`).join("");
   const sourceRows = selectedRows(data, state.selectedBreakdown);
   const tableSpend = sourceRows.reduce((sum, row) => sum + row.costUsd, 0);
   const allRows = filterAndSortUsageRows(sourceRows, tableView.search, tableView.sortKey, tableView.direction);
@@ -574,7 +574,7 @@ function renderUsageDashboard(
   content.innerHTML = `<section class="figures" aria-label="Totals">${figureHtml}</section>`
     + `<div class="section-head"><h3>Over time</h3><div class="segmented series-switch" role="group" aria-label="Chart series">${seriesSwitch}</div></div>`
     + `<div class="chart-wrap"><div data-chart-svg>${renderLineChartSvg(rows, chartView.getSeries(), 880)}</div><div class="chart-tooltip" data-chart-tooltip hidden></div></div>`
-    + sections
+    + `<div class="breakdowns">${sections}</div>`
     + `<div class="section-head"><h3>All rows</h3><input data-search type="search" placeholder="Search rows" aria-label="Search rows" value="${escapeHtml(tableView.search)}"></div>`
     + `<nav class="segmented tabs" aria-label="Usage breakdowns">${tabs}</nav>${table}`
     + (allRows.length > 10 ? `<button class="btn show-all" data-show-all>${tableView.expanded ? "Show top 10" : `Show all ${allRows.length}`}</button>` : "");
@@ -644,7 +644,8 @@ startUsagePage(${serializedOptions},usageEnvironment);
 
 /** Usage on top of SHELL_CSS: the shell's type scale, section heads and lines, no cards. Colors only from BRAND_CSS. */
 export const USAGE_CSS = `
-.usage-main { max-width: 1080px; padding: 32px 40px 64px; }
+/* The page takes the width it is given, up to 1600px, centered past that. */
+.usage-main { max-width: 1600px; margin: 0 auto; padding: 32px 40px 64px; }
 .usage-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .usage-header h1 { margin: 0; font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.03em; }
 .usage-header p { margin: 2px 0 0; color: var(--text-dim); font-size: 13px; }
@@ -706,6 +707,13 @@ export const USAGE_CSS = `
 .usage-lines .dim { flex: none; width: 104px; color: var(--text-dim); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .usage-lines .num { flex: none; width: 88px; font-family: var(--font-mono); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .section-head input[type="search"] { width: 200px; padding: 0 10px; }
+/* Model, repository, harness and origin sit two by two when there is room. */
+.breakdowns { display: grid; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 1200px) {
+  .breakdowns { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 48px; }
+  .breakdowns .usage-lines .share-pct, .breakdowns .usage-lines .tokens { display: none; }
+  .breakdowns .share-bar { width: 96px; }
+}
 .tabs { margin: 12px 0 0; }
 .table-scroll { width: 100%; margin: 8px 0 0; overflow-x: auto; }
 .usage-main table { width: 100%; border-collapse: collapse; font-size: 13px; }

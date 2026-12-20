@@ -443,6 +443,11 @@ describe("usage page shipped script", () => {
     expect(dom.html).not.toContain("kpi");
     expect(dom.html).toContain("pts vs previous 7d");
     expect(dom.html).toContain("−50.0% vs previous 7d");
+    // The four breakdowns share one grid, so they can sit two by two on a wide screen.
+    const grid = dom.html.slice(dom.html.indexOf('<div class="breakdowns">'));
+    expect(grid.match(/<div class="breakdown">/g)).toHaveLength(4);
+    for (const title of ["By model", "By repository", "By harness", "By origin"]) expect(grid).toContain(`<h3>${title}</h3>`);
+    expect(grid.indexOf("By origin")).toBeLessThan(grid.indexOf("All rows"));
   });
 });
 
@@ -660,5 +665,11 @@ describe("usage page in the console shell", () => {
     const source = readFileSync(new URL("../src/web/usage-page.ts", import.meta.url), "utf8");
     expect(source.match(/#[0-9a-fA-F]{3,8}\b|rgba?\(/g)).toBeNull();
     expect(source).not.toContain("renderTopBar");
+  });
+
+  it("fills the width it is given up to 1600px and centers past that", () => {
+    expect(USAGE_CSS).toMatch(/\.usage-main \{ max-width: 1600px; margin: 0 auto;/);
+    expect(USAGE_CSS).not.toContain("max-width: 1080px");
+    expect(USAGE_CSS).toMatch(/@media \(min-width: 1200px\) \{\n  \.breakdowns \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
   });
 });
