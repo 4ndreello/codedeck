@@ -3,6 +3,10 @@ name: CI
 on:
   pull_request:
     branches: [main, master]
+  # A merge is tested too: a PR run checks the branch, not what main becomes
+  # once several land.
+  push:
+    branches: [main]
 
 # Every job here only reads the checkout, and none of them posts back.
 permissions:
@@ -16,6 +20,8 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
+    # A hung test or gate would otherwise hold a runner for the 6 h default.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -52,6 +58,7 @@ jobs:
     # a word, which is why tests/plugin-manifest.test.ts pins the theme
     # spellings separately and runs in the job above.
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     # `secrets` is not one of the contexts a step-level `if` can read, so the
     # secret is lifted into env here. A fork PR gets an empty string, which is
     # exactly the signal the skip branch below needs.
