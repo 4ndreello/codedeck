@@ -33,13 +33,26 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     flatten(run.roots).forEach(function (node) { parts.push(node.name, node.role, node.agent, node.originAgent, node.branch, node.path, node.id); });
     return parts.filter(Boolean).join("\\n").toLowerCase();
   }
+  var typed = { text: null, words: [] };
+  function searchWords() {
+    if (typed.text !== state.search) typed = { text: state.search, words: state.search.toLowerCase().split(/\\s+/).filter(Boolean) };
+    return typed.words;
+  }
+  function searching() { return searchWords().length > 0; }
   function matches(run) {
-    var words = state.search.toLowerCase().split(/\\s+/).filter(Boolean);
+    var words = searchWords();
     if (!words.length) return true;
     var text = haystack(run);
     return words.every(function (word) { return text.indexOf(word) >= 0; });
   }
-  function shownRuns() { return state.data.runs.filter(matches); }
+  // The runs the list shows. The default listing holds the last 24 hours, so
+  // a run that finished yesterday is loaded but waits for Show older, unless
+  // a search is looking through everything loaded.
+  function shownRuns() {
+    return state.data.runs.filter(function (run) {
+      return matches(run) && (state.all || searching() || groupOf(run) !== "older");
+    });
+  }
   // A finished run shows what its workers still need, so a failed run never reads as done.
   function runKind(run) {
     if (run.active > 0) return KINDS.running;
@@ -64,12 +77,17 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
   function select() {
     var runs = shownRuns();
     var run = state.run ? findRun(state.run) : null;
+    // A run the search leaves out is not shown in the detail either.
+    if (run && !matches(run)) {
+      run = null;
+      state.run = null;
+    }
     if (!run) {
       state.missing = !!state.run;
       // The first run of an open group; a folded group's rows cannot show the selection.
       run = runs.filter(function (candidate) {
         var key = groupOf(candidate);
-        return !isFolded("runs:" + key) && (key !== "older" || state.all);
+        return !isFolded("runs:" + key);
       })[0] || runs[0] || null;
       state.run = run ? run.runId : null;
       state.session = null;
@@ -116,16 +134,17 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
   function renderList() {
     var data = state.data;
     var shown = shownRuns();
-    var searching = !!state.search.trim();
+    var looking = searching();
     var running = shown.filter(function (run) { return run.active > 0; });
     var finished = shown.filter(function (run) { return run.active === 0; });
     var today = finished.filter(function (run) { return sameDay(run.updatedAt, data.generatedAt); });
     var older = finished.filter(function (run) { return !sameDay(run.updatedAt, data.generatedAt); });
     var children = group("running", "Running", running).concat(group("today", "Finished today", today));
-    if (state.all) children = children.concat(group("older", "Older", older));
-    if (!running.length && !today.length && !(state.all && older.length)) children.push(h("p", { class: "empty", text: searching ? "No run matches \\u201c" + state.search.trim() + "\\u201d." : "No runs yet." }));
-    // Without the older runs loaded the search covers the last 24 hours only.
-    if (searching && !state.all) children.push(h("p", { class: "empty", "data-scope": "1", text: "Searching the last 24 hours. Show older to search further." }));
+    children = children.concat(group("older", "Older", older));
+    if (!shown.length) children.push(h("p", { class: "empty", text: looking ? "No run matches \\u201c" + state.search.trim() + "\\u201d." : "No runs yet." }));
+    // The search covers only the sessions loaded; say how to reach further.
+    if (looking && !state.all) children.push(h("p", { class: "empty", "data-scope": "1", text: "Searching the last 24 hours. Show older to search further." }));
+    else if (looking && data.more) children.push(h("p", { class: "empty", "data-scope": "1", text: "Searching the runs loaded so far. Show more to search further." }));
     if (!state.all) children.push(h("div", { class: "actions empty" }, [h("button", { class: "btn", type: "button", "data-older": "1", on: { click: function () {
       state.all = true;
       load();
@@ -151,7 +170,7 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
       listEl.replaceChildren.apply(listEl, first ? entering(children) : children);
     }
     subEl.textContent = state.failed ? "Could not refresh"
-      : searching ? shown.length + (shown.length === 1 ? " run matches" : " runs match")
+      : looking ? shown.length + (shown.length === 1 ? " run matches" : " runs match")
       : running.length + " running, " + today.length + " finished today";
   }
 
@@ -342,25 +361,17 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
   }
 
   // The search filters the runs already loaded, as the user types. The chosen
-  // run is kept while it still matches; otherwise the first match is chosen.
+  // run is kept while it still matches; otherwise select() picks again, by
+  // the same rule as a first visit.
   function onSearch(text) {
     state.search = text;
     if (!state.data) { remember(); return; }
-    var run = state.run ? findRun(state.run) : null;
-    if (run && matches(run)) {
-      remember();
-      render();
-      return;
-    }
-    var first = shownRuns()[0];
-    if (first) choose(first.runId, null);
-    else {
-      state.run = null;
-      state.session = null;
-      state.events = null;
-      remember();
-      render();
-    }
+    var before = state.session;
+    select();
+    remember();
+    if (state.session !== before) state.events = null;
+    render();
+    if (state.session !== before) loadEvents();
   }
   if (searchEl) {
     searchEl.value = state.search;
@@ -369,6 +380,13 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
       if (event.key !== "Escape" || !state.search) return;
       event.target.value = "";
       onSearch("");
+    });
+    // "/" jumps to the search, as it does on Usage.
+    document.addEventListener("keydown", function (event) {
+      var tag = document.activeElement && document.activeElement.tagName;
+      if (event.key !== "/" || tag === "INPUT" || tag === "TEXTAREA") return;
+      if (event.preventDefault) event.preventDefault();
+      searchEl.focus();
     });
   }
 

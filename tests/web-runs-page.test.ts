@@ -169,8 +169,68 @@ describe("Runs search", () => {
   it("puts the query in the page as text, never as markup", async () => {
     const page = open(RUNS());
     await page.settle();
-    search(page.searchBox, '<img src=x onerror="alert(1)">');
+    const hostile = '<img src=x onerror="alert(1)">';
+    search(page.searchBox, hostile);
+    expect(page.list.find((element) => element.textContent === `No run matches \u201c${hostile}\u201d.`)).toBeDefined();
     expect(page.list.findAll((element) => element.innerHTML.includes("onerror"))).toEqual([]);
+  });
+
+  it("does not show in the detail a run the search leaves out", async () => {
+    const page = open(RUNS(), { search: "?run=A&q=docs" });
+    await page.settle();
+    expect(page.runIds()).toEqual(["B"]);
+    expect(page.selectedRun()).toBe("B");
+    expect(page.detail.text).not.toContain("billing refactor");
+    expect(page.detail.text).not.toContain("That run is no longer listed.");
+  });
+
+  it("lets go of a run that stops matching on a poll", async () => {
+    const page = open(RUNS());
+    await page.settle();
+    search(page.searchBox, "billing");
+    expect(page.selectedRun()).toBe("A");
+    page.page.sessions = snapshot([
+      run("A", [node({ id: "orch", name: "payments refactor", role: "orchestrator", branch: "feat/pay" })]),
+      run("B", [done("solo", { runId: "B", name: "docs pass", branch: "docs/readme" })], "2026-12-19T13:00:00.000Z"),
+    ]);
+    await page.poll();
+    expect(page.runIds()).toEqual([]);
+    expect(page.sub.textContent).toBe("0 runs match");
+    expect(page.detail.text).toContain("No run selected.");
+  });
+
+  it("picks again by the fold rule when the search is cleared", async () => {
+    const storage = new Map([["codedeck.folded", JSON.stringify({ "runs:running": 1 })]]);
+    const page = open(RUNS(), { storage });
+    await page.settle();
+    expect(page.selectedRun()).toBe("B");
+    search(page.searchBox, "nothing-like-this");
+    expect(page.detail.text).toContain("No run selected.");
+    search(page.searchBox, "");
+    expect(page.selectedRun()).toBe("B");
+  });
+
+  it("finds a run from yesterday that the default listing loaded, and lists it under Older", async () => {
+    const page = open(snapshot([...RUNS().runs, run("Y", [done("late", { runId: "Y", name: "nightly import" })], "2026-12-18T20:00:00.000Z")]));
+    await page.settle();
+    expect(page.runIds()).toEqual(["A", "B"]);
+    search(page.searchBox, "nightly");
+    expect(page.runIds()).toEqual(["Y"]);
+    expect(page.list.text).toMatch(/Older.*nightly import/s);
+    expect(page.sub.textContent).toBe("1 run matches");
+    expect(page.selectedRun()).toBe("Y");
+    search(page.searchBox, "");
+    expect(page.runIds()).toEqual(["A", "B"]);
+  });
+
+  it("says the search covers only the loaded runs while more can be loaded", async () => {
+    const older = { ...snapshot([...RUNS().runs, run("Y", [done("late", { runId: "Y", name: "nightly import" })], "2026-12-17T12:00:00.000Z")]), more: true, limit: 100 };
+    const page = open(RUNS(), { older });
+    await page.settle();
+    page.list.find((element) => element.getAttribute("data-older") === "1")!.click();
+    await page.settle();
+    search(page.searchBox, "nightly");
+    expect(page.list.find((element) => element.getAttribute("data-scope") === "1")?.text).toBe("Searching the runs loaded so far. Show more to search further.");
   });
 });
 
