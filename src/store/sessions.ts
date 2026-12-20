@@ -39,6 +39,7 @@ export interface SessionRow {
   role: string | null;
   pending_message: string | null;
   pending_at: string | null;
+  card_id: number | null;
 }
 
 interface UsageLegacyRow {
@@ -70,6 +71,7 @@ function rowToSession(row: SessionRow): Session {
     origin: (row.origin as Session["origin"]) ?? undefined,
     parentId: row.parent_id ?? undefined,
     role: row.role ?? undefined,
+    cardId: row.card_id ?? undefined,
     name: row.name ?? undefined,
     agent: row.agent as AgentId,
     nativeSessionId: row.native_session_id ?? undefined,
@@ -146,12 +148,12 @@ export class SessionStore {
         pid_start_time, created_at, updated_at, completed_at,
         usage_input_tokens, usage_output_tokens, usage_cached_tokens, usage_cost,
         last_event, effort, fast, sandbox, dangerously_bypass_approvals_and_sandbox, failure, log_offset, stderr_offset,
-        run_id, origin, pending_message, pending_at, parent_id, role
+        run_id, origin, pending_message, pending_at, parent_id, role, card_id
       ) VALUES (
         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-        ?, ?, ?, ?
+        ?, ?, ?, ?, ?
       )
     `);
     stmt.run(
@@ -189,6 +191,7 @@ export class SessionStore {
       session.pendingAt ?? null,
       session.parentId ?? null,
       session.role ?? null,
+      session.cardId ?? null,
     );
   }
 
@@ -262,6 +265,18 @@ export class SessionStore {
     const rows = this.db.prepare(
       `SELECT * FROM sessions WHERE run_id = ? ORDER BY updated_at DESC`,
     ).all(runId) as unknown as SessionRow[];
+    return rows.map(rowToSession);
+  }
+
+  // Every session of the given cards, with no age window: the board must show
+  // sessions older than `ps` hides (BOARD-29), so it reads this and never
+  // `list`.
+  listByCards(cardIds: number[]): Session[] {
+    if (cardIds.length === 0) return [];
+    const placeholders = cardIds.map(() => "?").join(", ");
+    const rows = this.db.prepare(
+      `SELECT * FROM sessions WHERE card_id IN (${placeholders}) ORDER BY created_at ASC, id ASC`,
+    ).all(...cardIds) as unknown as SessionRow[];
     return rows.map(rowToSession);
   }
 

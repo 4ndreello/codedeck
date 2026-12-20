@@ -497,10 +497,10 @@ T23 → T24 → T25 → T26
 
 **Done when**:
 
-- [ ] A session created with `cardId` reads back with it; one without reads back `undefined`
-- [ ] `listByCards` returns every session of the given cards regardless of age, and nothing for an empty list
-- [ ] Tests live in `tests/board-session-store.test.ts` and assert the outcomes the spec states for the requirements above
-- [ ] Gate check passes: `npx vitest run tests/board-session-store.test.ts`
+- [x] A session created with `cardId` reads back with it; one without reads back `undefined`
+- [x] `listByCards` returns every session of the given cards regardless of age, and nothing for an empty list
+- [x] Tests live in `tests/board-session-store.test.ts` and assert the outcomes the spec states for the requirements above
+- [x] Gate check passes: `npx vitest run tests/board-session-store.test.ts`
 
 **Tests**: unit
 **Gate**: quick
