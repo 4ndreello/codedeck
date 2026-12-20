@@ -411,6 +411,62 @@ describe("Daemon harness cooldowns (TIER-14..TIER-16)", () => {
     });
   });
 
+  // TIER-11: `failure.detail` lists the tiers that actually ran. A tier
+  // skipped for cooldown never executed, so it must not appear as tried.
+  it("lists only the attempted tiers in failure.detail when the primary was skipped for cooldown", async () => {
+    const resetsAt = new Date(Date.now() + 60 * 60_000).toISOString();
+    const usageLimit = (sessionId: string): AgentEvent => ({
+      type: "session.failed",
+      sessionId,
+      timestamp: new Date().toISOString(),
+      error: "quota reached",
+      failure: { code: "USAGE_LIMIT", blame: "infra", retryable: true, resetsAt },
+    });
+    const opencode = makeFakeDriver("opencode", { eventsForStart: (start) => [usageLimit(start.sessionId)] });
+    const codex = makeFakeDriver("codex", { eventsForStart: (start) => [usageLimit(start.sessionId)] });
+    registerDriver(opencode.driver);
+    registerDriver(codex.driver);
+    writeConfig({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus",
+          fallbacks: [
+            { harness: "opencode", model: "deepseek/r1" },
+            { harness: "codex", model: "gpt-5" },
+          ],
+        },
+      },
+    });
+
+    daemon = new Daemon();
+    (seam(daemon) as unknown as { cooldowns: { set(h: AgentId, u: Date, r?: string): void } }).cooldowns.set(
+      "claude",
+      new Date(resetsAt),
+      "USAGE_LIMIT",
+    );
+
+    const created = await rpc(daemon, "session.create", {
+      prompt: "cooldown then limits",
+      role: "general",
+      agent: "claude",
+      model: "claude-opus",
+      cwd: workDir,
+      noWorktree: true,
+    });
+    expect(created.session.agent).toBe("opencode");
+
+    await waitFor(
+      () => seam(daemon!).sessions.get(created.session.id)?.status === "failed",
+      "both fallback tiers to hit the limit",
+    );
+
+    const failure = seam(daemon).sessions.get(created.session.id)!.failure!;
+    expect(failure.code).toBe("USAGE_LIMIT");
+    expect(failure.detail).toContain("opencode/deepseek/r1 -> codex/gpt-5");
+    expect(failure.detail).not.toContain("claude/claude-opus");
+  });
+
   it("starts from the primary tier when every tier in the role is in cooldown", async () => {
     const untilClaude = new Date(Date.now() + 60 * 60_000);
     const untilCodex = new Date(Date.now() + 90 * 60_000);

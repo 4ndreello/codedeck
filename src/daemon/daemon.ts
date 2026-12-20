@@ -2184,8 +2184,17 @@ class Daemon {
                   fallbackPlan = plan;
                 } else {
                   const progress = deriveTierProgress(allEvents, tiers[0]);
-                  if (progress.triedTiers.length > 1) {
-                    const tried = progress.triedTiers.map((t) => `${t.harness}/${t.model}`).join(" -> ");
+                  // The primary a COOLDOWN fallback moved away from never ran
+                  // in this session: report only the tiers that were executed.
+                  const executed = allEvents.some(
+                    (event) => event.type === "session.fallback" && event.reason === "COOLDOWN",
+                  )
+                    ? progress.triedTiers.filter(
+                        (tier) => !(tier.harness === tiers[0].harness && tier.model === tiers[0].model),
+                      )
+                    : progress.triedTiers;
+                  if (executed.length > 1) {
+                    const tried = executed.map((t) => `${t.harness}/${t.model}`).join(" -> ");
                     const baseDetail = ev.failure.detail?.trim();
                     const detail = baseDetail ? `${baseDetail} (tried: ${tried})` : `tried: ${tried}`;
                     eventToPersist = { ...ev, failure: { ...ev.failure, detail } };
