@@ -61,6 +61,7 @@ export function handleBoardRequest(
           project: typeof params.project === "string" ? params.project : "",
           title: typeof params.title === "string" ? params.title : "",
           ref: typeof params.ref === "string" ? params.ref : undefined,
+          spec: typeof params.spec === "string" ? params.spec : undefined,
           author: String(params.author),
         });
         send({ result: { card: decorateOne(card, deps) } });
@@ -83,7 +84,19 @@ export function handleBoardRequest(
 
       case "board.get": {
         const card = deps.board.get(Number(params.cardId));
-        send({ result: { card: decorateOne(card, deps), spec: null } });
+        const spec = deps.board.revision(
+          card.id,
+          params.revision === undefined ? undefined : Number(params.revision),
+        );
+        const result: {
+          card: ReturnType<typeof decorateOne>;
+          spec: string | null;
+          revisions?: ReturnType<BoardStore["revisions"]>;
+          log?: CardEvent[];
+        } = { card: decorateOne(card, deps), spec: spec?.body ?? null };
+        if (params.revisions === true) result.revisions = deps.board.revisions(card.id);
+        if (params.log === true) result.log = deps.board.log(card.id);
+        send({ result });
         return;
       }
 
@@ -107,6 +120,22 @@ export function handleBoardRequest(
           String(params.author),
         );
         send({ result: { card: decorateOne(card, deps) } });
+        return;
+      }
+
+      case "board.spec": {
+        const written = deps.board.writeSpec(
+          Number(params.cardId),
+          typeof params.body === "string" ? params.body : "",
+          String(params.author),
+        );
+        send({
+          result: {
+            card: decorateOne(written.card, deps),
+            revision: written.revision,
+            changed: written.changed,
+          },
+        });
         return;
       }
 

@@ -358,10 +358,10 @@ T23 → T24 → T25 → T26
 
 **Done when**:
 
-- [ ] `board.spec` over 262144 UTF-8 bytes answers `SPEC_TOO_LARGE` and stores nothing
-- [ ] `board.get` returns the current text by default and revision `n` when asked
-- [ ] Tests live in `tests/board-handlers.test.ts` and assert the outcomes the spec states for the requirements above
-- [ ] Gate check passes: `npx vitest run tests/board-handlers.test.ts`
+- [x] `board.spec` over 262144 UTF-8 bytes answers `SPEC_TOO_LARGE` and stores nothing
+- [x] `board.get` returns the current text by default and revision `n` when asked
+- [x] Tests live in `tests/board-handlers.test.ts` and assert the outcomes the spec states for the requirements above
+- [x] Gate check passes: `npx vitest run tests/board-handlers.test.ts`
 
 **Tests**: unit
 **Gate**: quick

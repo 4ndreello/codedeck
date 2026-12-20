@@ -172,6 +172,82 @@ describe("handleBoardRequest decoration", () => {
   });
 });
 
+describe("handleBoardRequest spec", () => {
+  it("answers board.spec with the new revision and logs it", () => {
+    request("board.add", { project: "/repo", title: "Login flow", author: "human" });
+
+    const response = request("board.spec", { cardId: 1, body: "Spec text", author: "session-a" });
+
+    expect(response.result).toMatchObject({ revision: 1, changed: true });
+    expect(response.result.card).toMatchObject({ id: 1, revision: 1 });
+    expect(store.revision(1)?.body).toBe("Spec text");
+    expect(store.log(1).map((event) => event.type)).toEqual(["created", "spec_revised"]);
+  });
+
+  it("answers SPEC_TOO_LARGE for a body over 262144 UTF-8 bytes and stores nothing", () => {
+    request("board.add", { project: "/repo", title: "Login flow", author: "human" });
+    const body = "é".repeat(131073); // 262146 bytes
+
+    const response = request("board.spec", { cardId: 1, body, author: "human" });
+
+    expect(response.error).toEqual({
+      code: "SPEC_TOO_LARGE",
+      message: "Spec must be at most 262144 bytes",
+    });
+    expect(store.get(1).revision).toBe(0);
+    expect(store.log(1).map((event) => event.type)).toEqual(["created"]);
+  });
+
+  it("answers board.get with the current text and with the revision asked for", () => {
+    request("board.add", { project: "/repo", title: "Login flow", author: "human" });
+    request("board.spec", { cardId: 1, body: "First", author: "human" });
+    request("board.spec", { cardId: 1, body: "Second", author: "human" });
+
+    expect(request("board.get", { cardId: 1 }).result.spec).toBe("Second");
+    expect(request("board.get", { cardId: 1, revision: 1 }).result.spec).toBe("First");
+  });
+
+  it("answers REVISION_NOT_FOUND for a revision the card does not have", () => {
+    request("board.add", { project: "/repo", title: "Login flow", author: "human" });
+    request("board.spec", { cardId: 1, body: "First", author: "human" });
+
+    const response = request("board.get", { cardId: 1, revision: 2 });
+
+    expect(response.error.code).toBe("REVISION_NOT_FOUND");
+  });
+
+  it("answers the revision list and the log when board.get is asked for them", () => {
+    request("board.add", { project: "/repo", title: "Login flow", author: "human" });
+    request("board.spec", { cardId: 1, body: "First", author: "session-a" });
+
+    const response = request("board.get", { cardId: 1, revisions: true, log: true });
+
+    expect(response.result.revisions).toEqual([
+      {
+        cardId: 1,
+        revision: 1,
+        author: "session-a",
+        createdAt: expect.any(String),
+      },
+    ]);
+    expect(response.result.revisions[0]).not.toHaveProperty("body");
+    expect(response.result.log.map((event: any) => event.type)).toEqual(["created", "spec_revised"]);
+  });
+
+  it("answers board.add with a spec as revision 1 in one card", () => {
+    const response = request("board.add", {
+      project: "/repo",
+      title: "Login flow",
+      spec: "Initial",
+      author: "session-a",
+    });
+
+    expect(response.result.card.revision).toBe(1);
+    expect(store.revision(1)?.body).toBe("Initial");
+    expect(store.log(1).map((event) => event.type)).toEqual(["created", "spec_revised"]);
+  });
+});
+
 describe("handleBoardRequest errors", () => {
   it("maps a CodedeckError to the error envelope", () => {
     const response = request("board.get", { cardId: 99 });
