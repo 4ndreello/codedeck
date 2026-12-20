@@ -481,6 +481,52 @@ describe("setup page controller", () => {
     expect(el("role-state-general").innerHTML).toContain("Saved");
   });
 
+  it("gates a new off-catalog fallback on the same confirmation as the primary", async () => {
+    const { controller, el, posts } = makeController({}, (path) => {
+      if (path === "/api/setup/dry-run") {
+        return response(dryRunEnvelope({
+          validacoes: { bindings: [{ role: "reviewer", harness: "codex", model: "my-local-model", status: "unknown-model", message: "Not in the codex catalog." }] },
+          resultado: { status: "error", code: 12, saved: false, message: "Unknown model." },
+        }), 422);
+      }
+      if (path === "/api/setup/apply") {
+        return response({ mudancas: [], resultado: { status: "applied", code: 0, saved: true, message: "Configuration saved." } });
+      }
+    });
+    await controller.start();
+    controller.addFallback("reviewer");
+    controller.selectFallbackBinding("reviewer", 0, "codex", "my-local-model");
+
+    await controller.openReview();
+    expect(controller.state.error).toBeUndefined();
+    expect(el("setup-confirmations").innerHTML).toContain('data-act="confirm-off" data-role="reviewer"');
+    expect(el("setup-confirmations").innerHTML).toContain("my-local-model");
+    expect(el("setup-confirmations").innerHTML).toContain("fallback #1");
+    expect(el("setup-apply").disabled).toBe(true);
+
+    await controller.apply();
+    expect(controller.state.error).toBe("Confirm the off-catalog model for reviewer before saving.");
+    expect(posts.map((post) => post.path)).toEqual(["/api/setup/dry-run"]);
+
+    controller.confirmOffCatalog("reviewer", true);
+    await controller.apply();
+
+    expect(posts[1]).toEqual({
+      path: "/api/setup/apply",
+      body: {
+        agents: {
+          reviewer: {
+            harness: "claude",
+            model: "claude-sonnet-5",
+            effort: "high",
+            fallbacks: [{ harness: "codex", model: "my-local-model" }],
+          },
+        },
+        offCatalogConfirmed: { reviewer: true },
+      },
+    });
+  });
+
   it("keeps Save disabled when the dry run fails for a reason the user cannot confirm", async () => {
     const { controller, el } = makeController({}, (path) => path === "/api/setup/dry-run"
       ? response(dryRunEnvelope({

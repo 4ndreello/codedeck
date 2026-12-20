@@ -306,6 +306,20 @@ export interface SetupDraftBinding {
   fallbacks?: SetupDraftTier[];
 }
 
+/** A model the save would add that the harness catalog does not list. */
+interface OffCatalogEntry {
+  harness: string;
+  model: string;
+  /** Present when the entry is a fallback, zero-based. */
+  fallbackIndex?: number;
+}
+
+interface BindingShape {
+  harness: string;
+  model: string;
+  fallbacks?: ReadonlyArray<{ harness: string; model: string }>;
+}
+
 export function findDuplicateTierRows(
   primary: { harness: string; model: string } | undefined,
   fallbacks: ReadonlyArray<{ harness: string; model: string }> | undefined,
@@ -626,10 +640,38 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
   }
 
   function offCatalogRoles(saved: SetupDraft = savedDraft()): Role[] {
-    return roles.filter((role) => {
-      const current = draft.agents[role];
-      return Boolean(current) && modelChanged(role, saved) && isOffCatalog(current!.harness, current!.model);
-    });
+    return roles.filter((role) => offCatalogEntries(role, saved).length > 0);
+  }
+
+  // The off-catalog models this save would introduce for a role: a changed
+  // primary or a fallback the saved list did not already have. Existing rows
+  // were accepted when they were saved, so only new identities need the
+  // confirmation the apply route checks.
+  function offCatalogEntries(role: Role, saved: SetupDraft = savedDraft()): OffCatalogEntry[] {
+    return changedOffCatalogEntries(draft.agents[role], saved.agents[role]);
+  }
+
+  function changedOffCatalogEntries(
+    current: BindingShape | undefined,
+    previous: BindingShape | undefined,
+  ): OffCatalogEntry[] {
+    if (!current) return [];
+    const entries: OffCatalogEntry[] = [];
+    if ((!previous || previous.harness !== current.harness || previous.model !== current.model) &&
+      isOffCatalog(current.harness, current.model)) {
+      entries.push({ harness: current.harness, model: current.model });
+    }
+    const previousFallbacks = previous?.fallbacks ?? [];
+    for (const [index, entry] of (current.fallbacks ?? []).entries()) {
+      if (!entry.harness || !entry.model) continue;
+      const existed = previousFallbacks.some(
+        (candidate) => candidate.harness === entry.harness && candidate.model === entry.model,
+      );
+      if (!existed && isOffCatalog(entry.harness, entry.model)) {
+        entries.push({ harness: entry.harness, model: entry.model, fallbackIndex: index });
+      }
+    }
+    return entries;
   }
 
   function readForm(): SetupPageFormValues {
@@ -1210,8 +1252,13 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     setHtml("setup-result", renderReview());
     const offRoles = offCatalogRoles(saved);
     const confirmHtml = offRoles.map((role) => {
-      const current = draft.agents[role]!;
-      return `<label class="confirm"><input type="checkbox" data-act="confirm-off" data-role="${role}"><span>Save <span class="mono">${escapeHtml(current.model)}</span> for ${escapeHtml(role)} even though the ${escapeHtml(current.harness)} catalog does not list it.</span></label>`;
+      const entries = offCatalogEntries(role, saved);
+      const items = entries.map((entry) => entry.fallbackIndex === undefined
+        ? `<span class="mono">${escapeHtml(entry.model)}</span> for ${escapeHtml(role)}`
+        : `<span class="mono">${escapeHtml(entry.model)}</span> for ${escapeHtml(role)} fallback #${entry.fallbackIndex + 1}`,
+      ).join(" and ");
+      const harnesses = [...new Set(entries.map((entry) => entry.harness))].map(escapeHtml).join(" and ");
+      return `<label class="confirm"><input type="checkbox" data-act="confirm-off" data-role="${role}"><span>Save ${items} even though the ${harnesses} catalog does not list ${entries.length === 1 ? "it" : "them"}.</span></label>`;
     }).join("");
     if (setHtml("setup-confirmations", confirmHtml)) ui.confirmOff = {};
     const pending = offRoles.filter((role) => !ui.confirmOff[role]);
@@ -1755,9 +1802,9 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     const confirmed: Partial<Record<Role, boolean>> = {};
     for (const role of roles) {
       const binding = selection.agents[role];
-      const previous = state.target?.bindings[role];
-      if (!binding || (previous?.harness === binding.harness && previous.model === binding.model)) continue;
-      if (!isOffCatalog(binding.harness, binding.model)) continue;
+      if (!binding) continue;
+      const saved = savedDraft().agents[role];
+      if (changedOffCatalogEntries(binding, saved).length === 0) continue;
       if (!ui.confirmOff[role]) {
         state.error = `Confirm the off-catalog model for ${role} before saving.`;
         update();
