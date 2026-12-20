@@ -101,11 +101,21 @@ interface PendingNoEvent {
 // Shared session wire-up for all drivers: detached spawn with file output
 // (or reattach to files of a process that outlived the daemon), incremental
 // parse into normalized events, terminal synthesis on silent death, and the
-// buffer+emitter event loop drivers expose through `events()`.
+// queue+emitter event loop drivers expose through `events()`.
 export class SessionRuntime {
   pid!: number;
   readonly emitter = new EventEmitter();
-  readonly buffer: AgentEvent[] = [];
+  // Events not yet yielded by events(), from `queueHead` on. A yielded event
+  // is dropped here so a finished runtime does not keep every raw payload of
+  // its turn alive; the daemon already persisted it.
+  private readonly queue: (AgentEvent | undefined)[] = [];
+  private queueHead = 0;
+  private pushedEvents = 0;
+  // What terminal synthesis needs from the whole turn, tracked as events are
+  // pushed instead of scanning a buffer that no longer holds them.
+  private sawTerminal = false;
+  private sawMessage = false;
+  private lastFrameType: AgentEvent["type"] | undefined;
   done = false;
   exitCode: number | null = null;
   nativeSessionId?: string;
@@ -266,8 +276,13 @@ export class SessionRuntime {
     return current !== undefined && current === this.expectedStartTime;
   }
 
+  // Events pushed so far, including those already yielded.
+  get eventCount(): number {
+    return this.pushedEvents;
+  }
+
   private handleLine(stream: StreamName, line: string, offset: number): void {
-    const before = this.buffer.length;
+    const before = this.pushedEvents;
     try {
       this.hooks.onLine(line, this.lineCtx(stream === "stderr"));
     } catch (error) {
@@ -282,19 +297,22 @@ export class SessionRuntime {
         raw: line,
       } as AgentEvent);
     }
-    const added = this.buffer.length - before;
+    const added = this.pushedEvents - before;
     if (added === 0) {
       // Do not advance immediately if earlier events are still buffered: this
       // line may have been read ahead before the daemon persisted them.
-      this.pendingNoEvent[stream] = { beforeEventCount: this.buffer.length, offset };
+      this.pendingNoEvent[stream] = { beforeEventCount: this.pushedEvents, offset };
       this.flushPendingOffsets();
       return;
     }
     const prefix = this.logGeneration > 0 ? `t${this.logGeneration}:` : "";
-    for (let index = before; index < this.buffer.length; index += 1) {
-      const event = this.buffer[index]!;
-      event.sourceKey = `${prefix}${stream}:${offset}:${index - before}`;
-      this.eventBoundaries.set(event, { stream, offset, last: index === this.buffer.length - 1 });
+    // events() only runs between lines, so this line's events are still the
+    // last `added` entries of the queue.
+    const first = this.queue.length - added;
+    for (let index = 0; index < added; index += 1) {
+      const event = this.queue[first + index]!;
+      event.sourceKey = `${prefix}${stream}:${offset}:${index}`;
+      this.eventBoundaries.set(event, { stream, offset, last: index === added - 1 });
     }
   }
 
@@ -309,7 +327,11 @@ export class SessionRuntime {
 
   private push = (ev: AgentEvent): void => {
     ev.sessionId = this.sessionId;
-    this.buffer.push(ev);
+    if (ev.type === "session.completed" || ev.type === "session.failed") this.sawTerminal = true;
+    if (ev.type === "message" || ev.type === "text.delta") this.sawMessage = true;
+    if (ev.type !== "usage.updated") this.lastFrameType = ev.type;
+    this.queue.push(ev);
+    this.pushedEvents += 1;
     this.emitter.emit("event", ev);
   };
 
@@ -341,7 +363,7 @@ export class SessionRuntime {
   private finish(exitCode: number | null, signal: string | null): void {
     if (this.done) return;
     // Final drain so lines written just before exit are parsed before any
-    // terminal synthesis looks at the buffer. A power drain drops an
+    // terminal synthesis looks at what was pushed. A power drain drops an
     // unterminated write instead of classifying it as harness failure.
     if (this.shutdownRequested) {
       this.tailer.drainForShutdown();
@@ -352,22 +374,23 @@ export class SessionRuntime {
     }
     this.exitCode = exitCode;
     this.done = true;
-    const hasTerminal = this.buffer.some((e) => e.type === "session.completed" || e.type === "session.failed");
+    const hasTerminal = this.sawTerminal;
     if (!hasTerminal && !this.stopRequested && !this.shutdownRequested) {
-      const hasMessage = this.buffer.some((e) => e.type === "message" || e.type === "text.delta");
-      const lastFrame = this.buffer.findLast((e) => e.type !== "usage.updated");
       for (const ev of this.hooks.synthesizeTerminal({
         sessionId: this.sessionId,
         exitCode,
         signal,
         hasTerminal,
-        hasMessage,
+        hasMessage: this.sawMessage,
         stderr: this.stderrBuf,
-        endedOnTurnCompleted: lastFrame?.type === "turn.completed",
+        endedOnTurnCompleted: this.lastFrameType === "turn.completed",
       })) {
         this.push(ev);
       }
     }
+    // Only terminal synthesis reads the stderr tail, and no line arrives
+    // after this point.
+    this.stderrBuf = "";
     this.emitter.emit("done");
     this.tailer.stop();
     this.resolveShutdownDrain();
@@ -380,7 +403,7 @@ export class SessionRuntime {
     return { log: this.safeLogOffset, stderr: this.safeStderrOffset };
   }
   get drained(): boolean {
-    return this.done && this.consumedEvents >= this.buffer.length;
+    return this.done && this.consumedEvents >= this.pushedEvents;
   }
   private resolveShutdownDrain(): void {
     const resolve = this.shutdownDrainResolve;
@@ -429,6 +452,7 @@ export class SessionRuntime {
       this.stderrTailer.drainForShutdown();
       this.done = true;
       this.exitCode = null;
+      this.stderrBuf = "";
       this.tailer.stop();
       this.stderrTailer.stop();
       this.emitter.emit("done");
@@ -438,20 +462,36 @@ export class SessionRuntime {
   }
 
 
+  private takeNext(): AgentEvent {
+    const event = this.queue[this.queueHead]!;
+    this.queue[this.queueHead] = undefined;
+    this.queueHead += 1;
+    if (this.queueHead === this.queue.length) {
+      this.queue.length = 0;
+      this.queueHead = 0;
+    } else if (this.queueHead >= 1024 && this.queueHead * 2 >= this.queue.length) {
+      // A consumer that never catches up still releases the yielded prefix.
+      this.queue.splice(0, this.queueHead);
+      this.queueHead = 0;
+    }
+    return event;
+  }
+
+  // Single consumer: each event is yielded once, in push order, and dropped
+  // from the queue as it is yielded.
   async *events(): AsyncGenerator<AgentEvent> {
     this.eventConsumerStarted = true;
     this.resolveShutdownDrain();
-    let idx = 0;
     while (true) {
-      while (idx < this.buffer.length) {
-        const event = this.buffer[idx++]!;
+      while (this.queueHead < this.queue.length) {
+        const event = this.takeNext();
         this.yieldedEvents += 1;
         this.markEventYielded(event);
         yield event;
         this.consumedEvents += 1;
         this.resolveShutdownDrain();
       }
-      if (this.done && idx >= this.buffer.length) break;
+      if (this.done && this.queueHead >= this.queue.length) break;
       const { promise, resolve } = Promise.withResolvers<void>();
       const onEvent = () => {
         this.emitter.off("event", onEvent);
