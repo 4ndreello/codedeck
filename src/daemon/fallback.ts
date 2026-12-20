@@ -70,6 +70,17 @@ export function deriveTierProgress(events: readonly AgentEvent[], primary?: Role
   };
 }
 
+export function exhaustedTierFailure(failure: FailureInfo, events: readonly AgentEvent[]): FailureInfo {
+  // A cooldown skip never executed its source tier.
+  const attempted = deriveTierProgress(events.filter(
+    (event) => event.type !== "session.fallback" || event.reason === "USAGE_LIMIT",
+  )).triedTiers;
+  if (attempted.length < 2) return failure;
+  const tried = attempted.map((tier) => `${tier.harness}/${tier.model}`).join(" -> ");
+  const detail = failure.detail?.trim();
+  return { ...failure, detail: detail ? `${detail} (tried: ${tried})` : `tried: ${tried}` };
+}
+
 export interface TierStart {
   model: string;
   effort?: ReasoningEffort;

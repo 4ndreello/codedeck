@@ -28,6 +28,7 @@ import {
   buildFallbackPrompt,
   deriveTierProgress,
   extractOriginalPrompt,
+  exhaustedTierFailure,
   findPendingBootFallback,
   nextFallbackTier,
   pickStartingTier,
@@ -758,10 +759,21 @@ class Daemon {
     for (const s of candidates.values()) {
       const role = parseRole(s.role ?? undefined);
       const tiers = resolveRoleTiers(role, cfg);
-      if (tiers.length === 0) continue;
       const allEvents = this.events.listAll(s.id);
       const plan = findPendingBootFallback(s, allEvents, tiers, readSessionProcessMetadata(s.id) !== undefined);
-      if (!plan) continue;
+      if (!plan) {
+        // The failure was durable, but configuration may have removed every
+        // remaining tier before recovery could start one.
+        const last = allEvents.findLast((event) => event.type !== "usage.updated");
+        if ((s.status === "starting" || s.status === "working") &&
+          last?.type === "session.failed" && last.failure?.code === "USAGE_LIMIT") {
+          this.sessions.setStatus(s.id, "failed", {
+            lastEvent: last.error.slice(0, 200),
+            failure: exhaustedTierFailure(last.failure, allEvents),
+          });
+        }
+        continue;
+      }
 
       // Mark non-terminal synchronously so recover() skips it and IPC never
       // sees a stale terminal row before the async start finishes.
@@ -2215,22 +2227,7 @@ class Daemon {
                 if (plan) {
                   fallbackPlan = plan;
                 } else {
-                  const progress = deriveTierProgress(allEvents, tiers[0]);
-                  // The primary a COOLDOWN fallback moved away from never ran
-                  // in this session: report only the tiers that were executed.
-                  const executed = allEvents.some(
-                    (event) => event.type === "session.fallback" && event.reason === "COOLDOWN",
-                  )
-                    ? progress.triedTiers.filter(
-                        (tier) => !(tier.harness === tiers[0].harness && tier.model === tiers[0].model),
-                      )
-                    : progress.triedTiers;
-                  if (executed.length > 1) {
-                    const tried = executed.map((t) => `${t.harness}/${t.model}`).join(" -> ");
-                    const baseDetail = ev.failure.detail?.trim();
-                    const detail = baseDetail ? `${baseDetail} (tried: ${tried})` : `tried: ${tried}`;
-                    eventToPersist = { ...ev, failure: { ...ev.failure, detail } };
-                  }
+                  eventToPersist = { ...ev, failure: exhaustedTierFailure(ev.failure, allEvents) };
                 }
               }
             }

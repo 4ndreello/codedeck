@@ -1048,6 +1048,32 @@ describe("Daemon harness tier fallback (TIER-07..TIER-13)", { timeout: 15000 }, 
     expect(tier2.starts.map((s) => s.sessionId).sort()).toEqual(["sess-boot-emit", "sess-boot-start"]);
   });
 
+  it("preserves USAGE_LIMIT at boot when a reordered list has no untried next tier", async () => {
+    daemon = env.startRole({
+      harness: "opencode", model: "deepseek-r1",
+      fallbacks: [{ harness: "codex", model: "gpt-5" }, { harness: "claude", model: "claude-opus-4" }],
+    });
+    const tier1 = completedDriver("claude");
+    registerDrivers(tier1);
+    const sessionId = "sess-boot-exhausted";
+    seedWorkingTurn(daemon, sessionId, workDir, "composed", "task");
+    seam(daemon).sessions.update(sessionId, { agent: "codex", model: "gpt-5" });
+    seam(daemon).events.append(sessionId, {
+      type: "session.fallback", sessionId, timestamp: new Date().toISOString(),
+      from: { harness: "claude", model: "claude-opus-4" },
+      to: { harness: "codex", model: "gpt-5" },
+      reason: "USAGE_LIMIT", tier: 1,
+    } as SessionFallbackEvent);
+    seam(daemon).events.append(sessionId, usageLimitEvent(sessionId));
+
+    await seam(daemon).recover();
+    const row = seam(daemon).sessions.get(sessionId);
+    expect(row?.status).toBe("failed");
+    expect(row?.failure?.code).toBe("USAGE_LIMIT");
+    expect(row?.failure?.detail).toContain("claude/claude-opus-4 -> codex/gpt-5");
+    expect(tier1.starts).toHaveLength(0);
+  });
+
   it("recovers a fallback turn recorded before its process was spawned", async () => {
     daemon = env.startRole({ harness: "claude", model: "claude-opus-4", fallbacks: [{ harness: "opencode", model: "deepseek-r1" }] });
     const tier2 = completedDriver("opencode");
