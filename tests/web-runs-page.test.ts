@@ -600,6 +600,19 @@ describe("Runs page script", () => {
     expect(withoutReset.detail.text).not.toContain("resets");
   });
 
+  it("brings the detail into view when a run is picked on a narrow screen, and not on a wide one", async () => {
+    for (const narrow of [true, false]) {
+      const page = open(TWO_RUNS());
+      await page.settle();
+      const scrolled: unknown[] = [];
+      // The detail column (the pane's parent) carries the scroll margin, so it is what scrolls.
+      (page.detail as unknown as { parentNode: unknown }).parentNode = { scrollIntoView: (options: unknown) => { scrolled.push(options); } };
+      page.context.matchMedia = (query: string) => ({ matches: query === "(max-width: 767px)" ? narrow : false });
+      page.runRow("B").click();
+      expect(scrolled).toEqual(narrow ? [{ block: "start", behavior: "smooth" }] : []);
+    }
+  });
+
   it("folds a group of runs and the sections of the detail, and remembers it", async () => {
     const storage = new Map<string, string>();
     const page = open(TWO_RUNS(), { storage, events: { orch: { message: null, events: [{ time: NOW, kind: "Read", argument: "seen.ts" }] } } });
@@ -634,3 +647,4 @@ describe("Runs page script", () => {
     expect(page.selectedRun()).toBe("B");
   });
 });
+

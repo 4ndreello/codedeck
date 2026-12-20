@@ -79,7 +79,7 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     var kind = runKind(run);
     return h("button", {
       class: "row", type: "button", "aria-selected": state.run === run.runId ? "true" : "false", "data-run": run.runId, "data-kind": kind.label,
-      on: { click: function () { choose(run.runId, null); } }
+      on: { click: function () { choose(run.runId, null); revealDetail(detailEl.parentNode || detailEl); } }
     }, [
       tile(kind.icon, kind.color),
       h("span", { class: "text" }, [
