@@ -348,17 +348,82 @@ describe("pty input gate", () => {
   });
 
   it.each([
-    { name: "a kitty Esc key", input: "\u001b[27u", segments: ["1b5b323775"] },
+    { name: "a kitty Esc key", input: "\u001b[27u", segments: [{ csi: "u", params: 1 }] },
     { name: "an SGR mouse report", input: "\u001b[<35;48;1M", segments: ["1b5b3c33353b34383b314d"] },
     { name: "an SS3 arrow key", input: "\u001bOA", segments: ["1b4f41"] },
-    { name: "an Alt+key", input: "\u001bb", segments: ["1b62"] },
+    { name: "an SS3 keypad key", input: "\u001bOp", segments: [{ ss3: true }] },
+    { name: "an Alt+key", input: "\u001bb", segments: [{ alt: true }] },
     { name: "Alt+Enter", input: "\u001b\r", segments: ["1b0d"] },
-    { name: "an OSC reply", input: "\u001b]11;rgb:0000/0000/0000\u0007", segments: ["1b5d31313b7267623a303030302f303030302f3030303007"] },
-    { name: "an unterminated OSC", input: "\u001b]typed", segments: ["1b5d", { printable: 5 }] },
+    { name: "Alt+Backspace", input: "\u001b\u007f", segments: ["1b7f"] },
+    { name: "an OSC reply", input: "\u001b]11;rgb:0000/0000/0000\u0007", segments: [{ osc: 11, bytes: 21 }] },
+    { name: "an unterminated OSC", input: "\u001b]typed", segments: [{ alt: true }, { printable: 5 }] },
+    { name: "a DCS reply", input: "\u001bP1+r544e=787465726d\u001b\\", segments: [{ dcs: true, bytes: 18 }] },
+    { name: "arrows with modifiers", input: "\u001b[A\u001b[1;5D\u001b[H", segments: ["1b5b411b5b313b35441b5b48"] },
+    { name: "function keys", input: "\u001b[3~\u001b[15;2~\u001bOP\u001b[Z", segments: ["1b5b337e1b5b31353b327e1b4f501b5b5a"] },
+    { name: "focus reports", input: "\u001b[I\u001b[O", segments: ["1b5b491b5b4f"] },
+    { name: "a cursor position reply", input: "\u001b[?12;40R\u001b[?1u", segments: ["1b5b3f31323b3430521b5b3f3175"] },
     { name: "non-ASCII text", input: "senha ação", segments: [{ printable: 12 }] },
     { name: "text around a control byte", input: "ab\tcd\u0015", segments: [{ printable: 2 }, "09", { printable: 2 }, "15"] },
   ])("redacts $name", ({ input, segments }) => {
     expect(redactInputChunk(Buffer.from(input))).toEqual(segments);
+  });
+
+  // Each of these puts the typed text in the sequence's parameters or
+  // payload, so none of it may reach the trace, as text, hex or decimal.
+  it.each([
+    {
+      name: "kitty keyboard protocol keys",
+      input: "\u001b[112u\u001b[97u\u001b[115u\u001b[115u",
+      segments: [{ csi: "u", params: 1 }, { csi: "u", params: 1 }, { csi: "u", params: 1 }, { csi: "u", params: 1 }],
+      leaks: ["112", "97", "115", "70", "61", "73"],
+    },
+    {
+      name: "kitty keys with modifiers and associated text",
+      input: "\u001b[97;3u\u001b[112;1;112u",
+      segments: [{ csi: "u", params: 2 }, { csi: "u", params: 3 }],
+      leaks: ["97", "112", "61", "70"],
+    },
+    {
+      name: "modifyOtherKeys keys",
+      input: "\u001b[27;5;97~\u001b[27;2;80~",
+      segments: [{ csi: "~", params: 3 }, { csi: "~", params: 3 }],
+      leaks: ["97", "80", "61", "50"],
+    },
+    {
+      name: "an unterminated CSI with typed text after it",
+      input: "\u001b[1234 5678 9012 3456",
+      segments: [{ unterminated: "csi", bytes: 21 }],
+      leaks: ["1234", "5678", "3132", "3536"],
+    },
+    {
+      name: "a CSI that swallows typed text up to a letter",
+      input: "\u001b[1234 5678 9012 3456x",
+      segments: [{ csi: "x", params: 1 }],
+      leaks: ["1234", "5678", "3132", "3536"],
+    },
+    {
+      name: "an OSC 52 clipboard reply",
+      input: `\u001b]52;c;${Buffer.from("hunter2").toString("base64")}\u0007`,
+      segments: [{ osc: 52, bytes: 17 }],
+      leaks: [Buffer.from("hunter2").toString("base64"), "aHVudGVy", "68756e74"],
+    },
+    {
+      name: "Alt+typed letters",
+      input: "\u001bp\u001bw",
+      segments: [{ alt: true }, { alt: true }],
+      leaks: ["70", "77", "112", "119"],
+    },
+  ])("redacts $name without the typed characters", ({ input, segments, leaks }) => {
+    vi.useFakeTimers();
+    const events: Record<string, unknown>[] = [];
+    const gate = createInputGate({ inject: vi.fn(), trace: (event) => events.push(event) });
+    inputGates.push(gate);
+
+    gate.observe(Buffer.from(input));
+
+    expect(events[0]).toMatchObject({ kind: "input", bytes: Buffer.byteLength(input), segments });
+    const traced = JSON.stringify(events[0].segments);
+    for (const leak of leaks) expect(traced).not.toContain(leak);
   });
 
   it("keeps a reply ignored by the gate verbatim in the redacted trace", () => {
@@ -1053,7 +1118,7 @@ describe("startPtySession", () => {
     const existing = Array.from({ length: 12 }, (_, index) => {
       const file = `pty-trace-old-${index}.ndjson`;
       const fullPath = path.join(sessions, file);
-      fs.writeFileSync(fullPath, "old\n");
+      fs.writeFileSync(fullPath, "{\"kind\":\"start\",\"input\":\"redacted\",\"t\":0}\n");
       const mtime = new Date(Date.now() - (12 - index) * 1_000);
       fs.utimesSync(fullPath, mtime, mtime);
       return file;
@@ -1068,6 +1133,24 @@ describe("startPtySession", () => {
     expect(traces.some((file) => new RegExp(`^pty-trace-${process.pid}-[0-9a-z]+\\.ndjson$`).test(file))).toBe(true);
     expect(traces).toEqual(expect.arrayContaining(newestNine));
     expect(traces).not.toEqual(expect.arrayContaining(existing.slice(0, 3)));
+  });
+
+  it("deletes traces written before input was redacted whatever their age", () => {
+    const sessions = path.join(process.env.CODEDECK_DIR!, "sessions");
+    fs.mkdirSync(sessions, { recursive: true, mode: 0o700 });
+    const write = (file: string, content: string) => fs.writeFileSync(path.join(sessions, file), content);
+    write("pty-trace-legacy.ndjson", "{\"kind\":\"input\",\"chunk\":\"7479706564\",\"t\":1}\n");
+    write("pty-trace-raw.ndjson", "{\"kind\":\"start\",\"input\":\"raw\",\"t\":0}\n");
+    write("pty-trace-redacted.ndjson", "{\"kind\":\"start\",\"input\":\"redacted\",\"t\":0}\n");
+    write("pty-trace-just-opened.ndjson", "");
+
+    const { session } = start();
+    session.dispose();
+
+    const traces = fs.readdirSync(sessions).filter((file) => file.startsWith("pty-trace-") && file.endsWith(".ndjson"));
+    expect(traces).toHaveLength(4);
+    expect(traces).not.toContain("pty-trace-legacy.ndjson");
+    expect(traces).toEqual(expect.arrayContaining(["pty-trace-raw.ndjson", "pty-trace-redacted.ndjson", "pty-trace-just-opened.ndjson"]));
   });
 
   it("opens the trace when pruning the sessions directory fails", () => {
@@ -1147,7 +1230,9 @@ describe("startPtySession", () => {
       expect(text).not.toContain(secret);
       expect(text).not.toContain(Buffer.from(secret).toString("hex"));
     }
-    const inputs = text.trim().split("\n").map((line) => JSON.parse(line)).filter((event) => event.kind === "input");
+    const events = text.trim().split("\n").map((line) => JSON.parse(line));
+    expect(events[0]).toEqual({ kind: "start", input: "redacted", t: expect.any(Number) });
+    const inputs = events.filter((event) => event.kind === "input");
     expect(inputs.map(({ bytes, segments }) => ({ bytes, segments }))).toEqual([
       { bytes: 14, segments: [{ printable: 14 }] },
       { bytes: 24, segments: ["1b5b3230307e", { printable: 12 }, "1b5b3230317e"] },
@@ -1167,7 +1252,8 @@ describe("startPtySession", () => {
     const traces = fs.readdirSync(sessions).filter((file) => file.startsWith("pty-trace-") && file.endsWith(".ndjson"));
     expect(traces).toHaveLength(1);
     expect(fs.existsSync(value)).toBe(false);
-    const [event] = fs.readFileSync(path.join(sessions, traces[0]), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    const [header, event] = fs.readFileSync(path.join(sessions, traces[0]), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    expect(header).toEqual({ kind: "start", input: "raw", t: expect.any(Number) });
     expect(event).toMatchObject({ kind: "input", chunk: "7479706564" });
   });
 
@@ -1195,8 +1281,9 @@ describe("startPtySession", () => {
 
     expect(fs.statSync(debugFile).mode & 0o777).toBe(0o600);
     const lines = fs.readFileSync(debugFile, "utf8").trim().split("\n");
-    expect(lines).toHaveLength(1);
-    expect(JSON.parse(lines[0])).toEqual({
+    expect(lines).toHaveLength(2);
+    expect(JSON.parse(lines[0])).toEqual({ kind: "start", input: "raw", t: expect.any(Number) });
+    expect(JSON.parse(lines[1])).toEqual({
       kind: "input",
       chunk: "7479706564",
       ignored: null,

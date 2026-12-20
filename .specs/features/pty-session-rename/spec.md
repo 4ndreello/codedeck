@@ -131,8 +131,18 @@ to own the terminal.
 - WHERE `CODEDECK_PTY_DEBUG` is `off` or `0`, no trace file SHALL be created.
 - WHERE `CODEDECK_PTY_DEBUG` is a relative path, no trace file SHALL be created.
 - Before creating a trace file, the wrapper SHALL delete all but the nine newest `pty-trace-*.ndjson` files in `sessionsDir()`, ordered by modification time, so at most ten remain after its own trace is created. Pruning failures SHALL be swallowed.
+- WHEN it prunes, THEN the wrapper SHALL also delete every non-empty `pty-trace-*.ndjson` file in `sessionsDir()` whose first line is not a `start` line, whatever its age, because traces written before input was redacted are keylogs.
+- WHEN a trace file is opened, THEN its first line SHALL be `kind: "start"` with `input: "redacted" | "raw"`, saying how input events are recorded.
 - WHEN the gate observes a stdin chunk, THEN the trace SHALL record `kind: "input"`, whether it was ignored as a focus report or terminal reply (`ignored: "focus" | "reply" | null`), and the gate state after it (`dirty`, `guard`, `pending`, `used`).
-- WHERE `CODEDECK_PTY_DEBUG` is unset or empty, the input event SHALL NOT carry the typed text: it SHALL record the chunk's length as `bytes` and its content as `segments`, where escape sequences (ESC-prefixed CSI, SS3, Alt+key, and OSC/DCS/APC/PM terminated within the chunk), control bytes below 0x20 and DEL stay verbatim as lowercase hex strings, and each run of other bytes (printable text, UTF-8, bracketed-paste content) becomes `{ "printable": <byte count> }`. The default trace runs for every `open`, so it must not be a keylog.
+- WHERE `CODEDECK_PTY_DEBUG` is unset or empty, the input event SHALL NOT carry the typed text, as text, hex or in any escape sequence's parameters or payload. It SHALL record the chunk's length as `bytes` and its content as `segments`:
+  - control bytes below 0x20 (Alt+Enter and Alt+Backspace included) and DEL SHALL stay verbatim as lowercase hex strings;
+  - the escape sequences that carry no typed text SHALL stay verbatim as lowercase hex strings: focus in/out (`ESC[I`, `ESC[O`), bracketed-paste markers (`ESC[200~`, `ESC[201~`), CSI keys with at most two numeric parameters and final `A`-`F`, `H`, `P`-`S` or `Z`, CSI `~` keys with at most two numeric parameters whose first is not 27, SS3 keys with final `A`-`D`, `F`, `H` or `P`-`S`, SGR mouse reports (`ESC[<b;x;yM` or `m`), and the CSI terminal replies the gate ignores (`ESC[?` or `ESC[>` with numeric parameters and final `c`, `$y`, `u`, `R` or `n`);
+  - any other complete CSI SHALL become `{ "csi": <final byte>, "params": <parameter count> }`, with no parameter values: the kitty keyboard protocol (`ESC[112u`) and modifyOtherKeys (`ESC[27;5;97~`) carry the typed character there;
+  - a CSI with no final byte in the chunk SHALL become `{ "unterminated": "csi", "bytes": <byte count> }`;
+  - a complete OSC SHALL become `{ "osc": <OSC number or null>, "bytes": <payload byte count> }`, and a complete DCS, APC or PM `{ "dcs" | "apc" | "pm": true, "bytes": <payload byte count> }`, because a reply such as OSC 52 carries the clipboard;
+  - any other SS3 SHALL become `{ "ss3": true }`, and ESC followed by one printable ASCII byte that starts no complete sequence (Alt+key) `{ "alt": true }`;
+  - each run of other bytes (printable text, UTF-8, bracketed-paste content) SHALL become `{ "printable": <byte count> }`.
+  The default trace runs for every `open`, so it must not be a keylog.
 - WHERE `CODEDECK_PTY_DEBUG` is an absolute path, `raw` or `full`, the input event SHALL record the whole chunk as lowercase hex in `chunk`.
 - WHEN a name is offered to the gate, THEN the trace SHALL record `kind: "offer"` with the gate state.
 - WHEN the gate types the rename, THEN the trace SHALL record `kind: "inject"`.
