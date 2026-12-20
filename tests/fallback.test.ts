@@ -65,8 +65,8 @@ function makeFallback(
 }
 
 describe("buildFallbackPrompt", () => {
-  it("prepends the partial-work notice before the original prompt", () => {
-    expect(buildFallbackPrompt("Fix the parser bug")).toBe(`${FALLBACK_NOTICE}\n\nFix the parser bug`);
+  it("appends the partial-work notice after the original prompt", () => {
+    expect(buildFallbackPrompt("Fix the parser bug")).toBe("Fix the parser bug\n\nThe previous tier hit its account usage limit before finishing. Inspect `git status` and `git diff` first because the directory may contain partial work, then continue the task.");
     expect(FALLBACK_NOTICE).toContain("git status");
     expect(FALLBACK_NOTICE).toContain("git diff");
   });

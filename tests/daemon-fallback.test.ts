@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Daemon } from "../src/daemon/daemon.js";
-import { FALLBACK_NOTICE, buildFallbackPrompt } from "../src/daemon/fallback.js";
+import { FALLBACK_NOTICE } from "../src/daemon/fallback.js";
 import { parseCodexLine } from "../src/drivers/codex/parser.js";
 import { withOpencodeVariant } from "../src/drivers/opencode/driver.js";
 import { findCatalogModel, resolveModelEffort } from "../src/core/models.js";
@@ -246,7 +246,7 @@ describe("Daemon harness tier fallback (TIER-07..TIER-13)", { timeout: 15000 }, 
     const rawTask = "implement retry backoff";
     const pluginDir = resolvePluginDir();
     const initialComposed = resolveRolePrompt(pluginDir, "general", rawTask);
-    const expectedFallbackPrompt = resolveRolePrompt(pluginDir, "general", buildFallbackPrompt(rawTask));
+    const expectedFallbackPrompt = resolveRolePrompt(pluginDir, "general", "implement retry backoff\n\nThe previous tier hit its account usage limit before finishing. Inspect `git status` and `git diff` first because the directory may contain partial work, then continue the task.");
 
     const tier1 = limitedDriver("claude", "log:1:0");
     const tier2 = limitedDriver("codex", "log:2:0");

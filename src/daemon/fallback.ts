@@ -7,10 +7,10 @@ import { findCatalogModel, loadDiskModelsCache, resolveModelEffort, type Harness
 import { withOpencodeVariant } from "../drivers/opencode/driver.js";
 
 export const FALLBACK_NOTICE =
-  "The previous tier hit its account usage limit before finishing. Inspect `git status` and `git diff` first because the directory may contain partial work, then continue the task below.";
+  "The previous tier hit its account usage limit before finishing. Inspect `git status` and `git diff` first because the directory may contain partial work, then continue the task.";
 
 export function buildFallbackPrompt(originalPrompt: string): string {
-  return `${FALLBACK_NOTICE}\n\n${originalPrompt}`;
+  return `${originalPrompt}\n\n${FALLBACK_NOTICE}`;
 }
 
 export interface TierProgress {
