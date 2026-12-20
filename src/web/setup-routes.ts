@@ -260,12 +260,32 @@ function isRoleBinding(value: unknown): value is RoleBinding {
   return true;
 }
 
-function validateRoleFallbacks(selection: SetupSelection): string | undefined {
+// A hand-edited config reaches this point as raw JSON, so only entries that
+// resolve to a real tier count here, the same rule resolveRoleTiers applies.
+function validFallbackTiers(binding: RoleBinding | undefined): RoleTier[] {
+  const fallbacks = binding?.fallbacks;
+  if (!Array.isArray(fallbacks)) return [];
+  return fallbacks.filter(
+    (entry): entry is RoleTier =>
+      isObject(entry) &&
+      isAgentId(entry.harness) &&
+      typeof entry.model === "string" &&
+      entry.model.trim() !== "",
+  );
+}
+
+// Validate the tier list the save would produce, not the one the request
+// mentions: an omitted `fallbacks` keeps the saved list, and the changed
+// primary is part of the order either way.
+function validateRoleFallbacks(
+  agents: Partial<Record<Role, RoleBinding>>,
+  changedRoles: readonly Role[],
+): string | undefined {
   const maxFallbacks = MAX_ROLE_TIERS - 1;
-  for (const role of ROLES) {
-    const binding = selection.agents[role];
-    const fallbacks = binding?.fallbacks;
-    if (!binding || !fallbacks || fallbacks.length === 0) continue;
+  for (const role of changedRoles) {
+    const binding = agents[role];
+    const fallbacks = validFallbackTiers(binding);
+    if (!binding || fallbacks.length === 0) continue;
     if (fallbacks.length > maxFallbacks) {
       return `Role "${role}" allows at most ${MAX_ROLE_TIERS} tiers (${maxFallbacks} fallbacks), got ${fallbacks.length}.`;
     }
@@ -511,7 +531,10 @@ export function createSetupRoutes(dependencies: SetupRoutesDependencies = {}): W
 
     const { read, current } = result.loaded;
     const plan = buildSetupPlan(current, selection);
-    const fallbackError = validateRoleFallbacks(selection);
+    const fallbackError = validateRoleFallbacks(
+      plan.proposedConfig.agents ?? {},
+      ROLES.filter((role) => selection.agents[role] !== undefined),
+    );
     if (fallbackError !== undefined) {
       jsonResponse(response, 422, {
         proposta: plan.proposedConfig,

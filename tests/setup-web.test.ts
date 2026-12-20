@@ -666,6 +666,87 @@ describe("setup role fallbacks", () => {
     expect(saveConfig).not.toHaveBeenCalled();
   });
 
+  it("validates the saved fallbacks against a changed primary on dry-run and apply", async () => {
+    const config: CodedeckConfig = {
+      agents: {
+        general: {
+          harness: "claude",
+          model: "sonnet",
+          fallbacks: [{ harness: "codex", model: "gpt-known" }],
+        },
+      },
+    };
+    const saveConfig = vi.fn(() => true);
+    const handle = await makeServer({
+      readConfig: () => readConfig(config),
+      saveConfig,
+      getBatchModels: async () => multiHarnessCatalog(),
+    });
+
+    // The page omits `fallbacks` when they were not edited; the plan keeps the
+    // saved list, so the changed primary now repeats the saved fallback.
+    const payload = {
+      agents: { general: { harness: "codex", model: "gpt-known" } },
+    };
+    const dryRun = await post(handle, "/api/setup/dry-run", payload);
+    const apply = await post(handle, "/api/setup/apply", payload);
+
+    for (const response of [dryRun, apply]) {
+      expect(response.status).toBe(422);
+      expect(resultOf(response)).toMatchObject({ status: "error", saved: false });
+      const message = String(resultOf(response).message);
+      expect(message).toContain("general");
+      expect(message).toContain("fallback #1");
+      expect(message).toContain("codex:gpt-known");
+    }
+    expect(saveConfig).not.toHaveBeenCalled();
+  });
+
+  it("rejects a saved list above the cap when only the primary changes", async () => {
+    const catalog = modelCatalog([
+      {
+        agent: "claude",
+        available: true,
+        providers: [{ provider: "anthropic", models: [{ id: "sonnet", name: "sonnet", provider: "anthropic" }] }],
+      },
+      ...multiHarnessCatalog().models,
+    ]);
+    const config: CodedeckConfig = {
+      agents: {
+        auditor: {
+          harness: "claude",
+          model: "sonnet",
+          fallbacks: [
+            { harness: "codex", model: "gpt-known" },
+            { harness: "codex", model: "gpt-backup" },
+            { harness: "opencode", model: "deepseek-r1" },
+          ],
+        },
+      },
+    };
+    const saveConfig = vi.fn(() => true);
+    const handle = await makeServer({
+      readConfig: () => readConfig(config),
+      saveConfig,
+      getBatchModels: async () => catalog,
+    });
+
+    const payload = {
+      agents: { auditor: { harness: "claude", model: "sonnet" } },
+    };
+    const dryRun = await post(handle, "/api/setup/dry-run", payload);
+    const apply = await post(handle, "/api/setup/apply", payload);
+
+    for (const response of [dryRun, apply]) {
+      expect(response.status).toBe(422);
+      expect(resultOf(response)).toMatchObject({ status: "error", saved: false });
+      const message = String(resultOf(response).message);
+      expect(message).toContain("auditor");
+      expect(message).toContain("3");
+    }
+    expect(saveConfig).not.toHaveBeenCalled();
+  });
+
   it("removes the fallbacks key from saved config when fallbacks is submitted as an empty array", async () => {
     const config: CodedeckConfig = {
       agents: {
