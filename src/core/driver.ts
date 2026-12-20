@@ -122,6 +122,10 @@ export interface AgentDriver {
   // in-memory process from a PID-only fallback after restart.
   getHandle?(sessionId: string): unknown;
 
+  // Drop the heavy state of a finished turn whose events are all persisted.
+  // getHandle/getOffsets keep answering as for a finished, drained runtime.
+  release?(sessionId: string): void;
+
   events(session: DriverSession): AsyncIterable<AgentEvent>;
 
 }
