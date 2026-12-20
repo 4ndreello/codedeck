@@ -82,9 +82,17 @@ export async function readRemoteProject(
     return null;
   }
   const remotes: Array<{ name: string; url: string }> = [];
-  for (const line of output.split("\n")) {
-    const match = /^remote\.(.+)\.url\s+(.*)$/.exec(line.trim());
-    if (match) remotes.push({ name: match[1], url: match[2] });
+  // Each line is "remote.<name>.url <url>". Split on the first whitespace
+  // instead of a regex: a backtracking pattern over a long line is quadratic.
+  for (const raw of output.split("\n")) {
+    const line = raw.trim();
+    const space = line.search(/\s/);
+    if (space === -1) continue;
+    const key = line.slice(0, space);
+    if (!key.startsWith("remote.") || !key.endsWith(".url")) continue;
+    const name = key.slice("remote.".length, -".url".length);
+    const url = line.slice(space).trim();
+    if (name && url) remotes.push({ name, url });
   }
   const chosen = remotes.find((remote) => remote.name === "origin") ?? remotes[0];
   return chosen ? parseRemoteProject(chosen.url) : null;
