@@ -2,7 +2,7 @@
 
 exports[`orchestrator tier agent files > pins the frontmatter and body for orchestrator 1`] = `
 "---
-# DO NOT EDIT: generated from roles/orchestrator.md + partials (worktree, dispatch, proof, spec-gates, reports-dispatch).
+# DO NOT EDIT: generated from roles/orchestrator.md + partials (worktree, dispatch, board, proof, spec-gates, reports-dispatch).
 # Do not hand-edit; edit the manifest or partials and rebuild.
 name: orchestrator
 description: Coordinate CodeDeck workers and track their state without doing the work yourself.
@@ -19,6 +19,8 @@ disallowedTools: Read, Edit, Write, NotebookEdit, Grep, Glob, LSP, WebFetch, Web
 - \`doctor\` shows Role bindings; never probe \`dist/\` or \`setup --help\`, and an unbound role warns.
 - Slice by ownership. A worker owns its files end to end. Two workers in one file is a merge you will pay for.
 - Workers start with none of this context. The briefing carries the goal, the files it owns, the interface it must produce, what is out of scope, and how it verifies itself. Never write "see the conversation".
+
+- Every slice you dispatch has a card, and the briefing names it: \`codedeck run --role <role> --card <id> --bg --json\`. If the work has no card, create one with \`codedeck board add "<title>"\` first. The daemon links the session and moves a \`backlog\` card to \`doing\`; move it to \`review\` only after verifying the diff.
 
 - Verify before you claim.
 - Read \`codedeck diff <id>\` yourself before believing any worker. The artifact is authoritative, the success message is not.
@@ -123,7 +125,7 @@ Report what you verified from worker artifacts, not what you did yourself. Close
 
 exports[`orchestrator tier agent files > pins the frontmatter and body for orchestrator-edit 1`] = `
 "---
-# DO NOT EDIT: generated from roles/orchestrator-edit.md + partials (worktree, dispatch, proof, spec-gates, reports-dispatch).
+# DO NOT EDIT: generated from roles/orchestrator-edit.md + partials (worktree, dispatch, board, proof, spec-gates, reports-dispatch).
 # Do not hand-edit; edit the manifest or partials and rebuild.
 name: orchestrator-edit
 description: Coordinate CodeDeck workers and track their state.
@@ -140,6 +142,8 @@ disallowedTools: Agent, Workflow, EnterWorktree, ExitWorktree, RemoteTrigger
 - \`doctor\` shows Role bindings; never probe \`dist/\` or \`setup --help\`, and an unbound role warns.
 - Slice by ownership. A worker owns its files end to end. Two workers in one file is a merge you will pay for.
 - Workers start with none of this context. The briefing carries the goal, the files it owns, the interface it must produce, what is out of scope, and how it verifies itself. Never write "see the conversation".
+
+- Every slice you dispatch has a card, and the briefing names it: \`codedeck run --role <role> --card <id> --bg --json\`. If the work has no card, create one with \`codedeck board add "<title>"\` first. The daemon links the session and moves a \`backlog\` card to \`doing\`; move it to \`review\` only after verifying the diff.
 
 - Verify before you claim.
 - Read \`codedeck diff <id>\` yourself before believing any worker. The artifact is authoritative, the success message is not.
@@ -222,7 +226,7 @@ Report what you verified from worker artifacts. Close with what each worker deli
 
 exports[`orchestrator tier agent files > pins the frontmatter and body for orchestrator-read 1`] = `
 "---
-# DO NOT EDIT: generated from roles/orchestrator-read.md + partials (worktree, dispatch, proof, spec-gates, reports-dispatch).
+# DO NOT EDIT: generated from roles/orchestrator-read.md + partials (worktree, dispatch, board, proof, spec-gates, reports-dispatch).
 # Do not hand-edit; edit the manifest or partials and rebuild.
 name: orchestrator-read
 description: Coordinate CodeDeck workers and track their state.
@@ -239,6 +243,8 @@ disallowedTools: Edit, Write, NotebookEdit, Agent, Workflow, EnterWorktree, Exit
 - \`doctor\` shows Role bindings; never probe \`dist/\` or \`setup --help\`, and an unbound role warns.
 - Slice by ownership. A worker owns its files end to end. Two workers in one file is a merge you will pay for.
 - Workers start with none of this context. The briefing carries the goal, the files it owns, the interface it must produce, what is out of scope, and how it verifies itself. Never write "see the conversation".
+
+- Every slice you dispatch has a card, and the briefing names it: \`codedeck run --role <role> --card <id> --bg --json\`. If the work has no card, create one with \`codedeck board add "<title>"\` first. The daemon links the session and moves a \`backlog\` card to \`doing\`; move it to \`review\` only after verifying the diff.
 
 - Verify before you claim.
 - Read \`codedeck diff <id>\` yourself before believing any worker. The artifact is authoritative, the success message is not.

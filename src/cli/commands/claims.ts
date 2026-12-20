@@ -7,6 +7,7 @@ import type {
   ClaimReleaseResult,
 } from "../../daemon/protocol.js";
 import type { Claim } from "../../store/claims.js";
+import { createErrorReporter } from "../command-errors.js";
 
 interface ClaimsCommandOptions {
   json?: boolean;
@@ -32,28 +33,7 @@ function publicClaim(claim: Claim): Claim {
   };
 }
 
-function errorCode(error: unknown): string {
-  if (error && typeof error === "object") {
-    const code = (error as { code?: unknown }).code;
-    if (typeof code === "string" && code) return code;
-  }
-  return "CLAIMS_ERROR";
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function reportError(error: unknown, json: boolean): void {
-  const code = errorCode(error);
-  const message = errorMessage(error);
-  if (json) {
-    console.error(JSON.stringify({ error: { code, message } }));
-  } else {
-    console.error(`Claims error [${code}]: ${message}`);
-  }
-  process.exitCode = 1;
-}
+const reportError = createErrorReporter("Claims", "CLAIMS_ERROR");
 
 function resolveSessionId(options: ClaimsCommandOptions): string {
   const sessionId = options.session?.trim();

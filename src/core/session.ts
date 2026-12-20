@@ -50,6 +50,9 @@ export interface Session {
   parentId?: string | null;
   // CodeDeck role the session was started with (general, reviewer, ...).
   role?: string | null;
+  // Board card this session works on, set at creation by `run --card` or
+  // inherited from the parent. Never re-linked; a wrong link is a note.
+  cardId?: number;
   name?: string;
   agent: AgentId;
   nativeSessionId?: string;

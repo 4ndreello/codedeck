@@ -26,14 +26,14 @@ describe("sidebar script", () => {
 });
 
 describe("renderShell", () => {
-  it("lists Now, Runs, Review, Usage and Setup in that order", () => {
+  it("lists Now, Runs, Board, Review, Usage and Setup in that order", () => {
     const links = [...sidebar(renderShell({ active: "/", title: "Now", detail: "" })).matchAll(/<nav[^>]*>(.*)<\/nav>/gs)][0][1];
     expect([...links.matchAll(/<a href="([^"]+)"[^>]*>.*?<span>([^<]+)<\/span>/g)].map((match) => [match[2], match[1]])).toEqual([
-      ["Now", "/"], ["Runs", "/runs"], ["Review", "/review"], ["Usage", "/usage"], ["Setup", "/setup"],
+      ["Now", "/"], ["Runs", "/runs"], ["Board", "/board"], ["Review", "/review"], ["Usage", "/usage"], ["Setup", "/setup"],
     ]);
   });
 
-  it.each(["/", "/runs", "/review", "/usage", "/setup"] as const)("marks only %s as the current page", (active) => {
+  it.each(["/", "/runs", "/board", "/review", "/usage", "/setup"] as const)("marks only %s as the current page", (active) => {
     const html = sidebar(renderShell({ active, title: "x", detail: "" }));
     expect([...html.matchAll(/<a href="([^"]+)" aria-current="page"/g)].map((match) => match[1])).toEqual([active]);
   });

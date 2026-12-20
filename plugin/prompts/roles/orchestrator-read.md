@@ -5,6 +5,7 @@ disallowedTools: Edit, Write, NotebookEdit, Agent, Workflow, EnterWorktree, Exit
 includes:
   - worktree
   - dispatch
+  - board
   - proof
   - spec-gates
   - reports-dispatch

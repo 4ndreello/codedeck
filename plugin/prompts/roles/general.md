@@ -5,6 +5,7 @@ includes:
   - review-self
   - worktree
   - dispatch
+  - board
   - proof
   - rename-run
   - commit

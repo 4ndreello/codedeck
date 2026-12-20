@@ -5,6 +5,7 @@ disallowedTools: Agent, Workflow, EnterWorktree, ExitWorktree, RemoteTrigger
 includes:
   - worktree
   - dispatch
+  - board
   - proof
   - spec-gates
   - reports-dispatch

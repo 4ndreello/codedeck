@@ -193,10 +193,10 @@ describe("ui route table", () => {
     expect(response.headers.get("location")).toBe("/runs");
   });
 
-  it("registers the five pages and the routes the pages call", () => {
+  it("registers the six pages and the routes the pages call", () => {
     const routes = createUiRoutes();
     const paths = (kind: string) => routes.filter((route) => route.kind === kind).map((route) => route.path).sort();
-    expect(paths("page")).toEqual(["/", "/review", "/runs", "/sessions", "/setup", "/usage"]);
+    expect(paths("page")).toEqual(["/", "/board", "/review", "/runs", "/sessions", "/setup", "/usage"]);
     expect(paths("api")).toEqual(expect.arrayContaining([
       "/api/now", "/api/shell", "/api/sessions", "/api/sessions/events",
       "/api/sessions/send", "/api/sessions/stop", "/api/sessions/dismiss",
@@ -279,6 +279,80 @@ describe("ui route table", () => {
     expect(fetchUsageQuery).toHaveBeenCalledOnce();
     expect(getBatchModels).toHaveBeenCalledWith({ allowNetwork: false });
     expect(getBatchModels).toHaveBeenCalledWith({ refresh: true, allowNetwork: true, timeoutMs: 25_000 });
+  });
+});
+
+describe("board in the console", () => {
+  const boardProject = { project: "/repo", cards: 1, updatedAt: "2026-12-19T12:00:00.000Z" };
+  const boardCard = {
+    id: 7,
+    project: "/repo",
+    title: "Login flow",
+    stage: "backlog",
+    ref: null,
+    revision: 0,
+    archived: false,
+    createdAt: "2026-12-19T12:00:00.000Z",
+    updatedAt: "2026-12-19T12:00:00.000Z",
+    column: "backlog",
+    attention: false,
+    sessions: [],
+  };
+
+  it("serves the board page and both API paths", async () => {
+    const request = vi.fn(async (method: string) => {
+      if (method === "board.projects") return { projects: [boardProject] };
+      if (method === "board.list") return { cards: [boardCard] };
+      if (method === "board.get") return { card: boardCard, spec: null, revisions: [], log: [] };
+      throw new Error(`unexpected ${method}`);
+    });
+    const started = await startEphemeralServer({
+      routes: createUiRoutes({ board: { request } }),
+      initialPath: "/",
+      open: false,
+      log: vi.fn(),
+    });
+    const get = sessionFetch(started);
+
+    const page = await get(`${started.baseUrl}/board`);
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain("/api/board");
+
+    const list = await get(`${started.baseUrl}/api/board`);
+    expect(list.status).toBe(200);
+    expect(await list.json()).toEqual({ projects: [boardProject], project: "/repo", cards: [boardCard] });
+
+    const detail = await get(`${started.baseUrl}/api/board/card?id=7`);
+    expect(detail.status).toBe(200);
+    expect(await detail.json()).toEqual({ card: boardCard, spec: null, revisions: [], log: [] });
+  });
+
+  it("lists Board in the navigation of every console page", async () => {
+    const started = await startEphemeralServer({
+      routes: createUiRoutes({
+        board: { request: async () => ({ projects: [], cards: [] }) },
+        sessions: { listSessions: async () => [], recentEvents: async () => [] },
+        usage: { fetchUsageQuery: async () => emptyUsage, cwd: "/repo" },
+      }),
+      initialPath: "/",
+      open: false,
+      log: vi.fn(),
+    });
+    const get = sessionFetch(started);
+
+    const home = await (await get(`${started.baseUrl}/`)).text();
+    expect(home).toContain('href="/board"');
+
+    // /sessions redirects to /runs, so the pages below are every one that draws the sidebar.
+    for (const path of ["/", "/runs", "/review", "/setup", "/usage", "/board"]) {
+      const response = await get(`${started.baseUrl}${path}`);
+      expect(response.status, path).toBe(200);
+      const html = await response.text();
+      const nav = html.split('<nav aria-label="Main navigation">')[1]?.split("</nav>")[0] ?? "";
+      expect(nav, path).toMatch(/<a href="\/board"[^>]*>.*?<span>Board<\/span><\/a>/);
+    }
+    const board = await (await get(`${started.baseUrl}/board`)).text();
+    expect(board).toContain('<a href="/board" aria-current="page">');
   });
 });
 

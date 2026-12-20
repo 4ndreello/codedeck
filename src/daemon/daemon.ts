@@ -6,6 +6,8 @@ import { Database } from "../store/database.js";
 import { AmbiguousSessionIdError, SessionStore } from "../store/sessions.js";
 import { EventStore } from "../store/events.js";
 import { ClaimsStore } from "../store/claims.js";
+import { BoardStore, CardArchivedError } from "../store/board.js";
+import { handleBoardRequest } from "./board-handlers.js";
 import { CooldownStore } from "../store/cooldowns.js";
 import { getPaths, ensureDirs } from "../config/paths.js";
 import { createIpcServer } from "./ipc.js";
@@ -175,6 +177,7 @@ class Daemon {
   private sessions: SessionStore;
   private events: EventStore;
   private claims: ClaimsStore;
+  private board: BoardStore;
   private cooldowns: CooldownStore;
   private usageLedger: UsageLedger;
   private nativeLinks: NativeLinkStore;
@@ -388,6 +391,7 @@ class Daemon {
     this.sessions = new SessionStore(handle);
     this.events = new EventStore(handle);
     this.claims = new ClaimsStore(handle);
+    this.board = new BoardStore(handle);
     this.cooldowns = new CooldownStore(handle);
     this.usageLedger = new UsageLedger(handle);
     this.nativeLinks = new NativeLinkStore(handle);
@@ -923,6 +927,23 @@ class Daemon {
     }
 
     try {
+      // Board methods live in their own module; this branch only routes them.
+      // The sessions lookup and the served status come from the daemon, so a
+      // card's column is computed from live session status (BOARD-56).
+      if (method.startsWith("board.")) {
+        handleBoardRequest(
+          method,
+          (params || {}) as Record<string, unknown>,
+          {
+            board: this.board,
+            sessions: { listByCards: (cardIds) => this.sessions.listByCards(cardIds) },
+            liveStatus: (session) => withLiveStatus(session).status,
+          },
+          send,
+        );
+        return;
+      }
+
       switch (method) {
       case "session.create": {
         const p = params as any;
@@ -962,6 +983,29 @@ class Daemon {
         const parent = typeof p.parentId === "string" && p.parentId.length > 0
           ? this.sessions.getExact(p.parentId)
           : null;
+        // The card is resolved and validated before getGitInfo and
+        // createWorktree, so a bad --card leaves no worktree, no row and no
+        // process behind (BOARD-27). A child inherits its parent's card
+        // (BOARD-26); linkSession itself never re-checks `archived`, because
+        // the link is part of the record.
+        const requestedCardId = p.cardId === undefined || p.cardId === null
+          ? undefined
+          : Number(p.cardId);
+        const cardId = requestedCardId ?? parent?.cardId;
+        // Only a card named with --card is refused. An inherited one is the
+        // parent's own record: a parent resumed on an archived card still
+        // dispatches, and its child is linked and logged like any other.
+        if (requestedCardId !== undefined) {
+          try {
+            if (this.board.get(requestedCardId).archived) throw new CardArchivedError(requestedCardId);
+          } catch (error) {
+            if (error instanceof CodedeckError) {
+              send({ error: { code: error.code, message: error.message, details: error.details } });
+              return;
+            }
+            throw error;
+          }
+        }
         const sessionId = this.nextSessionId();
         let worktree: string | undefined;
         let branch: string | undefined;
@@ -1035,6 +1079,15 @@ class Daemon {
           this.sessions.create(session);
         } finally {
           this.releaseSessionId(sessionId);
+        }
+
+        // The link (sessions.card_id, the session_linked event and the
+        // backlog -> doing move) is one transaction, written after the row
+        // exists and before the driver starts. send() never calls this, so a
+        // resumed session adds no event and moves no stage (BOARD-50).
+        if (cardId !== undefined) {
+          this.board.linkSession(cardId, sessionId);
+          session.cardId = cardId;
         }
 
         if (startingTier && startingTier.index > 0) {

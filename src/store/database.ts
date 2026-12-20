@@ -140,6 +140,37 @@ export class Database {
         cached_tokens INTEGER NOT NULL DEFAULT 0
       );
 
+      CREATE TABLE IF NOT EXISTS cards (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project TEXT NOT NULL,
+        title TEXT NOT NULL,
+        stage TEXT NOT NULL,
+        ref TEXT,
+        revision INTEGER NOT NULL DEFAULT 0,
+        archived INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_cards_project ON cards(project, archived, id);
+
+      CREATE TABLE IF NOT EXISTS card_revisions (
+        card_id INTEGER NOT NULL,
+        revision INTEGER NOT NULL,
+        body TEXT NOT NULL,
+        author TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (card_id, revision)
+      );
+
+      CREATE TABLE IF NOT EXISTS card_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        card_id INTEGER NOT NULL,
+        type TEXT NOT NULL,
+        author TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        data TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_card_events_card ON card_events(card_id, id);
       CREATE TABLE IF NOT EXISTS harness_cooldowns (
         harness TEXT PRIMARY KEY,
         until TEXT NOT NULL,
@@ -181,6 +212,7 @@ export class Database {
       ["dismissed_at", "TEXT"],
       ["parent_id", "TEXT"],
       ["role", "TEXT"],
+      ["card_id", "INTEGER"],
     ];
     for (const [name, type] of additions) {
       if (!existing.has(name)) this.db.exec(`ALTER TABLE sessions ADD COLUMN ${name} ${type}`);
@@ -192,6 +224,34 @@ export class Database {
     this.db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_events_source_key ON events(session_id, source_key) WHERE source_key IS NOT NULL`);
     this.db.exec(`CREATE INDEX IF NOT EXISTS idx_sessions_run_id ON sessions(run_id)`);
     this.db.exec(`CREATE INDEX IF NOT EXISTS idx_sessions_usage_created ON sessions(created_at DESC, repository, agent, model)`);
+    this.db.exec(`CREATE INDEX IF NOT EXISTS idx_sessions_card ON sessions(card_id) WHERE card_id IS NOT NULL`);
+    this.db.exec(`
+      CREATE TRIGGER IF NOT EXISTS cards_no_delete
+        BEFORE DELETE ON cards
+        BEGIN
+          SELECT RAISE(ABORT, 'board history is append-only');
+        END;
+      CREATE TRIGGER IF NOT EXISTS card_revisions_no_update
+        BEFORE UPDATE ON card_revisions
+        BEGIN
+          SELECT RAISE(ABORT, 'board history is append-only');
+        END;
+      CREATE TRIGGER IF NOT EXISTS card_revisions_no_delete
+        BEFORE DELETE ON card_revisions
+        BEGIN
+          SELECT RAISE(ABORT, 'board history is append-only');
+        END;
+      CREATE TRIGGER IF NOT EXISTS card_events_no_update
+        BEFORE UPDATE ON card_events
+        BEGIN
+          SELECT RAISE(ABORT, 'board history is append-only');
+        END;
+      CREATE TRIGGER IF NOT EXISTS card_events_no_delete
+        BEFORE DELETE ON card_events
+        BEGIN
+          SELECT RAISE(ABORT, 'board history is append-only');
+        END;
+    `);
   }
 
   getHandle(): DatabaseSync {

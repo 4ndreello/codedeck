@@ -4,6 +4,7 @@ import { icon, type IconName } from "./icons.js";
 export const SHELL_DESTINATIONS = [
   { label: "Now", path: "/", icon: "inbox", count: "needsYou" },
   { label: "Runs", path: "/runs", icon: "layers", count: "runningRuns" },
+  { label: "Board", path: "/board", icon: "flow", count: null },
   { label: "Review", path: "/review", icon: "review", count: null },
   { label: "Usage", path: "/usage", icon: "chart", count: null },
   { label: "Setup", path: "/setup", icon: "sliders", count: null },
