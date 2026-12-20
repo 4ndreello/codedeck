@@ -1,6 +1,6 @@
 import type { BoardCardView } from "../daemon/protocol.js";
 import type { BoardCardSnapshot, BoardSnapshot } from "./board-routes.js";
-import { BRAND_CSS, LOGO_FAVICON_HREF, renderTopBar, type WebPageLink } from "./brand.js";
+import { renderShell } from "./shell.js";
 
 // The page script is built from the functions below (Function.toString), so
 // they must stay self-contained: no imports, no closures over module state
@@ -222,32 +222,20 @@ export function startBoardPage(environment: BoardPageEnvironment, intervalMs = 2
   };
 }
 
-export interface BoardPageOptions {
-  pages?: WebPageLink[];
-}
-
-export function renderBoardPage(options: BoardPageOptions = {}): string {
+export function renderBoardPage(): string {
   const behavior = [
     `const BOARD_COLUMNS = ${JSON.stringify(BOARD_COLUMNS)};`,
     escapeBoardHtml, renderBoardCard, renderBoardColumns, renderBoardProjects, renderBoardDetail, startBoardPage,
   ].map((entry) => typeof entry === "string" ? entry : Function.prototype.toString.call(entry)).join("\n\n");
-  const topbar = renderTopBar({
-    pages: options.pages ?? [{ label: "Home", path: "/" }, { label: "Board", path: "/board" }],
-    activePath: "/board",
-    title: "Board",
-  });
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CodeDeck board</title><link rel="icon" href="${LOGO_FAVICON_HREF}"><style>${BRAND_CSS}
-${BOARD_CSS}
-</style></head><body>${topbar}<main><header class="page-header"><div><h1>Board</h1><p>Every card of one project, by column. Writes go through the CLI.</p></div><div id="board-projects"></div></header><div id="board-error" class="error" role="alert" hidden></div><div id="board-body"><div id="board-columns">${renderBoardColumns({ projects: [], project: null, cards: [] })}</div><div id="board-detail" aria-live="polite">${renderBoardDetail(null)}</div></div></main><script>
-${behavior}
+  const detail = `<div class="board-page"><header class="page-header"><div><h1>Board</h1><p>Every card of one project, by column. Writes go through the CLI.</p></div><div id="board-projects"></div></header><div id="board-error" class="error" role="alert" hidden></div><div id="board-body"><div id="board-columns">${renderBoardColumns({ projects: [], project: null, cards: [] })}</div><div id="board-detail" aria-live="polite">${renderBoardDetail(null)}</div></div></div>`;
+  const script = `${behavior}
 const boardPage = startBoardPage({fetch:(url)=>globalThis.fetch(url,{credentials:"same-origin"}),setInterval:(cb,ms)=>globalThis.setInterval(cb,ms),document:globalThis.document,storage:globalThis.localStorage});
-boardPage.refresh();
-</script></body></html>`;
+boardPage.refresh();`;
+  return renderShell({ active: "/board", title: "Board", detail, css: BOARD_CSS, script });
 }
 
 export const BOARD_CSS = `
-.topbar{height:52px;display:flex;align-items:center;gap:24px;padding:0 28px;border-bottom:1px solid var(--border);background:var(--bg)}.brand{display:flex;align-items:center;gap:8px;color:var(--text);text-decoration:none;font-weight:600;font-size:15px;letter-spacing:-.3px}.brand svg{display:block}.topbar-title{font-size:13px;color:var(--text-muted);border-left:1px solid var(--border-strong);padding-left:18px}.topbar nav{display:flex;gap:20px;margin-left:auto}.topbar nav a{color:var(--text-faint);font-size:12px;text-decoration:none}.topbar nav a.active{color:var(--text);font-weight:550}
-main{max-width:1360px;margin:0 auto;padding:24px 30px 60px}
+.board-page{max-width:1360px;margin:0 auto;padding:24px 30px 60px}
 .page-header{display:flex;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;gap:16px;margin-bottom:20px}.page-header h1{margin:0;font-size:22px;font-weight:600;letter-spacing:-.3px}.page-header p{margin:4px 0 0;color:var(--text-muted);font-size:12px}
 .projects{display:flex;border:1px solid var(--border-strong);border-radius:7px;overflow:hidden}.projects:empty{display:none}.projects button{border:0;border-left:1px solid var(--border-strong);background:transparent;color:var(--text-muted);padding:7px 13px;font-size:12px;cursor:pointer;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.projects button:first-child{border-left:0}.projects button[aria-pressed="true"]{background:var(--surface-raised);color:var(--text)}.projects button:hover{color:var(--text)}
 .error{margin:0 0 14px;padding:10px 12px;border:1px solid #65363a;border-radius:6px;background:#1c0d0e;color:#f2a5a7;font-size:12px}[hidden]{display:none!important}

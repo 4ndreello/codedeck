@@ -7,13 +7,11 @@ import type {
   ListProjectsResult,
 } from "../daemon/protocol.js";
 import { renderBoardPage } from "./board-page.js";
-import type { WebPageLink } from "./brand.js";
 import type { WebRoute } from "./server.js";
 
 export interface BoardRoutesOptions {
   /** Sends one `board.*` request to the daemon; injected so tests drive it without a socket. */
   request?: (method: string, params: unknown) => Promise<unknown>;
-  pages?: WebPageLink[];
 }
 
 export interface BoardSnapshot {
@@ -76,7 +74,7 @@ export function createBoardRoutes(options: BoardRoutesOptions = {}): WebRoute[] 
       label: "Board",
       handler: (_incoming, response) => {
         response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-        response.end(renderBoardPage({ pages: options.pages }));
+        response.end(renderBoardPage());
       },
     },
     {

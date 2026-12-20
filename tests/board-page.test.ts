@@ -425,7 +425,7 @@ describe("renderBoardPage", () => {
       setItem: vi.fn(),
     };
     const page = renderBoardPage();
-    const script = page.slice(page.indexOf("<script>") + 8, page.lastIndexOf("</script>"));
+    const script = page.slice(page.lastIndexOf("<script>") + 8, page.lastIndexOf("</script>"));
 
     runInNewContext(script, { document, fetch, setInterval, localStorage });
 
@@ -498,7 +498,7 @@ describe("renderBoardPage", () => {
       expect(page).toContain(`>${label}<`);
     }
 
-    const script = page.slice(page.indexOf("<script>") + 8, page.lastIndexOf("</script>"));
+    const script = page.slice(page.lastIndexOf("<script>") + 8, page.lastIndexOf("</script>"));
     expect(() => new Function(script)).not.toThrow();
   });
 });
