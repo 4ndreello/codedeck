@@ -6,6 +6,7 @@ import { Database } from "../store/database.js";
 import { AmbiguousSessionIdError, SessionStore } from "../store/sessions.js";
 import { EventStore } from "../store/events.js";
 import { ClaimsStore } from "../store/claims.js";
+import { CooldownStore } from "../store/cooldowns.js";
 import { getPaths, ensureDirs } from "../config/paths.js";
 import { createIpcServer } from "./ipc.js";
 import { acquireInstanceLock, type InstanceLock } from "./instance-lock.js";
@@ -21,7 +22,7 @@ import { getDiff } from "../git/diff.js";
 import { killTree, pidIdentity, processAlive, processStartTime, sleep, type PidIdentity } from "../utils/process.js";
 import { readSessionProcessMetadata, rotateSessionLogs } from "../drivers/session-runtime.js";
 import type { AgentEvent, SessionFallbackEvent } from "../core/events.js";
-import { loadConfig, resolveDefaultSandbox, resolveRoleTiers } from "../config/config.js";
+import { loadConfig, resolveCooldownMinutes, resolveDefaultSandbox, resolveRoleTiers } from "../config/config.js";
 import { buildAutoResumePrompt, isAutoResumeEligible } from "./auto-resume.js";
 import {
   buildFallbackPrompt,
@@ -29,9 +30,11 @@ import {
   extractOriginalPrompt,
   findPendingBootFallback,
   nextFallbackTier,
+  pickStartingTier,
   resolveFallbackEffort,
   type NextFallbackTierPlan,
   type PendingBootFallback,
+  type SkippedTier,
 } from "./fallback.js";
 import { invalidWebHostMessage, resolveWebHost } from "../config/web-host.js";
 import { invalidWebPortMessage, resolveWebPort } from "../config/web-port.js";
@@ -152,6 +155,7 @@ class Daemon {
   private sessions: SessionStore;
   private events: EventStore;
   private claims: ClaimsStore;
+  private cooldowns: CooldownStore;
   private usageLedger: UsageLedger;
   private nativeLinks: NativeLinkStore;
   private registry = getRegistry();
@@ -363,6 +367,7 @@ class Daemon {
     this.sessions = new SessionStore(handle);
     this.events = new EventStore(handle);
     this.claims = new ClaimsStore(handle);
+    this.cooldowns = new CooldownStore(handle);
     this.usageLedger = new UsageLedger(handle);
     this.nativeLinks = new NativeLinkStore(handle);
   }
@@ -893,12 +898,29 @@ class Daemon {
         if (!prompt) { send({ error: { code: "INVALID", message: "prompt required" } }); return; }
         const cwdIn = p.cwd || process.cwd();
         const cfg = loadConfig();
-        const rawAgent = p.agent || cfg.defaultAgent || "claude";
+        const role = typeof p.role === "string" ? parseRole(p.role) : undefined;
+        const tiers = role ? resolveRoleTiers(role, cfg) : [];
+        const now = new Date();
+        const startingTier = tiers.length > 0
+          ? pickStartingTier(tiers, this.cooldowns.listActive(now), now)
+          : undefined;
+        const skippedTiers: SkippedTier[] = startingTier && startingTier.index > 0 ? startingTier.skipped : [];
+        const rawAgent = startingTier && startingTier.index > 0
+          ? startingTier.tier.harness
+          : p.agent || cfg.defaultAgent || "claude";
         const { agent, registered } = this.resolveRegisteredAgent(rawAgent);
         if (!registered) { send({ error: { code: "AGENT_NOT_FOUND", message: `Unknown agent ${agent}` } }); return; }
+        const model = startingTier && startingTier.index > 0 ? startingTier.tier.model : p.model;
+        const effort = startingTier && startingTier.index > 0
+          ? resolveFallbackEffort(startingTier.tier, p.effort)
+          : p.effort;
+        const fast = startingTier && startingTier.index > 0 && agent === "claude" ? false : !!p.fast;
         const requestSandbox = resolveRequestSandbox(p.sandbox);
         const configuredSandbox = resolveDefaultSandbox(cfg);
         const sandbox = agent === "codex" ? requestSandbox ?? configuredSandbox : undefined;
+        const dangerouslyBypassApprovalsAndSandbox = agent === "codex"
+          ? !!p.dangerouslyBypassApprovalsAndSandbox
+          : false;
 
         let cwd = path.resolve(cwdIn);
         // Only record an edge to a session the store knows: a stale or foreign
@@ -950,19 +972,20 @@ class Daemon {
           baseCommit = gitInfo.head;
         }
 
-        const now = new Date();
         const session: any = {
           id: sessionId,
           runId: typeof p.runId === "string" ? p.runId : parent?.runId ?? undefined,
           parentId: parent?.id,
-          role: typeof p.role === "string" ? parseRole(p.role) : undefined,
+          role,
           name: p.name,
           agent,
-          model: p.model,
-          effort: p.effort,
-          fast: !!p.fast,
+          model,
+          effort,
+          fast,
           sandbox,
-          dangerouslyBypassApprovalsAndSandbox: !!p.dangerouslyBypassApprovalsAndSandbox,
+          dangerouslyBypassApprovalsAndSandbox: startingTier && startingTier.index > 0
+            ? dangerouslyBypassApprovalsAndSandbox
+            : !!p.dangerouslyBypassApprovalsAndSandbox,
           status: "starting",
           repository,
           cwd,
@@ -980,12 +1003,25 @@ class Daemon {
           this.releaseSessionId(sessionId);
         }
 
+        if (startingTier && startingTier.index > 0) {
+          const fallbackEvent: SessionFallbackEvent = {
+            type: "session.fallback",
+            sessionId,
+            timestamp: now.toISOString(),
+            from: { harness: tiers[0].harness, model: tiers[0].model },
+            to: { harness: startingTier.tier.harness, model: startingTier.tier.model },
+            reason: "COOLDOWN",
+            tier: startingTier.index,
+          };
+          this.emit(sessionId, fallbackEvent);
+        }
+
         // Start driver async (don't block response too long)
-        send({ result: { session } });
+        send({ result: skippedTiers.length > 0 ? { session, skippedTiers } : { session } });
 
         // Now start driver in background
         const rawPrompt = typeof p.rawPrompt === "string" && p.rawPrompt.length > 0 ? p.rawPrompt : undefined;
-        this.startDriverForSession(sessionId, prompt, p.model, { rawPrompt }).catch((e) => {
+        this.startDriverForSession(sessionId, prompt, model, { rawPrompt }).catch((e) => {
           if (this.shuttingDown) return;
           const msg = errorMessage(e);
           const failure = classifyFailure(msg);
@@ -1557,6 +1593,7 @@ class Daemon {
             power: {
               serviceInstalled: powerServiceInstalled(),
             },
+            cooldowns: this.cooldowns.listActive(),
           },
         });
         break;
@@ -2097,29 +2134,38 @@ class Daemon {
         try {
           let fallbackPlan: NextFallbackTierPlan | undefined;
           let eventToPersist: AgentEvent = ev;
+          let usageLimitCooldown: { harness: AgentId; until: Date } | undefined;
           if (ev.type === "session.failed" && ev.failure?.code === "USAGE_LIMIT") {
             const current = this.sessions.get(sessionId);
-            if (current && current.status !== "stopped" && !this.fallbackInFlight.has(sessionId)) {
-              const role = parseRole(current.role ?? undefined);
-              const tiers = resolveRoleTiers(role, loadConfig());
-              const allEvents = this.events.listAll(sessionId);
-              const plan = nextFallbackTier({
-                session: current,
-                failure: ev.failure,
-                tiers,
-                events: allEvents,
-                shuttingDown: this.shuttingDown,
-                stopRequested: this.cancellingFallback.has(sessionId),
-              });
-              if (plan) {
-                fallbackPlan = plan;
-              } else {
-                const progress = deriveTierProgress(allEvents, tiers[0]);
-                if (progress.triedTiers.length > 1) {
-                  const tried = progress.triedTiers.map((t) => `${t.harness}/${t.model}`).join(" -> ");
-                  const baseDetail = ev.failure.detail?.trim();
-                  const detail = baseDetail ? `${baseDetail} (tried: ${tried})` : `tried: ${tried}`;
-                  eventToPersist = { ...ev, failure: { ...ev.failure, detail } };
+            if (current && current.status !== "stopped") {
+              const cfg = loadConfig();
+              const parsedReset = ev.failure.resetsAt ? Date.parse(ev.failure.resetsAt) : Number.NaN;
+              const until = Number.isFinite(parsedReset)
+                ? new Date(parsedReset)
+                : new Date(Date.now() + resolveCooldownMinutes(cfg) * 60_000);
+              usageLimitCooldown = { harness: current.agent, until };
+              if (!this.fallbackInFlight.has(sessionId)) {
+                const role = parseRole(current.role ?? undefined);
+                const tiers = resolveRoleTiers(role, cfg);
+                const allEvents = this.events.listAll(sessionId);
+                const plan = nextFallbackTier({
+                  session: current,
+                  failure: ev.failure,
+                  tiers,
+                  events: allEvents,
+                  shuttingDown: this.shuttingDown,
+                  stopRequested: this.cancellingFallback.has(sessionId),
+                });
+                if (plan) {
+                  fallbackPlan = plan;
+                } else {
+                  const progress = deriveTierProgress(allEvents, tiers[0]);
+                  if (progress.triedTiers.length > 1) {
+                    const tried = progress.triedTiers.map((t) => `${t.harness}/${t.model}`).join(" -> ");
+                    const baseDetail = ev.failure.detail?.trim();
+                    const detail = baseDetail ? `${baseDetail} (tried: ${tried})` : `tried: ${tried}`;
+                    eventToPersist = { ...ev, failure: { ...ev.failure, detail } };
+                  }
                 }
               }
             }
@@ -2130,6 +2176,9 @@ class Daemon {
             this.sessions.update(sessionId, { logOffset: offsets.log, stderrOffset: offsets.stderr });
           }
           if (inserted !== 0) {
+            if (usageLimitCooldown) {
+              this.cooldowns.set(usageLimitCooldown.harness, usageLimitCooldown.until, "USAGE_LIMIT");
+            }
             if (fallbackPlan) {
               // Keep the session non-terminal while switching tiers.
               this.sessions.update(sessionId, { updatedAt: new Date() });
@@ -2272,6 +2321,9 @@ class Daemon {
         if (ev.nativeSessionId) this.sessions.update(sessionId, { nativeSessionId: ev.nativeSessionId });
       } else if (ev.type === "session.completed") {
         this.sessions.setStatus(sessionId, "completed", { lastEvent: ev.reason || "completed" });
+        if (current && ev.reason !== "stopped") {
+          this.cooldowns.clear(current.agent);
+        }
       } else if (ev.type === "session.failed") {
         this.sessions.setStatus(sessionId, "failed", { lastEvent: ev.error.slice(0, 200), failure: ev.failure });
       } else if (ev.type === "tool.started") {

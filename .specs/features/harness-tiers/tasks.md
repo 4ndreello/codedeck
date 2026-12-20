@@ -761,13 +761,13 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] `USAGE_LIMIT` marca cooldown até `resetsAt` (ou `now + tiers.cooldownMinutes`, padrão 60) mesmo sem fallback
-- [ ] Dois workers batendo no limite simultaneamente deixam o `until` mais tardio
-- [ ] `session.completed` num harness limpa o cooldown dele
-- [ ] `session.create` de role pula harnesses em cooldown, grava `session.fallback` com `reason: "COOLDOWN"` e devolve `skippedTiers`; se todos estiverem em cooldown, começa pelo principal
-- [ ] Handler `doctor` inclui `cooldowns` ativos
-- [ ] Novo arquivo `tests/daemon-cooldown.test.ts` cobre todos os ACs TIER-14..TIER-16
-- [ ] Gate passa: `npx vitest run tests/daemon-cooldown.test.ts tests/daemon-fallback.test.ts && npx tsc --noEmit -p .`
+- [x] `USAGE_LIMIT` marca cooldown até `resetsAt` (ou `now + tiers.cooldownMinutes`, padrão 60) mesmo sem fallback
+- [x] Dois workers batendo no limite simultaneamente deixam o `until` mais tardio
+- [x] `session.completed` num harness limpa o cooldown dele
+- [x] `session.create` de role pula harnesses em cooldown, grava `session.fallback` com `reason: "COOLDOWN"` e devolve `skippedTiers`; se todos estiverem em cooldown, começa pelo principal
+- [x] Handler `doctor` inclui `cooldowns` ativos
+- [x] Novo arquivo `tests/daemon-cooldown.test.ts` cobre todos os ACs TIER-14..TIER-16
+- [x] Gate passa: `npx vitest run tests/daemon-cooldown.test.ts tests/daemon-fallback.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: integration
 **Gate**: full
