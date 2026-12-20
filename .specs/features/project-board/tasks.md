@@ -720,11 +720,11 @@ T23 → T24 → T25 → T26
 
 **Done when**:
 
-- [ ] The flow appears in the order the spec gives: card, spec, `run --card`, `board show`, move after verifying the diff
-- [ ] The quick reference lists the board commands
-- [ ] A test pins the five steps and the removed rule
-- [ ] Tests live in `tests/board-prose.test.ts` and assert the outcomes the spec states for the requirements above
-- [ ] Gate check passes: `npx vitest run tests/board-prose.test.ts`
+- [x] The flow appears in the order the spec gives: card, spec, `run --card`, `board show`, move after verifying the diff
+- [x] The quick reference lists the board commands
+- [x] A test pins the five steps and the removed rule
+- [x] Tests live in `tests/board-prose.test.ts` and assert the outcomes the spec states for the requirements above
+- [x] Gate check passes: `npx vitest run tests/board-prose.test.ts`
 
 **Tests**: unit
 **Gate**: quick

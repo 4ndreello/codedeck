@@ -31,7 +31,19 @@ Workers always go through `run --role ... --bg --json`. `open <role>` is an inte
 `--worktree` is a fresh checkout of the current repo at HEAD. It cannot see uncommitted edits in your working tree, and it cannot see another repository. Reach for it when concurrent coding tasks must compile and commit without colliding. One worktree per task, one session ID per task, never shared. `codedeck show <id> --json` reports the path under `.worktree`.
 
 Run `--no-worktree` when the task needs the live tree: reproducing or fixing a bug that only shows with your current uncommitted edits, or touching a different repo with `--cwd <path>`. Send that work to a harness whose file access can reach the target.
-A briefing that names gitignored or untracked files (e.g. `.specs/`) always runs `--no-worktree`: a fresh worktree at HEAD does not contain them.
+A briefing that names gitignored or untracked files (e.g. `.specs/`) always runs `--no-worktree`: a fresh worktree at HEAD does not contain them. A spec stored on a card is not such a file: the worker reads it with `codedeck board show <id>` from any worktree, so a card spec never forces `--no-worktree`.
+
+## The board carries the work
+
+The board is where a unit of work lives: its spec, its stage, its linked sessions and an append-only log. One card per slice, and the card is the source of truth a fresh worker can read from any worktree. Run the flow in this order:
+
+1. **Find or create the card.** `codedeck board add "<title>" --ref <tracker-id>` prints the id. Reuse an existing card when the work already has one: `codedeck board list --json`.
+2. **Write the spec to it.** `codedeck board spec <id> --file <path>` or `... -` from stdin. Every earlier revision stays readable with `board show <id> --revision <n>`.
+3. **Dispatch with `run --card`.** `codedeck run --role <role> --card <id> --worktree "<briefing>" --bg --json`. The daemon moves a `backlog` card to `doing` and logs `session_linked` itself. A child dispatched from a linked session inherits the card.
+4. **Tell the worker to read `codedeck board show <id>`.** The briefing names the card instead of pasting the spec, so the worker reads the current text and its worktree stays clean.
+5. **Move it to `review` or `done` after verifying the diff.** `codedeck diff <id> --stat` first, then `codedeck board move <card-id> review`. A card whose linked session failed shows in the Needs attention column until you resume the session or move the card.
+
+Writes go through the CLI. The console page at `/board` is read-only, like Sessions. `codedeck board note <id> "<text>"` records what happened without moving the card; `codedeck board log <id>` is the audit trail.
 
 ## Run in the background, wait without blocking
 
@@ -96,6 +108,15 @@ A success message is a claim, the diff is the fact. `codedeck diff <id> --stat` 
 | `codedeck send <id> "<msg>"` | answer `needs_input`, or resume `interrupted` |
 | `codedeck stop <id>` | cancel a running session on purpose |
 | `codedeck doctor` | bindings, harnesses, daemon, database health |
+| `codedeck board add "<title>"` | create a card in backlog, print its id |
+| `codedeck board list --json` | the project's cards with column and attention |
+| `codedeck board spec <id> --file <path>` | store the next spec revision (`-` reads stdin) |
+| `codedeck board show <id>` | card, stage, column, linked sessions and the current spec |
+| `codedeck board log <id>` | the card's append-only audit log |
+| `codedeck board move <id> <stage>` | move to `backlog`, `doing`, `review` or `done` |
+| `codedeck board note <id> "<text>"` | append a note to the log |
+| `codedeck board archive <id>` | hide a finished card (`--undo` restores it) |
+| `codedeck run --role <r> --card <id>` | dispatch a worker onto a card |
 
 ## Red flags
 
@@ -110,5 +131,7 @@ A success message is a claim, the diff is the fact. `codedeck diff <id> --stat` 
 - Probing `dist/`, `~/.config`, `daemon.sock`, or `setup --help` to discover bindings instead of reading `codedeck doctor`.
 - Dispatching via `open <role>` instead of `run --role ... --bg --json`.
 - `--worktree` on a briefing that names gitignored/untracked files.
-
+- `--no-worktree` for a spec that lives on a card, or pasting a spec into a briefing instead of naming the card.
+- Dispatching a slice with no card, so the work exists only in the chat.
+- Moving a card to `review` or `done` before reading `codedeck diff <id> --stat`.
 Slice parallel work by ownership: one worker owns its files end to end, and two workers in one file is a merge you will pay for. A worker starts with none of your context, so its briefing carries the goal, the files it owns, the interface it must produce, what is out of scope, and how it verifies itself. Never write "see the conversation".
