@@ -759,6 +759,59 @@ describe("Daemon harness tier fallback (TIER-07..TIER-13)", { timeout: 15000 }, 
     expect(tier3.starts).toHaveLength(0);
   });
 
+  // TIER-11: a driver whose start() rejects (rather than emitting its own
+  // session.failed) is still a failed spawn. ENOENT means the binary is
+  // missing, which must read as SPAWN_FAILED/infra so agents do not retry the
+  // prompt as if the work had failed.
+  it("ends with SPAWN_FAILED when the next tier's driver.start rejects with ENOENT", async () => {
+    writeConfig({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus-4",
+          fallbacks: [
+            { harness: "codex", model: "gpt-5" },
+            { harness: "opencode", model: "deepseek-r1" },
+          ],
+        },
+      },
+    });
+    daemon = new Daemon();
+
+    const tier1 = makeFakeDriver("claude", {
+      eventsForStart: (start) => [usageLimitEvent(start.sessionId)],
+    });
+    const tier2 = makeFakeDriver("codex", {
+      onStart: async () => {
+        const error = new Error("spawn codex ENOENT") as NodeJS.ErrnoException;
+        error.code = "ENOENT";
+        throw error;
+      },
+    });
+    const tier3 = makeFakeDriver("opencode");
+    seam(daemon).registry.register(tier1.driver);
+    seam(daemon).registry.register(tier2.driver);
+    seam(daemon).registry.register(tier3.driver);
+
+    const sessionId = await createSessionViaIpc(daemon, {
+      prompt: "composed",
+      rawPrompt: "task",
+      role: "general",
+      agent: "claude",
+      model: "claude-opus-4",
+      cwd: workDir,
+      noWorktree: true,
+    });
+
+    await vi.waitFor(() => expect(seam(daemon!).sessions.get(sessionId)?.status).toBe("failed"), { timeout: 5000 });
+
+    const finalSession = seam(daemon).sessions.get(sessionId)!;
+    expect(finalSession.failure?.code).toBe("SPAWN_FAILED");
+    expect(finalSession.failure?.blame).toBe("infra");
+    expect(finalSession.agent).toBe("codex");
+    expect(tier3.starts).toHaveLength(0);
+  });
+
   it("leaves origin open, no role and unbound role untouched without fallback", async () => {
     writeConfig({
       agents: {

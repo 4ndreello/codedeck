@@ -105,6 +105,25 @@ function sessionPidIdentity(s: Session): PidIdentity {
   return pidIdentity(s.pid, s.pidStartTime, { alive: processAlive, startTime: processStartTime });
 }
 
+// A driver start that rejects before any harness output is a spawn failure:
+// the binary is missing, not executable, or not found on the path. Without
+// this the generic classifier reports UNKNOWN/harness, and an agent retries
+// the prompt instead of fixing the environment.
+const SPAWN_ERROR_CODES = new Set(["ENOENT", "EACCES", "EPERM", "ENOTDIR", "ENOEXEC"]);
+
+function classifyStartFailure(error: unknown): FailureInfo {
+  const code = (error as NodeJS.ErrnoException)?.code;
+  if (code !== undefined && SPAWN_ERROR_CODES.has(code)) {
+    return {
+      code: "SPAWN_FAILED",
+      blame: "infra",
+      retryable: code !== "ENOENT",
+      detail: errorMessage(error).slice(0, 300),
+    };
+  }
+  return classifyFailure(errorMessage(error));
+}
+
 // Whether the recorded PID may still be this session's harness. A recycled
 // PID must not block a legitimate resume. Where the platform cannot read
 // start times (Windows, macOS) a live PID is "unknown". It counts as live
@@ -1024,7 +1043,7 @@ class Daemon {
         this.startDriverForSession(sessionId, prompt, model, { rawPrompt }).catch((e) => {
           if (this.shuttingDown) return;
           const msg = errorMessage(e);
-          const failure = classifyFailure(msg);
+          const failure = classifyStartFailure(e);
           const failEv: AgentEvent = {
             type: "session.failed",
             sessionId,
@@ -1974,7 +1993,7 @@ class Daemon {
     } catch (e) {
       if (this.shuttingDown || this.cancellingFallback.has(sessionId)) return;
       const msg = errorMessage(e);
-      const failure = classifyFailure(msg);
+      const failure = classifyStartFailure(e);
       const failEv: AgentEvent = {
         type: "session.failed",
         sessionId,
