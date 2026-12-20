@@ -581,12 +581,12 @@ T23 → T24 → T25 → T26
 
 **Done when**:
 
-- [ ] A card with a failed session reports column `attention`; after that session is resumed and completes, the column equals the stage
-- [ ] A session whose process is gone counts as `dead`
-- [ ] `board.archive` with an active linked session answers `CARD_HAS_ACTIVE_SESSIONS`
-- [ ] Each session in a `CardView` has id, role, agent, live status and creation time
-- [ ] Tests live in `tests/board-attention.test.ts` and assert the outcomes the spec states for the requirements above
-- [ ] Gate check passes: `npx vitest run tests/board-`
+- [x] A card with a failed session reports column `attention`; after that session is resumed and completes, the column equals the stage
+- [x] A session whose process is gone counts as `dead`
+- [x] `board.archive` with an active linked session answers `CARD_HAS_ACTIVE_SESSIONS`
+- [x] Each session in a `CardView` has id, role, agent, live status and creation time
+- [x] Tests live in `tests/board-attention.test.ts` and assert the outcomes the spec states for the requirements above
+- [x] Gate check passes: `npx vitest run tests/board-`
 
 **Tests**: integration
 **Gate**: full

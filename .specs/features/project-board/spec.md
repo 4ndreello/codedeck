@@ -294,7 +294,7 @@ CodeDeck records sessions, but nothing above a session. The unit a human cares a
 | BOARD-40 | P3: Archive and reference | Design | Implementing |
 | BOARD-41 | P3: Archive and reference | Design | Implementing |
 | BOARD-42 | P3: Archive and reference | Design | Implementing |
-| BOARD-49 | P3: Archive and reference | Design | In Tasks |
+| BOARD-49 | P3: Archive and reference | Design | Implementing |
 | BOARD-53 | P3: Archive and reference | Design | Implementing |
 | BOARD-54 | P3: Archive and reference | Design | Implementing |
 

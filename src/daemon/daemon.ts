@@ -820,16 +820,16 @@ class Daemon {
 
     try {
       // Board methods live in their own module; this branch only routes them.
-      // Linked sessions arrive with the session-linkage batch, so until then
-      // the lookup answers empty and every card has no sessions.
+      // The sessions lookup and the served status come from the daemon, so a
+      // card's column is computed from live session status (BOARD-56).
       if (method.startsWith("board.")) {
         handleBoardRequest(
           method,
           (params || {}) as Record<string, unknown>,
           {
             board: this.board,
-            sessions: { listByCards: () => [] },
-            liveStatus: (session) => session.status,
+            sessions: { listByCards: (cardIds) => this.sessions.listByCards(cardIds) },
+            liveStatus: (session) => withLiveStatus(session).status,
           },
           send,
         );
