@@ -171,7 +171,9 @@ export const SHELL_SCRIPT = `
       .then(function (state) {
         set('[data-count="needsYou"]', String(state.needsYou));
         set('[data-count="runningRuns"]', String(state.runningRuns));
-        set("[data-daemon]", "Daemon running \\u00b7 " + state.harnesses.detected + "/" + state.harnesses.total + " harnesses");
+        // The harness count comes a few seconds after the first answer.
+        if (state.harnesses) set("[data-daemon]", "Daemon running \\u00b7 " + state.harnesses.detected + "/" + state.harnesses.total + " harnesses");
+        else { set("[data-daemon]", "Daemon running"); setTimeout(refresh, 2000); }
       })
       .catch(function () {
         set("[data-daemon]", "Daemon not reachable");

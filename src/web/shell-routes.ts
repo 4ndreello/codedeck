@@ -11,7 +11,8 @@ export const DETECTION_TTL_MS = 60_000;
 export interface ShellStatus {
   needsYou: number;
   runningRuns: number;
-  harnesses: { detected: number; total: number };
+  /** Null until the first detection of this console has answered. */
+  harnesses: { detected: number; total: number } | null;
 }
 
 export interface ShellRoutesOptions {
@@ -31,10 +32,20 @@ export function createShellRoutes(options: ShellRoutesOptions): WebRoute[] {
   const clock = options.now ?? Date.now;
   let detection: { at: number; detected: number } | undefined;
 
-  async function detected(): Promise<number> {
+  let detecting: Promise<void> | undefined;
+
+  // Detection takes seconds, and the counts beside it are wanted at once. So
+  // the answer never waits for it: it carries the last count, a stale one
+  // included, and a fresh detection runs behind it.
+  function detected(): number | null {
     const at = clock();
-    if (!detection || at - detection.at >= DETECTION_TTL_MS) detection = { at, detected: await detectHarnesses() };
-    return detection.detected;
+    if ((!detection || at - detection.at >= DETECTION_TTL_MS) && !detecting) {
+      detecting = detectHarnesses()
+        .then((count) => { detection = { at: clock(), detected: count }; })
+        .catch(() => {})
+        .finally(() => { detecting = undefined; });
+    }
+    return detection ? detection.detected : null;
   }
 
   return [{
@@ -46,11 +57,12 @@ export function createShellRoutes(options: ShellRoutesOptions): WebRoute[] {
         return;
       }
       try {
-        const [snapshot, count] = await Promise.all([options.loadNow(), detected()]);
+        const count = detected();
+        const snapshot = await options.loadNow();
         writeJson(response, 200, {
           needsYou: snapshot.needsYou.length + snapshot.more,
           runningRuns: snapshot.running.length,
-          harnesses: { detected: count, total: SUPPORTED_HARNESSES },
+          harnesses: count === null ? null : { detected: count, total: SUPPORTED_HARNESSES },
         } satisfies ShellStatus);
       } catch (error) {
         writeJson(response, 500, { error: error instanceof Error ? error.message : String(error) });

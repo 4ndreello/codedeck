@@ -221,6 +221,8 @@ describe("ui route table", () => {
       initialPath: "/", open: false, log: vi.fn(),
     });
     const get = sessionFetch(started);
+    // The first answer does not wait for the harness detection.
+    await (await get(`${started.baseUrl}/api/shell`)).json();
     const shell = await (await get(`${started.baseUrl}/api/shell`)).json();
     expect(shell).toEqual({ needsYou: 1, runningRuns: 0, harnesses: { detected: 4, total: 6 } });
     const now = await (await get(`${started.baseUrl}/api/now`)).json();

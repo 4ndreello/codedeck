@@ -15,9 +15,30 @@ function snapshot(needs: number, more: number, running: number): NowSnapshot {
 describe("GET /api/shell", () => {
   it("answers the sidebar counts and the detected harnesses out of six", async () => {
     const routes = createShellRoutes({ loadNow: async () => snapshot(3, 0, 2), detectHarnesses: async () => 4 });
+    await callRoute(routes, "/api/shell");
     const result = await callRoute(routes, "/api/shell");
     expect(result.status).toBe(200);
     expect(result.json).toEqual({ needsYou: 3, runningRuns: 2, harnesses: { detected: 4, total: 6 } });
+  });
+
+  it("answers the counts at once while the first detection is still running", async () => {
+    let finish: (count: number) => void = () => {};
+    const routes = createShellRoutes({ loadNow: async () => snapshot(3, 0, 2), detectHarnesses: () => new Promise((resolve) => { finish = resolve; }) });
+    expect((await callRoute(routes, "/api/shell")).json).toEqual({ needsYou: 3, runningRuns: 2, harnesses: null });
+    finish(5);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect((await callRoute(routes, "/api/shell")).json.harnesses).toEqual({ detected: 5, total: 6 });
+  });
+
+  it("keeps answering the last count when a later detection fails", async () => {
+    let time = 0;
+    let fail = false;
+    const routes = createShellRoutes({ loadNow: async () => snapshot(0, 0, 0), now: () => time, detectHarnesses: async () => { if (fail) throw new Error("no daemon"); return 3; } });
+    await callRoute(routes, "/api/shell");
+    fail = true;
+    time += 60_000;
+    await callRoute(routes, "/api/shell");
+    expect((await callRoute(routes, "/api/shell")).json.harnesses).toEqual({ detected: 3, total: 6 });
   });
 
   it("counts the items beyond the cap in needsYou", async () => {
@@ -33,11 +54,14 @@ describe("GET /api/shell", () => {
       detectHarnesses: async () => ++detections,
       now: () => time,
     });
+    await callRoute(routes, "/api/shell");
     expect((await callRoute(routes, "/api/shell")).json.harnesses.detected).toBe(1);
     time += 59_999;
     expect((await callRoute(routes, "/api/shell")).json.harnesses.detected).toBe(1);
     expect(detections).toBe(1);
     time += 1;
+    // The stale count answers this call; the fresh one is there for the next.
+    expect((await callRoute(routes, "/api/shell")).json.harnesses.detected).toBe(1);
     expect((await callRoute(routes, "/api/shell")).json.harnesses.detected).toBe(2);
     expect(detections).toBe(2);
   });

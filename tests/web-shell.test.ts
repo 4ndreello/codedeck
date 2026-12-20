@@ -8,6 +8,23 @@ function sidebar(html: string): string {
   return html.slice(html.indexOf("<aside"), html.indexOf("</aside>"));
 }
 
+describe("sidebar script", () => {
+  it("shows the daemon line without the harness count until detection answers, and asks again", async () => {
+    // The fake setTimeout runs at once, so the second answer is the retry.
+    const seen: string[] = [];
+    let calls = 0;
+    const page = runPageScript(SHELL_SCRIPT, { selectors: SELECTORS, fetch: async () => {
+      calls += 1;
+      if (calls > 1) seen.push(page.elements.get("[data-daemon]")!.textContent);
+      return jsonResponse({ needsYou: 2, runningRuns: 1, harnesses: calls === 1 ? null : { detected: 5, total: 6 } });
+    } });
+    await page.settle();
+    expect(seen).toEqual(["Daemon running"]);
+    expect(page.elements.get('[data-count="needsYou"]')!.textContent).toBe("2");
+    expect(page.elements.get("[data-daemon]")!.textContent).toBe("Daemon running \u00b7 5/6 harnesses");
+  });
+});
+
 describe("renderShell", () => {
   it("lists Now, Runs, Review, Usage and Setup in that order", () => {
     const links = [...sidebar(renderShell({ active: "/", title: "Now", detail: "" })).matchAll(/<nav[^>]*>(.*)<\/nav>/gs)][0][1];
