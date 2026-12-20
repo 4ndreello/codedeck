@@ -812,6 +812,53 @@ describe("Daemon harness tier fallback (TIER-07..TIER-13)", { timeout: 15000 }, 
     expect(tier3.starts).toHaveLength(0);
   });
 
+  // TIER-01: the task's own output can contain a limit pattern with no harness
+  // failure. The session must complete on its tier instead of descending.
+  it("completes without a fallback when the turn output quotes a usage limit", async () => {
+    writeConfig({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus-4",
+          fallbacks: [{ harness: "opencode", model: "deepseek-r1" }],
+        },
+      },
+    });
+    daemon = new Daemon();
+
+    const tier1 = makeFakeDriver("claude", {
+      eventsForStart: (start) => [
+        {
+          type: "message",
+          sessionId: start.sessionId,
+          timestamp: new Date().toISOString(),
+          role: "assistant",
+          content: "The upstream call returned: You've hit your usage limit. Resets in 2h.",
+        } as AgentEvent,
+        completedEvent(start.sessionId),
+      ],
+    });
+    const tier2 = makeFakeDriver("opencode");
+    seam(daemon).registry.register(tier1.driver);
+    seam(daemon).registry.register(tier2.driver);
+
+    const sessionId = await createSessionViaIpc(daemon, {
+      prompt: "composed",
+      rawPrompt: "task",
+      role: "general",
+      agent: "claude",
+      model: "claude-opus-4",
+      cwd: workDir,
+      noWorktree: true,
+    });
+
+    await vi.waitFor(() => expect(seam(daemon!).sessions.get(sessionId)?.status).toBe("completed"), { timeout: 5000 });
+
+    expect(tier2.starts).toHaveLength(0);
+    expect(seam(daemon).events.listByType(sessionId, "session.fallback")).toHaveLength(0);
+    expect(seam(daemon).sessions.get(sessionId)?.failure).toBeUndefined();
+  });
+
   it("leaves origin open, no role and unbound role untouched without fallback", async () => {
     writeConfig({
       agents: {

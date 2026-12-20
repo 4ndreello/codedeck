@@ -96,4 +96,22 @@ describe("Codex error frames", () => {
       retryable: true,
     });
   });
+
+  // TIER-01: the agent's own message can quote a limit notice (a doc it read,
+  // a test fixture, the user's report). Only a failure frame may descend the
+  // tier ladder, so an agent_message carrying that text stays a message.
+  it("keeps an agent message that quotes a usage limit as plain output", () => {
+    const raw = {
+      type: "item.completed",
+      item: {
+        id: "item_1",
+        type: "agent_message",
+        text: "The upstream error was: You've hit your usage limit. Resets in 3h.",
+      },
+    };
+    const events = parseCodexLine(JSON.stringify(raw), "session-1");
+
+    expect(events.map((event) => event.type)).toEqual(["message", "text.delta"]);
+    expect(events.some((event) => event.type === "session.failed")).toBe(false);
+  });
 });

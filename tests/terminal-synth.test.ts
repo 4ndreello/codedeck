@@ -78,3 +78,70 @@ describe("synthesizeTerminalEvent with an unobserved exit", () => {
     }
   });
 });
+
+// TIER-01 edge case: a task's own output can quote a limit message. When the
+// harness exited 0 after producing output, that text is the task's, not the
+// harness's: it must not become a USAGE_LIMIT fallback.
+describe("synthesizeTerminalEvent with limit text from the task", () => {
+  it("completes an exit-0 run that printed a limit pattern on stderr", () => {
+    const ev = synthesizeTerminalEvent({
+      ...base,
+      harness: "claude",
+      exitCode: 0,
+      hasMessage: true,
+      stderr: "You've hit your usage limit. Read the log for details.",
+    });
+    expect(ev).toMatchObject({ type: "session.completed", reason: "exit 0" });
+    expect((ev as { failure?: unknown }).failure).toBeUndefined();
+  });
+
+  it("completes an exit-0 run when stderr is only the task's own limit text and output exists", () => {
+    const ev = synthesizeTerminalEvent({
+      ...base,
+      harness: "claude",
+      exitCode: 0,
+      hasMessage: true,
+      stderr: "Usage limit reached for the upstream API the task called.",
+    });
+    expect(ev).toMatchObject({ type: "session.completed" });
+  });
+
+  it("still reports a limit when the harness failed with no output at all", () => {
+    const ev = synthesizeTerminalEvent({
+      ...base,
+      harness: "claude",
+      exitCode: 1,
+      hasMessage: false,
+      stderr: "You've hit your usage limit. Resets in 2h.",
+    });
+    expect(ev).toMatchObject({ type: "session.failed", failure: { code: "USAGE_LIMIT" } });
+  });
+
+  // A harness echoes the task's tool output on its own stderr. A limit line
+  // buried far above the end of a long log is stale text from the task, not
+  // why the harness died; classification reads the tail where its own errors
+  // land, so an old quote cannot fake a USAGE_LIMIT fallback.
+  it("ignores a limit pattern buried above the stderr tail", () => {
+    const stale = "You've hit your usage limit.\n" + "tool output line\n".repeat(2000);
+    const ev = synthesizeTerminalEvent({
+      ...base,
+      harness: "claude",
+      exitCode: 1,
+      hasMessage: false,
+      stderr: stale,
+    });
+    expect((ev as { failure?: { code?: string } }).failure?.code).not.toBe("USAGE_LIMIT");
+  });
+
+  it("still classifies a limit that is at the stderr tail", () => {
+    const tail = "tool output line\n".repeat(2000) + "You've hit your usage limit. Resets in 2h.\n";
+    const ev = synthesizeTerminalEvent({
+      ...base,
+      harness: "claude",
+      exitCode: 1,
+      hasMessage: false,
+      stderr: tail,
+    });
+    expect(ev).toMatchObject({ type: "session.failed", failure: { code: "USAGE_LIMIT" } });
+  });
+});
