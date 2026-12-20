@@ -1203,6 +1203,51 @@ describe("Daemon harness tier fallback (TIER-07..TIER-13)", { timeout: 15000 }, 
     expect(attached[0]).toMatchObject({ sessionId, logGeneration: 1 });
   });
 
+  // TIER-11: while executeFallback owns the session, a second USAGE_LIMIT
+  // frame (a duplicate error/turn.failed from the same harness, or a retried
+  // line) must not plan another tier on top of the switch in flight. The
+  // guard keeps the intermediate failure from spawning a parallel plan.
+  it("returns no fallback plan for a usage-limit frame that lands while a switch is in flight", async () => {
+    writeConfig({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus-4",
+          fallbacks: [{ harness: "opencode", model: "deepseek-r1" }],
+        },
+      },
+    });
+    daemon = new Daemon();
+    const tier1 = makeFakeDriver("claude");
+    seam(daemon).registry.register(tier1.driver);
+
+    const sessionId = "sess-in-flight";
+    seed(daemon, sessionId, "working", {
+      agent: "claude",
+      model: "claude-opus-4",
+      role: "general",
+      cwd: workDir,
+    });
+    const state = daemon as unknown as { fallbackInFlight: Set<string> };
+    state.fallbackInFlight.add(sessionId);
+    try {
+      const persisted = await (daemon as any).persistDriverEvent(
+        sessionId,
+        tier1.driver,
+        usageLimitEvent(sessionId, "log:30:0"),
+      );
+
+      expect(persisted?.fallbackPlan).toBeUndefined();
+      expect(persisted?.inserted).toBe(1);
+    } finally {
+      state.fallbackInFlight.delete(sessionId);
+    }
+
+    expect(seam(daemon).sessions.get(sessionId)?.status).toBe("failed");
+    const fallbacks = seam(daemon).events.listByType(sessionId, "session.fallback");
+    expect(fallbacks).toHaveLength(0);
+  });
+
   it("boot recovery starts the pending tier once for emit_and_start and start_only and never retries a tier already tried", async () => {
     writeConfig({
       agents: {
