@@ -365,7 +365,6 @@ describe("review page script", () => {
     vm.runInContext(`render(${JSON.stringify(DIFF)})`, page.context);
     const foldAll = page.elements.get("foldAll")!;
     expect(foldAll.textContent).toBe("Collapse all");
-    vm.runInContext('document.getElementById("foldAll")', page.context);
     vm.runInContext("shownFiles.forEach(function (entry) { foldFile(entry, true); })", page.context);
     expect(sections(page).map((section) => section.className)).toEqual(["file folded", "file folded"]);
     expect(foldAll.textContent).toBe("Expand all");
