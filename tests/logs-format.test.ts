@@ -28,4 +28,22 @@ describe("formatEvent", () => {
     expect(formatted.endsWith(output.slice(0, 200))).toBe(true);
     expect(formatted).not.toContain(output);
   });
+
+  it("formats session.fallback with tier, from, to and reason", () => {
+    for (const reason of ["USAGE_LIMIT", "COOLDOWN"] as const) {
+      const formatted = formatEvent({
+        type: "session.fallback",
+        timestamp: "2026-09-25T12:00:00.000Z",
+        from: { harness: "claude", model: "claude-opus-4" },
+        to: { harness: "opencode", model: "deepseek-r1" },
+        reason,
+        tier: 1,
+      });
+
+      expect(formatted).toContain("tier 1");
+      expect(formatted).toContain("claude/claude-opus-4");
+      expect(formatted).toContain("opencode/deepseek-r1");
+      expect(formatted).toContain(reason);
+    }
+  });
 });

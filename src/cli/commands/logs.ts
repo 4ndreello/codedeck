@@ -30,6 +30,8 @@ export function formatEvent(ev: any): string {
         const tag = f ? ` [${f.blame}${f.retryable ? ", retryable" : ""}]` : "";
         return `[${t}] ✗ Session failed${tag}: ${ev.error}`;
       }
+    case "session.fallback":
+      return `[${t}] ↘ Fallback to tier ${ev.tier}: ${ev.from.harness}/${ev.from.model} -> ${ev.to.harness}/${ev.to.model} (${ev.reason})`;
     case "error":
       return `[${t}] ✗ Error: ${ev.error}`;
     case "permission.requested":

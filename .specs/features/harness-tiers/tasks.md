@@ -873,9 +873,9 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] `formatEvent` formata `session.fallback` com `tier`, `from`, `to` e `reason`
-- [ ] Caso adicionado em `tests/logs-format.test.ts`
-- [ ] Gate passa: `npx vitest run tests/logs-format.test.ts && npx tsc --noEmit -p .`
+- [x] `formatEvent` formata `session.fallback` com `tier`, `from`, `to` e `reason`
+- [x] Caso adicionado em `tests/logs-format.test.ts`
+- [x] Gate passa: `npx vitest run tests/logs-format.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: unit
 **Gate**: full
