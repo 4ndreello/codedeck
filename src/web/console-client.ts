@@ -1,4 +1,4 @@
-import { ICON_PATHS } from "./icons.js";
+import { ICON_PATHS, ROLE_ICONS } from "./icons.js";
 import { SETUP_HARNESS_ICONS } from "./setup-icons.js";
 
 /**
@@ -30,7 +30,7 @@ function iconEl(name, size) {
   return span;
 }
 var HARNESSES = ${JSON.stringify(SETUP_HARNESS_ICONS)};
-var ROLE_ICONS = { general: "terminal", orchestrator: "flow", reviewer: "eye", auditor: "shield" };
+var ROLE_ICONS = ${JSON.stringify(ROLE_ICONS)};
 // The logo of a harness, from the sprite the page carries. A harness without
 // a logo gets the generic box, so the label never stands without a mark.
 function harnessEl(agent, size) {

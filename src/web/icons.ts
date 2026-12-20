@@ -31,6 +31,9 @@ export const ICON_PATHS = {
 
 export type IconName = keyof typeof ICON_PATHS;
 
+/** The mark of each role, the same on every screen. */
+export const ROLE_ICONS = { general: "terminal", orchestrator: "flow", reviewer: "eye", auditor: "shield" } as const satisfies Record<string, IconName>;
+
 export function icon(name: IconName, size = 16): string {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="${ICON_PATHS[name]}"/></svg>`;
 }

@@ -7,6 +7,7 @@ import { ORCHESTRATOR_PRESETS, type OrchestratorMode } from "../config/orchestra
 import type { SetupSelection } from "../config/setup.js";
 import type { WebPageLink } from "./brand.js";
 import { renderShell } from "./shell.js";
+import { icon as consoleIcon, ROLE_ICONS } from "./icons.js";
 import { renderSetupSprite, type SetupIconName } from "./setup-icons.js";
 
 export const SETUP_SESSION_EXPIRED_MESSAGE =
@@ -1577,7 +1578,7 @@ function renderRoleRow(role: Role): string {
   const segments = REASONING_EFFORTS.map((effort) =>
     `<button id="effort-${role}-${effort}" class="seg" type="button" role="radio" aria-checked="false" aria-label="${effort}" title="${effort}" data-act="effort" data-role="${role}" data-value="${effort}" disabled></button>`).join("");
   return `<div id="role-row-${role}" class="r-row" role="row">
-        <div class="r-role" role="cell"><span class="r-dot" aria-hidden="true"></span><div><div class="r-name">${capitalize(role)}</div><div class="r-desc">${ROLE_COPY[role]}</div></div></div>
+        <div class="r-role" role="cell"><span class="r-dot" aria-hidden="true"></span><span class="r-icon" aria-hidden="true">${consoleIcon(ROLE_ICONS[role], 16)}</span><div><div class="r-name">${capitalize(role)}</div><div class="r-desc">${ROLE_COPY[role]}</div></div></div>
         <div class="r-model" role="cell"><button id="binding-${role}" class="model-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" data-act="open-picker" data-role="${role}" disabled><span class="model-sk"><span class="sr-only">Loading</span></span>${icon("chevron-down", "chev")}</button></div>
         <div class="r-effort" role="cell"><div id="effort-${role}" class="meter lvl-0" role="radiogroup" aria-label="Reasoning effort for ${role}"><span class="meter-segs">${segments}</span><span id="effort-label-${role}" class="meter-label"></span><span id="effort-note-${role}" class="meter-note"></span></div></div>
         <div id="role-state-${role}" class="r-state" role="cell"></div>
@@ -1742,8 +1743,11 @@ h1,h2,h3,p{margin:0}h1,h2{text-wrap:balance}
 .r-row{display:grid;grid-template-columns:minmax(190px,1fr) minmax(0,1.35fr) 236px 170px;align-items:center;gap:20px;padding:13px 12px;border-bottom:1px solid var(--border);transition:background-color .25s ease}
 .r-head{padding-block:8px;color:var(--text-faint);font-size:11.5px}
 .r-row.changed{background:var(--blue-soft)}
-.r-role{display:flex;align-items:flex-start;gap:10px;min-width:0}
-.r-dot{flex:none;width:7px;height:7px;margin-top:6px;border-radius:50%;background:var(--blue);transform:scale(0);transition:transform .25s var(--ease)}
+.r-role{position:relative;display:flex;align-items:center;gap:12px;min-width:0}
+.r-icon{display:inline-flex;flex:none;align-items:center;justify-content:center;width:32px;height:32px;border-radius:var(--radius-tile);background:var(--tint-grey);color:var(--text-muted);transition:color .2s var(--ease),background-color .2s var(--ease)}
+.r-icon svg{display:block}
+.r-row.changed .r-icon{background:var(--tint-blue);color:var(--link)}
+.r-dot{position:absolute;left:-11px;top:50%;width:7px;height:7px;margin-top:-3.5px;border-radius:50%;background:var(--blue);transform:scale(0);transition:transform .25s var(--ease)}
 .r-row.changed .r-dot{transform:scale(1)}
 .r-name{font-size:13px;font-weight:600}.r-desc{color:var(--text-faint);font-size:12px}
 .model-trigger{display:flex;align-items:center;gap:10px;width:100%;min-height:38px;padding:6px 10px;border:1px solid var(--border-strong);border-radius:7px;background:var(--surface);text-align:left;transition:border-color .15s,background-color .15s}

@@ -2,6 +2,9 @@ import { EventEmitter } from "node:events";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createUiRoutes } from "../src/cli/commands/ui.js";
 import { BRAND_CSS, renderLogoSvg } from "../src/web/brand.js";
+import { ROLE_ICONS, icon } from "../src/web/icons.js";
+import { renderSetupPage } from "../src/web/setup-page.js";
+import { renderUsagePage } from "../src/web/usage-page.js";
 import { startWebServer, type WebServerHandle } from "../src/web/server.js";
 import { sessionFetch } from "./helpers/web-session.js";
 
@@ -122,5 +125,21 @@ describe("pages that predate the shell", () => {
     const { REVIEW_PAGE } = await import("../src/web/review-page.js");
     expect(REVIEW_PAGE).not.toMatch(/className = "row"/);
     expect(REVIEW_PAGE).toContain(".cbox .cbox-row {");
+  });
+});
+
+describe("role and harness marks", () => {
+  it("gives every role row of Setup the icon of its role", () => {
+    const html = renderSetupPage();
+    for (const [role, name] of Object.entries(ROLE_ICONS)) {
+      const row = html.slice(html.indexOf(`id="role-row-${role}"`));
+      expect(row.slice(0, row.indexOf("r-name")), role).toContain(`<span class="r-icon" aria-hidden="true">${icon(name, 16)}</span>`);
+    }
+  });
+
+  it("puts the harness logo beside each harness of Usage and carries the sprite", () => {
+    const html = renderUsagePage();
+    expect(html).toContain('<symbol id="hi-claude"');
+    expect(html).toContain('<use href="#hi-${escapeHtml(row.key)}"/>');
   });
 });
