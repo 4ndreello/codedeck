@@ -348,10 +348,10 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] Alterar binding principal sem informar `fallbacks` mantém `fallbacks` existente no `proposedConfig`
-- [ ] Enviar `fallbacks: []` explicitamente remove `fallbacks` do binding proposto
-- [ ] Casos adicionados em `tests/setup-plan.test.ts` (e `tests/setup-cli-contract.test.ts` confirma `runSetupBatch` preservando `fallbacks`)
-- [ ] Gate passa: `npx vitest run tests/setup-plan.test.ts tests/setup-cli-contract.test.ts && npx tsc --noEmit -p .`
+- [x] Alterar binding principal sem informar `fallbacks` mantém `fallbacks` existente no `proposedConfig`
+- [x] Enviar `fallbacks: []` explicitamente remove `fallbacks` do binding proposto
+- [x] Casos adicionados em `tests/setup-plan.test.ts` (e `tests/setup-cli-contract.test.ts` confirma `runSetupBatch` preservando `fallbacks`)
+- [x] Gate passa: `npx vitest run tests/setup-plan.test.ts tests/setup-cli-contract.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: unit
 **Gate**: full

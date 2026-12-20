@@ -433,6 +433,37 @@ describe("setup batch execution", () => {
     });
   });
 
+  it("preserves existing role fallbacks when --bind updates the primary binding", async () => {
+    const fallbacks = [{ harness: "opencode" as const, model: "deepseek/r1" }];
+    const store = configStore({
+      agents: {
+        reviewer: { harness: "claude", model: "sonnet", fallbacks },
+      },
+    });
+    const result = await runSetupBatch(
+      options(["--non-interactive", "--bind", "reviewer=codex:gpt-5"]),
+      dependencies(store, async () => [catalog("codex", [{ id: "gpt-5" }])]),
+    );
+
+    expect(result.code).toBe(0);
+    expect(result.envelope.proposta?.agents?.reviewer).toEqual({
+      harness: "codex",
+      model: "gpt-5",
+      fallbacks,
+    });
+    expect(result.envelope.mudancas.map((change) => change.path)).toEqual([
+      "/agents/reviewer/harness",
+      "/agents/reviewer/model",
+    ]);
+    expect(store.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agents: {
+          reviewer: { harness: "codex", model: "gpt-5", fallbacks },
+        },
+      }),
+    );
+  });
+
   it("rejects unavailable harnesses and unknown models before saving", async () => {
     const unavailable = configStore();
     const unavailableResult = await runSetupBatch(
