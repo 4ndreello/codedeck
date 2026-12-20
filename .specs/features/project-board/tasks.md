@@ -775,9 +775,9 @@ T23 → T24 → T25 → T26
 
 **Done when**:
 
-- [ ] The generated reviewer agent names the three allowed commands and no board write besides `note`
-- [ ] Tests live in `tests/board-prose.test.ts` and assert the outcomes the spec states for the requirements above
-- [ ] Gate check passes: `npx vitest run tests/board-prose.test.ts`
+- [x] The generated reviewer agent names the three allowed commands and no board write besides `note`
+- [x] Tests live in `tests/board-prose.test.ts` and assert the outcomes the spec states for the requirements above
+- [x] Gate check passes: `npx vitest run tests/board-prose.test.ts`
 
 **Tests**: unit
 **Gate**: quick

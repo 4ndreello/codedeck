@@ -85,3 +85,30 @@ describe("role prompts: dispatching roles require a card", () => {
     expect(agent("reviewer")).not.toContain("Every slice you dispatch has a card");
   });
 });
+
+describe("role prompts: the reviewer reads its card", () => {
+  const reviewer = () =>
+    fs.readFileSync(path.join(root, "plugin", "agents", "reviewer.md"), "utf8");
+
+  it("names the three allowed board commands", () => {
+    const body = reviewer();
+
+    expect(body).toContain("codedeck board show <id>");
+    expect(body).toContain("codedeck board log <id>");
+    expect(body).toContain('codedeck board note <id> "<text>"');
+  });
+
+  it("allows no board write besides note", () => {
+    const body = reviewer();
+
+    for (const forbidden of [
+      "board add",
+      "board spec",
+      "board move",
+      "board archive",
+      "board edit",
+    ]) {
+      expect(body, forbidden).not.toContain(`codedeck ${forbidden}`);
+    }
+  });
+});
