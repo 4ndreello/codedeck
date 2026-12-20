@@ -76,7 +76,7 @@ Resume with: ${getCliName()} send <id> "continue"
       try {
         cardId = parseCardOption(opts.card);
       } catch (e) {
-        console.error(e instanceof Error ? e.message : String(e));
+        console.error(`[CARD_NOT_FOUND] ${e instanceof Error ? e.message : String(e)}`);
         process.exit(3); // usage error — infra class
       }
       const sessionName = opts.name ?? slugify(prompt);

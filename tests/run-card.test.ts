@@ -82,7 +82,7 @@ describe("codedeck run --card", () => {
       ).rejects.toThrow(expect.objectContaining({ code: 3 }));
 
       expect(request).not.toHaveBeenCalled();
-      expect(errors.join("\n")).toContain(value);
+      expect(errors).toEqual([`[CARD_NOT_FOUND] Invalid --card "${value}": expected a positive integer card id.`]);
     },
   );
 
