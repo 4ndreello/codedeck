@@ -38,6 +38,67 @@ continua do offset salvo, sem iniciar um segundo processo.
 
 Persistência: `sessions` + `events(seq)` monotônico, `raw_payload` preservado.
 
+## Board (`board.*`)
+
+O board guarda cards por projeto no mesmo `codedeck.db`: estágio, spec versionada,
+sessões ligadas e um log append-only. O CLI resolve o projeto (o caminho real do
+checkout principal, ver `resolveProject`) e o autor, e manda os dois como valores;
+o daemon valida, escreve em uma transação e responde. Todo `card` no resultado é um
+`CardView`: os campos do card mais `column` (`backlog`, `doing`, `review`, `done`
+ou `attention`), `attention` e `sessions` (id, role, agent, status vivo e
+`createdAt`).
+
+`session.create` aceita `cardId` (opcional). O daemon valida o card antes de
+qualquer worktree ou linha de sessão; um card inexistente ou arquivado recusa a
+criação. Sem `cardId`, a sessão filha herda o card do pai. A ligação grava
+`sessions.card_id`, um evento `session_linked` por `system` e move um card em
+`backlog` para `doing`, também por `system`. `send` não liga nem move nada.
+
+| Método | Params | Resultado |
+| --- | --- | --- |
+| `board.add` | `{ project, title, ref?, spec?, author }` | `{ card }` |
+| `board.list` | `{ project, archived? }` | `{ cards }` (não arquivados; `archived: true` inclui os arquivados, marcados) |
+| `board.projects` | `{}` | `{ projects: [{ project, cards, updatedAt }] }` |
+| `board.get` | `{ cardId, revision?, revisions?, log? }` | `{ card, spec, revisions?, log? }` |
+| `board.edit` | `{ cardId, title?, ref?, author }` | `{ card }` |
+| `board.move` | `{ cardId, stage, author }` | `{ card }` |
+| `board.spec` | `{ cardId, body, author }` | `{ card, revision, changed }` |
+| `board.note` | `{ cardId, text, author }` | `{ event }` |
+| `board.archive` | `{ cardId, archived, author }` | `{ card }` |
+| `board.log` | `{ cardId }` | `{ log }` |
+
+- `board.get` devolve o texto da revisão corrente, ou da revisão pedida em
+  `revision`; um card sem spec devolve `spec: null` e revisão `0`. `revisions`
+  lista as revisões sem o corpo e `log` o log do card.
+- `board.spec` numera as revisões de 1 sem buracos. Um corpo byte-idêntico ao
+  atual devolve `changed: false`, mantém o número e não loga nada.
+- Um `edit` sem `title` nem `ref` responde `INVALID_EDIT`. Repetir um `move` para o
+  estágio atual, ou um `archive` no estado em que o card já está, não loga nada.
+- Autor: o primeiro de `--session`, `CODEDECK_SESSION_ID` e `human` que não estiver
+  vazio depois de `trim`. Não é autenticado e pode nomear uma sessão inexistente.
+- O log não expira: `card_events` e `card_revisions` são append-only (triggers no
+  SQLite), e `card_events.author` não tem foreign key, então apagar uma sessão não
+  apaga o histórico.
+
+Erros (todos no envelope `{ "error": { "code", "message" } }`):
+
+| `code` | Quando |
+| --- | --- |
+| `INVALID_TITLE` | título vazio depois do `trim` ou com mais de 200 caracteres |
+| `INVALID_STAGE` | estágio fora de `backlog`, `doing`, `review`, `done` |
+| `INVALID_EDIT` | `board.edit` sem `title` nem `ref` |
+| `INVALID_NOTE` | nota vazia ou com mais de 16384 bytes UTF-8 |
+| `INVALID_REF` | ref com mais de 500 caracteres |
+| `SPEC_TOO_LARGE` | spec com mais de 262144 bytes UTF-8 |
+| `CARD_NOT_FOUND` | id que não existe |
+| `CARD_ARCHIVED` | `edit`, `move`, `spec` ou `note` num card arquivado |
+| `CARD_HAS_ACTIVE_SESSIONS` | `archive` com sessão ligada ativa |
+| `REVISION_NOT_FOUND` | `revision` que o card não tem |
+
+O console serve a página `/board` e as rotas `/api/board` e `/api/board/card`,
+que chamam `board.projects`, `board.list` e `board.get` por este protocolo. A
+página é read-only e atualiza a cada 2 s.
+
 ## Console web (`web.ensure`)
 
 O daemon não abre porta HTTP. Ele sobe, logo depois de iniciar, um processo filho

@@ -801,8 +801,8 @@ T23 → T24 → T25 → T26
 
 **Done when**:
 
-- [ ] Every method of the design's protocol table is documented with params, result and error codes
-- [ ] Gate check passes: `npm run build`
+- [x] Every method of the design's protocol table is documented with params, result and error codes
+- [x] Gate check passes: `npm run build`
 
 **Tests**: none
 **Gate**: build
