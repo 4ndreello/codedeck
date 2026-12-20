@@ -26,6 +26,20 @@ export function parentIdFromEnvironment(env: NodeJS.ProcessEnv = process.env): s
   return env.CODEDECK_SESSION_ID || env.CODEDECK_RUN_ID || null;
 }
 
+/** `run --card` takes a positive integer, checked before any request. */
+export function parseCardOption(raw: unknown): number | undefined {
+  if (raw === undefined) return undefined;
+  const value = String(raw).trim();
+  if (!/^\d+$/.test(value)) {
+    throw new Error(`Invalid --card "${String(raw)}": expected a positive integer card id.`);
+  }
+  const cardId = Number(value);
+  if (!Number.isSafeInteger(cardId) || cardId <= 0) {
+    throw new Error(`Invalid --card "${String(raw)}": expected a positive integer card id.`);
+  }
+  return cardId;
+}
+
 export function registerRunCommand(program: Command): void {
   program
     .command("run")
@@ -39,6 +53,7 @@ export function registerRunCommand(program: Command): void {
     .option("--sandbox <mode>", `codex sandbox: ${CODEX_SANDBOXES.join(" | ")} (default: workspace-write)`)
     .option("--dangerously-bypass-approvals-and-sandbox", "codex: bypass sandbox and approvals (sets sandbox to danger-full-access)")
     .option("--name <name>", "human-readable session name (slug for branch)")
+    .option("--card <id>", "board card this session works on (positive integer)")
     .option("--cwd <cwd>", "working directory (default: current directory)")
     .option("--worktree", "create isolated git worktree at ~/.codedeck/worktrees/<hash>/<id>")
     .option("--no-worktree", "do not create worktree, run in current directory")
@@ -57,6 +72,13 @@ Resume with: ${getCliName()} send <id> "continue"
 `)
     .action(async (prompt: string, opts: any) => {
       const cwd = opts.cwd ? path.resolve(opts.cwd) : process.cwd();
+      let cardId: number | undefined;
+      try {
+        cardId = parseCardOption(opts.card);
+      } catch (e) {
+        console.error(e instanceof Error ? e.message : String(e));
+        process.exit(3); // usage error — infra class
+      }
       const sessionName = opts.name ?? slugify(prompt);
       const cfg: CodedeckConfig = loadConfig();
       // A bound role owns both halves. The worker dispatches the role and the
@@ -228,12 +250,18 @@ Resume with: ${getCliName()} send <id> "continue"
         noWorktree: opts.noWorktree ?? (opts.worktree === undefined && cfg.worktree === false ? true : undefined),
         detach: background,
       };
+      if (cardId !== undefined) params.cardId = cardId;
 
       let result: any;
       try {
         result = await client.request("session.create", params);
       } catch (e) {
-        console.error(`Failed to create session: ${e instanceof Error ? e.message : String(e)}`);
+        // The daemon's error code carries the reason (CARD_NOT_FOUND,
+        // CARD_ARCHIVED, ...); without it the line cannot be acted on.
+        const code = e && typeof e === "object" && typeof (e as { code?: unknown }).code === "string"
+          ? ` [${(e as { code: string }).code}]`
+          : "";
+        console.error(`Failed to create session${code}: ${e instanceof Error ? e.message : String(e)}`);
         process.exit(3); // infra: daemon rejected session creation
       }
 

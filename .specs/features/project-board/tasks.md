@@ -610,10 +610,10 @@ T23 → T24 → T25 → T26
 
 **Done when**:
 
-- [ ] `--card 12` sends `cardId: 12`; a non-integer value is rejected before any request
-- [ ] A refused creation prints a line containing the code and exits non-zero
-- [ ] Tests live in `tests/run-card.test.ts` and assert the outcomes the spec states for the requirements above
-- [ ] Gate check passes: `npx vitest run tests/run-card.test.ts`
+- [x] `--card 12` sends `cardId: 12`; a non-integer value is rejected before any request
+- [x] A refused creation prints a line containing the code and exits non-zero
+- [x] Tests live in `tests/run-card.test.ts` and assert the outcomes the spec states for the requirements above
+- [x] Gate check passes: `npx vitest run tests/run-card.test.ts`
 
 **Tests**: unit
 **Gate**: quick
