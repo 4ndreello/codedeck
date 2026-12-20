@@ -866,7 +866,7 @@ describe("Daemon harness tier fallback (TIER-07..TIER-13)", { timeout: 15000 }, 
   // TIER-13 / dedupe: after a restart, a session on tier 2 or 3 reattaches
   // with its rotation namespace. Without it the tier's own log replays as
   // generation 0 and collides with tier 1's keys in the event store.
-  it("reattaches a session on tier 2 with the log generation of its tier", async () => {
+  it.each([1, 2])("reattaches a session at log generation %i", async (generation) => {
     daemon = new Daemon();
 
     const attached: unknown[] = [];
@@ -886,7 +886,7 @@ describe("Daemon harness tier fallback (TIER-07..TIER-13)", { timeout: 15000 }, 
     seam(daemon).registry.register(claudeDriver);
     seam(daemon).registry.register(opencodeDriver);
 
-    const sessionId = "sess-reattach-tier-2";
+    const sessionId = `sess-reattach-tier-${generation + 1}`;
     const logsDir = path.join(codedeckDir, "logs");
     fs.mkdirSync(logsDir, { recursive: true });
     fs.writeFileSync(path.join(logsDir, `${sessionId}.ndjson`), "{\"type\":\"message\"}\n", "utf8");
@@ -900,20 +900,28 @@ describe("Daemon harness tier fallback (TIER-07..TIER-13)", { timeout: 15000 }, 
       logOffset: 0,
       stderrOffset: 0,
     });
+    if (generation === 2) {
+      seam(daemon).events.append(sessionId, {
+        type: "session.fallback", sessionId, timestamp: new Date().toISOString(),
+        from: { harness: "claude", model: "claude-opus-4" },
+        to: { harness: "codex", model: "gpt-5" },
+        reason: "USAGE_LIMIT", tier: 1,
+      } as SessionFallbackEvent);
+    }
     seam(daemon).events.append(sessionId, {
       type: "session.fallback",
       sessionId,
       timestamp: new Date().toISOString(),
-      from: { harness: "claude", model: "claude-opus-4" },
+      from: generation === 2 ? { harness: "codex", model: "gpt-5" } : { harness: "claude", model: "claude-opus-4" },
       to: { harness: "opencode", model: "deepseek-r1" },
       reason: "USAGE_LIMIT",
-      tier: 1,
+      tier: generation,
     } as AgentEvent);
 
     await seam(daemon).recover();
 
     expect(attached).toHaveLength(1);
-    expect(attached[0]).toMatchObject({ sessionId, logGeneration: 1 });
+    expect(attached[0]).toMatchObject({ sessionId, logGeneration: generation });
   });
 
   // TIER-11: while executeFallback owns the session, a second USAGE_LIMIT

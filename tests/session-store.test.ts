@@ -59,6 +59,10 @@ describe("SessionStore restart metadata", () => {
     // A reattached runtime may replay the same raw line; it must be ignored.
     expect(events.append(session.id, event)).toBe(0);
     expect(events.count(session.id)).toBe(1);
+    const nextTierEvent: AgentEvent = { ...event, sourceKey: "t1:log:42:0", content: "next tier" };
+    expect(events.append(session.id, nextTierEvent)).toBe(2);
+    expect(events.append(session.id, nextTierEvent)).toBe(0);
+    expect(events.listAll(session.id)).toEqual([event, nextTierEvent]);
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
