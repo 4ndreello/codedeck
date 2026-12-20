@@ -86,6 +86,9 @@ function withLiveStatus(s: Session): Session {
 
 // Send-queue cap: bytes, matching MAX_SEND_BODY_BYTES on the web route.
 const MAX_SEND_MESSAGE_BYTES = 64 * 1024;
+// session.logs returns the newest events: a long session must show its end
+// (and its terminal frame, which `run` looks for), not its first page.
+const LOGS_TAIL_LIMIT = 1000;
 
 interface LiveTranscriptCursor extends IncrementalTranscriptState {
   byteOffset: number;
@@ -1588,14 +1591,14 @@ class Daemon {
           // For follow, we upgrade to subscribe behavior? But spec says logs --follow streams
           // We'll handle by keeping socket open and streaming
           // Send existing events as result then keep streaming live
-          const all = this.events.list(s.id, 1000);
+          const all = this.events.listTail(s.id, LOGS_TAIL_LIMIT);
           send({ result: { session: s, events: all } });
           // Then subscribe
           this.addSubscriber(s.id, socket);
           // Don't close socket
           return;
         } else {
-          const all = this.events.list(s.id, 1000);
+          const all = this.events.listTail(s.id, LOGS_TAIL_LIMIT);
           send({ result: { session: s, events: all } });
         }
         break;

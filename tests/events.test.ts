@@ -164,6 +164,28 @@ describe("EventStore fallback history queries", () => {
     }
   });
 
+  it("listTail returns the newest events of every type in ascending sequence order", () => {
+    const { events, seed, cleanup } = setup();
+    try {
+      seed("s-tail");
+      for (let i = 1; i <= 8; i++) {
+        events.append(
+          "s-tail",
+          createEvent({ type: "message", sessionId: "s-tail", role: "assistant", content: `msg-${i}` }),
+        );
+      }
+      events.append("s-tail", createEvent({ type: "text.delta", sessionId: "s-tail", delta: "tick" }));
+      events.append("s-tail", createEvent({ type: "session.completed", sessionId: "s-tail", reason: "completed" }));
+
+      const tail = events.listTail("s-tail", 4);
+      expect(tail.map((e) => e.type)).toEqual(["message", "message", "text.delta", "session.completed"]);
+      expect(tail.slice(0, 2).map((e) => (e as any).content)).toEqual(["msg-7", "msg-8"]);
+      expect(events.listTail("s-tail", 100)).toHaveLength(10);
+    } finally {
+      cleanup();
+    }
+  });
+
   it("listByType returns only matching events in ascending sequence order", () => {
     const { events, seed, cleanup } = setup();
     try {
