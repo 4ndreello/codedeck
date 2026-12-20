@@ -125,13 +125,13 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] `classifyFailure` retorna `{ code: "USAGE_LIMIT", blame: "infra", retryable: true }` para amostras reais de codex (`"You've hit your usage limit..."`, `"Usage limit reached"`), antigravity (`"Individual quota reached... Resets in 1h57m10s."`, `"Resets in 36m17s."`) e opencode (`"OpenCode Go weekly usage limit reached..."`)
-- [ ] Nenhum padrão inventado para `claude`, `grok` ou `omp`
-- [ ] `resetsAt` é ISO 8601 calculado a partir de `options.now` quando há `"Resets in ..."`, e omitido quando não há
-- [ ] Texto contendo `STORE_BUSY` e limite de conta retorna `STORE_BUSY`
-- [ ] `exitCodeForOutcome` retorna `3` para `failed` com `USAGE_LIMIT` (`blame: "infra"`)
-- [ ] Testes adicionados em `tests/failure.test.ts` (cobrir todos os ACs acima)
-- [ ] Gate passa: `npx vitest run tests/failure.test.ts && npx tsc --noEmit -p .`
+- [x] `classifyFailure` retorna `{ code: "USAGE_LIMIT", blame: "infra", retryable: true }` para amostras reais de codex (`"You've hit your usage limit..."`, `"Usage limit reached"`), antigravity (`"Individual quota reached... Resets in 1h57m10s."`, `"Resets in 36m17s."`) e opencode (`"OpenCode Go weekly usage limit reached..."`)
+- [x] Nenhum padrão inventado para `claude`, `grok` ou `omp`
+- [x] `resetsAt` é ISO 8601 calculado a partir de `options.now` quando há `"Resets in ..."`, e omitido quando não há
+- [x] Texto contendo `STORE_BUSY` e limite de conta retorna `STORE_BUSY`
+- [x] `exitCodeForOutcome` retorna `3` para `failed` com `USAGE_LIMIT` (`blame: "infra"`)
+- [x] Testes adicionados em `tests/failure.test.ts` (cobrir todos os ACs acima)
+- [x] Gate passa: `npx vitest run tests/failure.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: unit
 **Gate**: full
