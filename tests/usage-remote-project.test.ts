@@ -75,6 +75,8 @@ describe("parseRemoteProject", () => {
     "C:\\src\\repo",
     "https://github.com/repo-only",
     "not a url",
+    "https://user:123/tok@github.com/acme/web.git",
+    "git@github.com:tok@github.com/acme/web.git",
   ])("%j names no project", (url) => {
     expect(parseRemoteProject(url)).toBeNull();
   });

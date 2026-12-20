@@ -42,6 +42,10 @@ export function parseRemoteProject(url: string): string | null {
   if (cleaned.endsWith(".git")) cleaned = trimSlashes(cleaned.slice(0, -".git".length));
   const segments = cleaned.split("/").filter((segment) => segment !== "" && segment !== "~");
   if (segments.length < 2) return null;
+  // No hosting service allows "@" in an owner or repo name. One here means a
+  // malformed URL whose credentials ended up in the path
+  // (https://user:123/tok@host/...), so it names no project.
+  if (segments.some((segment) => segment.includes("@"))) return null;
   return segments.join("/");
 }
 
