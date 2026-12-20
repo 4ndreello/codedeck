@@ -120,6 +120,28 @@ describe("session.create card validation", () => {
 });
 
 describe("session.create card linkage", () => {
+  it("returns the card on the created session", async () => {
+    await addCardViaDaemon();
+
+    const session = await create({ cardId: 1 });
+
+    expect(session.cardId).toBe(1);
+  });
+
+  it("links a child to its parent's card even when that card was archived", async () => {
+    await addCardViaDaemon();
+    const parent = await create({ cardId: 1 });
+    seam(daemon).sessions.setStatus(parent.id, "completed");
+    const archived = await request("board.archive", { cardId: 1, archived: true, author: "human" });
+    expect(archived.error).toBeUndefined();
+
+    const child = await create({ parentId: parent.id });
+
+    expect(seam(daemon).sessions.get(child.id)?.cardId).toBe(1);
+    const linked = seam(daemon).board.log(1).filter((event) => event.type === "session_linked");
+    expect(linked.map((event) => event.data.sessionId)).toEqual([parent.id, child.id]);
+  });
+
   it("stores the card on the session and logs session_linked by system", async () => {
     await addCardViaDaemon();
 

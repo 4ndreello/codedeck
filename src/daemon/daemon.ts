@@ -865,9 +865,12 @@ class Daemon {
           ? undefined
           : Number(p.cardId);
         const cardId = requestedCardId ?? parent?.cardId;
-        if (cardId !== undefined) {
+        // Only a card named with --card is refused. An inherited one is the
+        // parent's own record: a parent resumed on an archived card still
+        // dispatches, and its child is linked and logged like any other.
+        if (requestedCardId !== undefined) {
           try {
-            if (this.board.get(cardId).archived) throw new CardArchivedError(cardId);
+            if (this.board.get(requestedCardId).archived) throw new CardArchivedError(requestedCardId);
           } catch (error) {
             if (error instanceof CodedeckError) {
               send({ error: { code: error.code, message: error.message, details: error.details } });
@@ -954,7 +957,10 @@ class Daemon {
         // backlog -> doing move) is one transaction, written after the row
         // exists and before the driver starts. send() never calls this, so a
         // resumed session adds no event and moves no stage (BOARD-50).
-        if (cardId !== undefined) this.board.linkSession(cardId, sessionId);
+        if (cardId !== undefined) {
+          this.board.linkSession(cardId, sessionId);
+          session.cardId = cardId;
+        }
 
         // Start driver async (don't block response too long)
         send({ result: { session } });
