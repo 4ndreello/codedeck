@@ -200,7 +200,7 @@ O usuário quer declarar uma ordem por role (ex.: claude, depois deepseek via op
 | TIER-02 | P1: Limite de conta reconhecido | Phase 1 (T1-T3, T6-T7) | Done |
 | TIER-03 | P1: Limite de conta reconhecido | Phase 1 (T1) | Done |
 | TIER-04 | P1: Tiers por role no config | Phase 2 (T8, T11) | Pending |
-| TIER-05 | P1: Tiers por role no config | Phase 2 (T8) | Pending |
+| TIER-05 | P1: Tiers por role no config | Phase 2 (T8) | Done |
 | TIER-06 | P1: Tiers por role no config | Phase 2 (T11) | Pending |
 | TIER-07 | P1: Worker desce de tier sozinho | Phase 3 (T13, T21) | Pending |
 | TIER-08 | P1: Worker desce de tier sozinho | Phase 3 (T13, T19-T21) | Pending |

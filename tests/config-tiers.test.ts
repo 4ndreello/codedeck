@@ -1,0 +1,154 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  DEFAULT_COOLDOWN_MINUTES,
+  resolveCooldownMinutes,
+  resolveRoleTiers,
+  type CodedeckConfig,
+} from "../src/config/config.js";
+
+describe("resolveRoleTiers", () => {
+  it("returns primary followed by valid fallbacks in configured order", () => {
+    const config: CodedeckConfig = {
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus",
+          effort: "high",
+          fallbacks: [
+            { harness: "codex", model: "gpt-5", effort: "medium" },
+            { harness: "opencode", model: "deepseek/deepseek-r1" },
+          ],
+        },
+      },
+    };
+
+    expect(resolveRoleTiers("general", config)).toEqual([
+      { harness: "claude", model: "claude-opus", effort: "high" },
+      { harness: "codex", model: "gpt-5", effort: "medium" },
+      { harness: "opencode", model: "deepseek/deepseek-r1" },
+    ]);
+  });
+
+  it("returns an empty array when role is undefined or has no valid primary binding", () => {
+    expect(resolveRoleTiers(undefined, {})).toEqual([]);
+    expect(resolveRoleTiers("reviewer", {})).toEqual([]);
+    expect(
+      resolveRoleTiers("reviewer", {
+        agents: {
+          reviewer: {
+            harness: "unknown" as never,
+            model: "m",
+            fallbacks: [{ harness: "codex", model: "gpt-5" }],
+          },
+        },
+      }),
+    ).toEqual([]);
+    expect(
+      resolveRoleTiers("reviewer", {
+        agents: {
+          reviewer: {
+            harness: "claude",
+            model: "   ",
+            fallbacks: [{ harness: "codex", model: "gpt-5" }],
+          },
+        },
+      }),
+    ).toEqual([]);
+  });
+
+  it("returns only the primary tier when fallbacks is absent or not an array", () => {
+    const absent: CodedeckConfig = {
+      agents: { general: { harness: "claude", model: "opus" } },
+    };
+    const notArray = {
+      agents: {
+        general: {
+          harness: "claude",
+          model: "opus",
+          fallbacks: { harness: "codex", model: "gpt-5" },
+        },
+      },
+    } as unknown as CodedeckConfig;
+
+    expect(resolveRoleTiers("general", absent)).toEqual([{ harness: "claude", model: "opus" }]);
+    expect(resolveRoleTiers("general", notArray)).toEqual([{ harness: "claude", model: "opus" }]);
+  });
+
+  it("skips invalid fallback entries while keeping valid ones and drops invalid effort", () => {
+    const config = {
+      agents: {
+        general: {
+          harness: "claude",
+          model: "opus",
+          fallbacks: [
+            null,
+            "not-an-object",
+            { harness: "unknown", model: "bad-harness" },
+            { harness: "codex", model: "" },
+            { harness: "codex", model: "   " },
+            { harness: "codex", model: 123 },
+            { harness: "codex", model: "gpt-5", effort: "bogus" },
+            { harness: "opencode", model: "deepseek/r1", effort: "low" },
+          ],
+        },
+      },
+    } as unknown as CodedeckConfig;
+
+    expect(resolveRoleTiers("general", config)).toEqual([
+      { harness: "claude", model: "opus" },
+      { harness: "codex", model: "gpt-5" },
+      { harness: "opencode", model: "deepseek/r1", effort: "low" },
+    ]);
+  });
+
+  it("drops duplicate (harness, model) pairs against the primary and earlier fallbacks", () => {
+    const config: CodedeckConfig = {
+      agents: {
+        general: {
+          harness: "claude",
+          model: "opus",
+          fallbacks: [
+            { harness: "claude", model: "opus", effort: "low" },
+            { harness: "codex", model: "gpt-5", effort: "high" },
+            { harness: "codex", model: "gpt-5", effort: "low" },
+            { harness: "claude", model: "sonnet" },
+            { harness: "opencode", model: "gpt-5" },
+          ],
+        },
+      },
+    };
+
+    expect(resolveRoleTiers("general", config)).toEqual([
+      { harness: "claude", model: "opus" },
+      { harness: "codex", model: "gpt-5", effort: "high" },
+      { harness: "claude", model: "sonnet" },
+      { harness: "opencode", model: "gpt-5" },
+    ]);
+  });
+});
+
+describe("resolveCooldownMinutes", () => {
+  it("defaults to 60 minutes when unset", () => {
+    expect(DEFAULT_COOLDOWN_MINUTES).toBe(60);
+    expect(resolveCooldownMinutes()).toBe(60);
+    expect(resolveCooldownMinutes({})).toBe(60);
+    expect(resolveCooldownMinutes({ tiers: {} })).toBe(60);
+  });
+
+  it("returns configured positive finite cooldownMinutes", () => {
+    expect(resolveCooldownMinutes({ tiers: { cooldownMinutes: 15 } })).toBe(15);
+    expect(resolveCooldownMinutes({ tiers: { cooldownMinutes: 0.5 } })).toBe(0.5);
+  });
+
+  it("ignores non-finite, non-positive, and non-numeric values", () => {
+    expect(resolveCooldownMinutes({ tiers: { cooldownMinutes: 0 } })).toBe(60);
+    expect(resolveCooldownMinutes({ tiers: { cooldownMinutes: -10 } })).toBe(60);
+    expect(resolveCooldownMinutes({ tiers: { cooldownMinutes: Number.NaN } })).toBe(60);
+    expect(resolveCooldownMinutes({ tiers: { cooldownMinutes: Number.POSITIVE_INFINITY } })).toBe(60);
+    expect(resolveCooldownMinutes({ tiers: { cooldownMinutes: Number.NEGATIVE_INFINITY } })).toBe(60);
+    expect(
+      resolveCooldownMinutes({ tiers: { cooldownMinutes: "30" as unknown as number } }),
+    ).toBe(60);
+  });
+});

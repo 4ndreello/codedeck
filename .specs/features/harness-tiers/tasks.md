@@ -318,13 +318,13 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] `resolveRoleTiers` retorna `[primary, ...fallbacks]` na ordem do arquivo
-- [ ] Entradas inválidas (harness desconhecido, modelo vazio) são descartadas sem afetar as demais
-- [ ] `fallbacks` ausente ou não-array retorna `[primary]`
-- [ ] Entradas que repetem `(harness, model)` de um tier anterior (incluindo o primário) são descartadas
-- [ ] `resolveCooldownMinutes` retorna `60` por padrão e ignora valores não finitos ou `<= 0`
-- [ ] Novo arquivo `tests/config-tiers.test.ts` cobre todos os casos acima
-- [ ] Gate passa: `npx vitest run tests/config-tiers.test.ts && npx tsc --noEmit -p .`
+- [x] `resolveRoleTiers` retorna `[primary, ...fallbacks]` na ordem do arquivo
+- [x] Entradas inválidas (harness desconhecido, modelo vazio) são descartadas sem afetar as demais
+- [x] `fallbacks` ausente ou não-array retorna `[primary]`
+- [x] Entradas que repetem `(harness, model)` de um tier anterior (incluindo o primário) são descartadas
+- [x] `resolveCooldownMinutes` retorna `60` por padrão e ignora valores não finitos ou `<= 0`
+- [x] Novo arquivo `tests/config-tiers.test.ts` cobre todos os casos acima
+- [x] Gate passa: `npx vitest run tests/config-tiers.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: unit
 **Gate**: full
