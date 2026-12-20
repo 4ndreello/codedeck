@@ -272,7 +272,7 @@ CodeDeck records sessions, but nothing above a session. The unit a human cares a
 | BOARD-24 | P1: Audit log | Design | Implementing |
 | BOARD-30 | P1: Audit log | Design | Implementing |
 | BOARD-46 | P1: Audit log | Design | Implementing |
-| BOARD-22 | P1: Sessions linked to cards | Design | In Tasks |
+| BOARD-22 | P1: Sessions linked to cards | Design | Implementing |
 | BOARD-25 | P1: Sessions linked to cards | Design | Implementing |
 | BOARD-26 | P1: Sessions linked to cards | Design | In Tasks |
 | BOARD-27 | P1: Sessions linked to cards | Design | In Tasks |

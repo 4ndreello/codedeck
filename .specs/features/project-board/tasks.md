@@ -524,11 +524,11 @@ T23 → T24 → T25 → T26
 
 **Done when**:
 
-- [ ] One transaction writes the column and the event
-- [ ] A card in `backlog` moves to `doing` with a `stage_changed` event by `system`; a card in any other stage does not move
-- [ ] A card moved back to `backlog` moves again on the next link
-- [ ] Tests live in `tests/board-store-link.test.ts` and assert the outcomes the spec states for the requirements above
-- [ ] Gate check passes: `npx vitest run tests/board-store-link.test.ts`
+- [x] One transaction writes the column and the event
+- [x] A card in `backlog` moves to `doing` with a `stage_changed` event by `system`; a card in any other stage does not move
+- [x] A card moved back to `backlog` moves again on the next link
+- [x] Tests live in `tests/board-store-link.test.ts` and assert the outcomes the spec states for the requirements above
+- [x] Gate check passes: `npx vitest run tests/board-store-link.test.ts`
 
 **Tests**: unit
 **Gate**: quick

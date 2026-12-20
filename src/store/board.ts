@@ -318,6 +318,26 @@ export class BoardStore {
     });
   }
 
+  // One transaction: the column on the session row, the session_linked event
+  // and the backlog to doing move, all authored by `system` because the
+  // daemon writes them, not a person. No archived check on purpose: the link
+  // is part of the record, and archive is already refused while a session is
+  // active, so the only window left is a session that does not exist yet.
+  linkSession(cardId: number, sessionId: string): Card {
+    return this.withOperation(() => {
+      const card = this.read(cardId);
+      const now = new Date().toISOString();
+      this.db.prepare(`UPDATE sessions SET card_id = ? WHERE id = ?`).run(cardId, sessionId);
+      this.appendEvent(cardId, "session_linked", "system", now, { sessionId });
+      if (card.stage === "backlog") {
+        this.db.prepare(`UPDATE cards SET stage = 'doing', updated_at = ? WHERE id = ?`)
+          .run(now, cardId);
+        this.appendEvent(cardId, "stage_changed", "system", now, { from: "backlog", to: "doing" });
+      }
+      return this.read(cardId);
+    });
+  }
+
   log(cardId: number): CardEvent[] {
     this.read(cardId);
     const rows = this.db.prepare(
