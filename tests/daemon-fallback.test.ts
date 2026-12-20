@@ -1291,7 +1291,7 @@ describe("Daemon harness tier fallback (TIER-07..TIER-13)", { timeout: 15000 }, 
     const res = parseJsonLines(writes)[0];
     expect(res.result.eventCount).toBe(14);
     expect(res.result.events).toHaveLength(10);
-    expect(res.result.fallbacks).toEqual([fb1, fb2]);
+    expect(res.result.fallbacks).toEqual([fb1, fb2].map((e) => ({ ...e, schemaVersion: 1 })));
 
     const plainId = "sess-get-no-fallbacks";
     seed(daemon, plainId, "completed", { agent: "claude", model: "claude-opus-4", cwd: workDir });
