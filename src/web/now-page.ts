@@ -1,4 +1,5 @@
 import { CONSOLE_CLIENT_JS } from "./console-client.js";
+import { NEEDS_PAGE, NEEDS_PAGE_MAX } from "./now-routes.js";
 import { renderHarnessSprite } from "./setup-icons.js";
 import { renderShell, skeletonDetail, skeletonList } from "./shell.js";
 
@@ -9,7 +10,7 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
   var listEl = document.getElementById("now-list");
   var detailEl = document.getElementById("now-detail");
   var subEl = document.getElementById("now-sub");
-  var state = { data: null, selected: null, events: null, busy: {}, notes: {}, drafts: {}, failed: false, shown: "", entered: null, enteredAt: 0 };
+  var state = { data: null, selected: null, events: null, busy: {}, notes: {}, drafts: {}, failed: false, shown: "", entered: null, enteredAt: 0, limit: 0, loadingMore: false };
 
   function needKey(item) { return "need:" + item.id; }
   function runKey(run) { return "run:" + run.runId; }
@@ -48,7 +49,15 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
       var kind = KINDS[item.kind];
       return row(needKey(item), tile(kind.icon, kind.color), item.name || item.id, kind.label + " \\u00b7 " + item.runLabel, ago(item.since, data.generatedAt), marks(item.role, item.agent));
     }))];
-    if (data.more) rows.push(h("p", { class: "empty", text: "+" + data.more + " more" }));
+    // The rest comes a page at a time. The route answers at most
+    // ${NEEDS_PAGE_MAX} items; past that, say where the list stops.
+    if (data.more && (data.limit || 0) >= ${NEEDS_PAGE_MAX}) rows.push(h("p", { class: "empty", "data-cap": "1", text: "Showing the first " + ${NEEDS_PAGE_MAX} + " items, " + data.more + " more not shown." }));
+    else if (data.more) rows.push(h("div", { class: "actions empty" }, [h("button", { class: "btn", type: "button", "data-more": "1", disabled: state.loadingMore, on: { click: function () {
+      state.limit = Math.min((data.limit || ${NEEDS_PAGE}) + ${NEEDS_PAGE}, ${NEEDS_PAGE_MAX});
+      state.loadingMore = true;
+      render();
+      load().then(function () { state.loadingMore = false; render(); });
+    } } }, [h("span", { text: state.loadingMore ? "Loading" : "Show more (" + data.more + ")" })])]));
     return rows;
   }
   function runningRows(data) {
@@ -66,7 +75,7 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     children.push(h("p", { class: "empty", text: "Showing the last 24 hours" }));
     // Rows are replaced only when what they show changed, so a poll does not
     // take the keyboard focus or the hover off the row under the user.
-    var listed = JSON.stringify([data.needsYou, data.more, data.running, state.selected, String(data.generatedAt).slice(0, 16), isFolded("now:needs"), isFolded("now:running")]);
+    var listed = JSON.stringify([data.needsYou, data.more, data.limit, !!state.loadingMore, data.running, state.selected, String(data.generatedAt).slice(0, 16), isFolded("now:needs"), isFolded("now:running")]);
     if (listed !== state.listed) {
       var first = !state.listed;
       state.listed = listed;
@@ -262,7 +271,7 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
   }
 
   function load() {
-    return getJson("/api/now").then(function (data) {
+    return getJson("/api/now" + (state.limit ? "?limit=" + state.limit : "")).then(function (data) {
       state.data = data;
       state.failed = false;
       render();

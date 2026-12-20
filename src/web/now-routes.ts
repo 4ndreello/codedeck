@@ -9,7 +9,9 @@ export type NeedKind = "question" | "failed" | "interrupted" | "review";
 
 /** Order of the kinds in "Needs you": what blocks a worker comes first. */
 export const NEED_ORDER: readonly NeedKind[] = ["question", "failed", "interrupted", "review"];
-export const NEEDS_LIMIT = 50;
+/** Items one page of GET /api/now holds, and the most a page may ask for. */
+export const NEEDS_PAGE = 50;
+export const NEEDS_PAGE_MAX = 1000;
 const DETAIL_LIMIT = 4000;
 const FACT_CONCURRENCY = 8;
 /**
@@ -40,10 +42,13 @@ export interface NeedItem {
 
 export interface NowSnapshot {
   generatedAt: string;
+  /** Every item the loader found; GET /api/now answers one page of them. */
   needsYou: NeedItem[];
-  /** Items beyond NEEDS_LIMIT. */
+  /** Items beyond the page GET /api/now answered; 0 in the loader's snapshot. */
   more: number;
   running: SessionRun[];
+  /** Set by GET /api/now: the page size it answered with. */
+  limit?: number;
 }
 
 export interface SessionFacts {
@@ -150,8 +155,8 @@ export function buildNowSnapshot(
   items.sort((a, b) => NEED_ORDER.indexOf(a.kind) - NEED_ORDER.indexOf(b.kind) || b.since.localeCompare(a.since));
   return {
     generatedAt: now.toISOString(),
-    needsYou: items.slice(0, NEEDS_LIMIT),
-    more: Math.max(0, items.length - NEEDS_LIMIT),
+    needsYou: items,
+    more: 0,
     running: running.filter((run) => run.active > 0),
   };
 }
@@ -261,6 +266,22 @@ export function createNowLoader(dependencies: NowDependencies = {}): NowLoader {
   });
 }
 
+function pageLimit(value: string | null): number {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed >= 1 ? Math.min(parsed, NEEDS_PAGE_MAX) : NEEDS_PAGE;
+}
+
+/** The first `limit` items of a snapshot, counting the rest in `more`. */
+export function pageNowSnapshot(snapshot: NowSnapshot, limit: number = NEEDS_PAGE): NowSnapshot {
+  return {
+    generatedAt: snapshot.generatedAt,
+    needsYou: snapshot.needsYou.slice(0, limit),
+    more: Math.max(0, snapshot.needsYou.length + snapshot.more - limit),
+    running: snapshot.running,
+    limit,
+  };
+}
+
 export function createNowRoutes(load: () => Promise<NowSnapshot> = createNowLoader()): WebRoute[] {
   return [{
     path: "/api/now",
@@ -271,7 +292,8 @@ export function createNowRoutes(load: () => Promise<NowSnapshot> = createNowLoad
         return;
       }
       try {
-        writeJson(response, 200, await load());
+        const limit = pageLimit(new URL(request.url ?? "/", "http://localhost").searchParams.get("limit"));
+        writeJson(response, 200, pageNowSnapshot(await load(), limit));
       } catch (error) {
         writeJson(response, 500, { error: error instanceof Error ? error.message : String(error) });
       }

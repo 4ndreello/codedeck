@@ -160,11 +160,11 @@ describe("now snapshot", () => {
     expect((await load()).needsYou.map((item) => item.id)).toEqual(["q-new", "q-old", "fail-new", "fail-old", "int", "review-new", "review-old"]);
   });
 
-  it("returns the first 50 items and counts the rest", async () => {
+  it("keeps every item, so the sidebar and Runs see past one page", async () => {
     const sessions = Array.from({ length: 51 }, (_, index) => session({ id: `f${index}`, status: "failed" }));
     const snapshot = await loader({ sessions }).load();
-    expect(snapshot.needsYou).toHaveLength(50);
-    expect(snapshot.more).toBe(1);
+    expect(snapshot.needsYou).toHaveLength(51);
+    expect(snapshot.more).toBe(0);
   });
 
   it("leaves out dismissed sessions and completed sessions with nothing to review", async () => {
@@ -325,8 +325,26 @@ describe("GET /api/now", () => {
     const routes = createNowRoutes(loader({ sessions: [session({ id: "f", status: "failed" })] }).load);
     const result = await callRoute(routes, "/api/now");
     expect(result.status).toBe(200);
-    expect(Object.keys(result.json)).toEqual(["generatedAt", "needsYou", "more", "running"]);
+    expect(Object.keys(result.json)).toEqual(["generatedAt", "needsYou", "more", "running", "limit"]);
     expect(result.json.needsYou[0].id).toBe("f");
+  });
+
+  it("answers the first 50 items and counts the rest", async () => {
+    const sessions = Array.from({ length: 51 }, (_, index) => session({ id: `f${index}`, status: "failed" }));
+    const result = await callRoute(createNowRoutes(loader({ sessions }).load), "/api/now");
+    expect(result.json.needsYou).toHaveLength(50);
+    expect(result.json.more).toBe(1);
+    expect(result.json.limit).toBe(50);
+  });
+
+  it("answers a longer page on limit and caps it at 1000", async () => {
+    const sessions = Array.from({ length: 120 }, (_, index) => session({ id: `f${index}`, status: "failed" }));
+    const routes = createNowRoutes(loader({ sessions }).load);
+    const longer = await callRoute(routes, "/api/now?limit=100");
+    expect(longer.json.needsYou).toHaveLength(100);
+    expect(longer.json.more).toBe(20);
+    expect((await callRoute(routes, "/api/now?limit=5000")).json.limit).toBe(1000);
+    for (const bad of ["0", "-3", "abc", "1.5"]) expect((await callRoute(routes, `/api/now?limit=${bad}`)).json.limit).toBe(50);
   });
 
   it("answers 500 with the error when sessions cannot be listed", async () => {
