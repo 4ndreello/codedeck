@@ -121,9 +121,8 @@ Erros (todos no envelope `{ "error": { "code", "message" } }`):
 | `REVISION_NOT_FOUND` | `revision` que o card não tem |
 | `INVALID_REQUEST` | `author` vazio em qualquer escrita, ou `project` vazio em `board.add`/`board.list` |
 
-O console serve a página `/board` e as rotas `/api/board` e `/api/board/card`,
-que chamam `board.projects`, `board.list` e `board.get` por este protocolo. A
-página é read-only e atualiza a cada 2 s.
+O board não tem página no console: ele é lido por `codedeck board` e pelos
+métodos `board.*` deste protocolo.
 
 ## Console web (`web.ensure`)
 

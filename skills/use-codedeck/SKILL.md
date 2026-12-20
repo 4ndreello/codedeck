@@ -43,7 +43,7 @@ The board is where a unit of work lives: its spec, its stage, its linked session
 4. **Tell the worker to read `codedeck board show <id>`.** The briefing names the card instead of pasting the spec, so the worker reads the current text and its worktree stays clean.
 5. **Move it to `review` or `done` after verifying the diff.** `codedeck diff <id> --stat` first, then `codedeck board move <card-id> review`. A card whose linked session failed shows in the Needs attention column until you resume the session or move the card.
 
-Writes go through the CLI. The console page at `/board` is read-only, like Sessions. `codedeck board note <id> "<text>"` records what happened without moving the card; `codedeck board log <id>` is the audit trail.
+Reads and writes go through the CLI; the console has no board page. `codedeck board note <id> "<text>"` records what happened without moving the card; `codedeck board log <id>` is the audit trail.
 
 ## Run in the background, wait without blocking
 
