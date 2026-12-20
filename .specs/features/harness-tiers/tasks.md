@@ -375,9 +375,9 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] `collectSelections` mantém `fallbacks` pré-existentes ao substituir harness/modelo de uma role
-- [ ] Caso adicionado em `tests/setup-wizard.test.ts`
-- [ ] Gate passa: `npx vitest run tests/setup-wizard.test.ts && npx tsc --noEmit -p .`
+- [x] `collectSelections` mantém `fallbacks` pré-existentes ao substituir harness/modelo de uma role
+- [x] Caso adicionado em `tests/setup-wizard.test.ts`
+- [x] Gate passa: `npx vitest run tests/setup-wizard.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: unit
 **Gate**: full

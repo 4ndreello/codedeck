@@ -215,7 +215,7 @@ O usuário quer declarar uma ordem por role (ex.: claude, depois deepseek via op
 | TIER-17 | P2: Caminho dos tiers visível | Phase 5 (T26-T28) | Pending |
 | TIER-18 | P2: Caminho dos tiers visível | Phase 5 (T26, T30-T32) | Pending |
 | TIER-19 | P2: Editar tiers no Setup | Phase 6 (T33-T34) | Pending |
-| TIER-20 | P2: Editar tiers no Setup | Phase 2 (T9-T10) | Pending |
+| TIER-20 | P2: Editar tiers no Setup | Phase 2 (T9-T10) | Done |
 
 **Coverage:** 20 total, 20 mapped to tasks, 0 unmapped
 
