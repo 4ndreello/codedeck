@@ -100,6 +100,19 @@ describe("board add with a spec", () => {
     );
   });
 
+  it("sends an empty initial spec from --spec-file", async () => {
+    request.mockResolvedValue({ card: { ...card, revision: 1 } });
+
+    await runProgram(["add", "Login flow", "--spec-file", writeSpecFile("empty.md", "")]);
+
+    expect(request).toHaveBeenCalledWith("board.add", {
+      project: `resolved:${process.cwd()}`,
+      title: "Login flow",
+      spec: "",
+      author: "human",
+    });
+  });
+
   it("creates the card and revision 1 from stdin with --spec -", async () => {
     stdinText.value = "from stdin";
     request.mockResolvedValue({ card: { ...card, revision: 1 } });

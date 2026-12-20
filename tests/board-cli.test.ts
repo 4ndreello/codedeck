@@ -182,6 +182,18 @@ describe("board edit and move", () => {
     expect(logs).toEqual(["Edited card #7: New title"]);
   });
 
+  it("sends only the supplied edit field, including an empty ref", async () => {
+    request.mockResolvedValue({ card });
+
+    await runProgram(["edit", "7", "--title", "X"]);
+    await runProgram(["edit", "7", "--ref", ""]);
+
+    expect(request.mock.calls).toStrictEqual([
+      ["board.edit", { cardId: 7, title: "X", author: "human" }],
+      ["board.edit", { cardId: 7, ref: "", author: "human" }],
+    ]);
+  });
+
   it("moves a card to the given stage", async () => {
     request.mockResolvedValue({ card: { ...card, stage: "review", column: "review" } });
 
