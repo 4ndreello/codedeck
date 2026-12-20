@@ -568,18 +568,26 @@ export class SessionStore {
       })),
     ];
 
-    for (const row of usageRows) {
+    const projects = usageRows.map((row) => normalizeProjectName(row, projectAliases, remoteProjects));
+    // A filter that is some row's project name is a bucket key (the Usage
+    // page filters by the key it shows, and an "owner/repo" or alias name need
+    // not occur in any path): match it exactly, so "acme/web" leaves out
+    // "acme/web-admin". Any other filter, such as an old basename bookmark,
+    // still matches paths and project names as a substring.
+    const exactProjectFilter = Boolean(repoFilter)
+      && projects.some((project) => project.toLowerCase() === repoFilter);
+
+    for (const [index, row] of usageRows.entries()) {
       if (runIdFilter && row.runId !== runIdFilter) continue;
       if (agentFilter && row.agent !== agentFilter) continue;
       if (modelFilter && (!row.model || !row.model.toLowerCase().includes(modelFilter))) continue;
-      const project = normalizeProjectName(row, projectAliases, remoteProjects);
-      // The project name counts too: the Usage page filters by a bucket's key,
-      // and an "owner/repo" or alias name need not occur in any path.
-      if (
-        repoFilter
-        && !row.repoSearch.toLowerCase().includes(repoFilter)
-        && !project.toLowerCase().includes(repoFilter)
-      ) continue;
+      const project = projects[index];
+      if (repoFilter) {
+        const matches = exactProjectFilter
+          ? project.toLowerCase() === repoFilter
+          : row.repoSearch.toLowerCase().includes(repoFilter) || project.toLowerCase().includes(repoFilter);
+        if (!matches) continue;
+      }
 
       const { inputTokens, outputTokens, cachedTokens } = row;
       const totalTokens = totalTokensFor(row.agent, { inputTokens, outputTokens, cachedTokens });

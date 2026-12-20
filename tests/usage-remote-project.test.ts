@@ -214,6 +214,22 @@ describe("remote project grouping on real repositories", () => {
     expect(result.totals.sessionCount).toBe(1);
     expect(result.byRepository.map((bucket) => bucket.key)).toEqual(["acme/widgets"]);
   });
+
+  it("matches a filter that names a project exactly, and others as a substring", () => {
+    store.create(session("web", { repository: "/src/web", cwd: "/src/web" }));
+    store.create(session("admin", { repository: "/src/web-admin", cwd: "/src/web-admin" }));
+    store.create(session("site", { cwd: "/src/website" }));
+    const remoteProjects = new Map([["/src/web", "acme/web"], ["/src/web-admin", "acme/web-admin"]]);
+    const keys = (repository: string) =>
+      store.queryUsage({ period: "all", repository }, { remoteProjects }).byRepository.map((bucket) => bucket.key).sort();
+
+    expect(keys("acme/web")).toEqual(["acme/web"]);
+    expect(keys("ACME/Web-Admin")).toEqual(["acme/web-admin"]);
+    expect(keys("website")).toEqual(["website"]);
+    // Not a project name: an old basename bookmark still finds every path holding it.
+    expect(keys("web")).toEqual(["acme/web", "acme/web-admin", "website"]);
+    expect(keys("acme/")).toEqual(["acme/web", "acme/web-admin"]);
+  });
 });
 
 describe("RemoteProjectResolver", () => {
