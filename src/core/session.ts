@@ -85,6 +85,9 @@ export interface Session {
   // session.send while busy (last-wins), cleared on dispatch/stop/release.
   pendingMessage?: string | null;
   pendingAt?: string | null;
+  // When the user cleared this session from the console's "Needs you" list.
+  // Cleared when a new turn starts.
+  dismissedAt?: string | null;
   // Byte offsets into the session's log files (see drivers/tailer.ts) after
   // the last fully persisted line, so a reattaching daemon does not replay
   // events already in the store.

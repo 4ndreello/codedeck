@@ -73,6 +73,12 @@ export function registerShowCommand(program: Command): void {
       }
       console.log(``);
       console.log(`Events        ${result.eventCount ?? (result.events?.length ?? 0)}`);
+      if (result.fallbacks?.length) {
+        console.log(`\nTiers:`);
+        for (const fb of result.fallbacks) {
+          console.log(`  ${fb.tier}. ${fb.from.harness}/${fb.from.model} -> ${fb.to.harness}/${fb.to.model} (${fb.reason})`);
+        }
+      }
       if (result.events?.length) {
         console.log(`\nRecent events:`);
         for (const ev of result.events.slice(-10)) {

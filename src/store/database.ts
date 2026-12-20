@@ -66,6 +66,7 @@ export class Database {
         last_event TEXT,
         pending_message TEXT,
         pending_at TEXT,
+        dismissed_at TEXT,
         effort TEXT,
         fast INTEGER NOT NULL DEFAULT 0,
         sandbox TEXT,
@@ -170,6 +171,12 @@ export class Database {
         data TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_card_events_card ON card_events(card_id, id);
+      CREATE TABLE IF NOT EXISTS harness_cooldowns (
+        harness TEXT PRIMARY KEY,
+        until TEXT NOT NULL,
+        reason TEXT,
+        updated_at TEXT NOT NULL
+      );
 
       CREATE INDEX IF NOT EXISTS idx_events_session_seq ON events(session_id, sequence);
       CREATE INDEX IF NOT EXISTS idx_sessions_status ON sessions(status);
@@ -202,6 +209,7 @@ export class Database {
       ["origin", "TEXT"],
       ["pending_message", "TEXT"],
       ["pending_at", "TEXT"],
+      ["dismissed_at", "TEXT"],
       ["parent_id", "TEXT"],
       ["role", "TEXT"],
       ["card_id", "INTEGER"],

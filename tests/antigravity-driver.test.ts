@@ -498,6 +498,67 @@ describe("parseAntigravityLine", () => {
     expect(failedEv.failure).toBeDefined();
   });
 
+  it("classifies the real usage-limit fixture with resetsAt derived from the event timestamp", () => {
+    const fixture = fs.readFileSync(
+      path.join(process.cwd(), "tests/fixtures/antigravity/usage-limit.jsonl"),
+      "utf8",
+    );
+    const events = fixture
+      .trim()
+      .split("\n")
+      .flatMap((line) => parse(line));
+    const failed = events.filter((e) => e.type === "session.failed") as any[];
+    expect(failed).toHaveLength(1);
+    expect(failed[0].timestamp).toBe("2026-12-19T10:00:00.000Z");
+    expect(failed[0].failure).toMatchObject({
+      code: "USAGE_LIMIT",
+      blame: "infra",
+      retryable: true,
+      resetsAt: "2026-12-19T11:57:10.000Z",
+    });
+  });
+
+  it("passes event timestamp to classifyFailure on generic error and empty result paths", () => {
+    const generic = parse(
+      JSON.stringify({
+        timestamp: "2026-12-19T12:00:00.000Z",
+        error: "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 36m17s.",
+      }),
+    );
+    expect(generic).toHaveLength(1);
+    expect((generic[0] as any).failure).toMatchObject({
+      code: "USAGE_LIMIT",
+      blame: "infra",
+      retryable: true,
+      resetsAt: "2026-12-19T12:36:17.000Z",
+    });
+
+    const empty = parse(
+      JSON.stringify({
+        event: "result",
+        timestamp: "2026-12-19T12:00:00.000Z",
+        result: { status: "SUCCESS", response: "" },
+      }),
+    );
+    expect(empty).toHaveLength(1);
+    expect(empty[0].timestamp).toBe("2026-12-19T12:00:00.000Z");
+    expect((empty[0] as any).failure).toMatchObject({
+      code: "UNKNOWN",
+      blame: "harness",
+      retryable: true,
+    });
+  });
+
+  it("does not emit session.failed when assistant output mentions individual quota reached", () => {
+    const streamParser = createAntigravityParser();
+    const text = "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h57m10s.";
+    const deltaEvents = streamParser(deltaLine(text), S);
+    const resultEvents = streamParser(resultLine(text), S);
+    const all = [...deltaEvents, ...resultEvents];
+    expect(all.some((e) => e.type === "session.failed")).toBe(false);
+    expect(all.map((e) => e.type)).toEqual(["text.delta", "message", "session.completed"]);
+  });
+
   it("returns empty array for invalid JSON or unrecognized event", () => {
     expect(parse("")).toEqual([]);
     expect(parse("random non json text")).toEqual([]);

@@ -235,6 +235,7 @@ Resume with: ${getCliName()} send <id> "continue"
       // configured binding and defaults.
       const params: any = {
         prompt: rolePrompt,
+        rawPrompt: prompt,
         runId: runIdFromEnvironment(),
         parentId: parentIdFromEnvironment(),
         role: parseRole(opts.role),
@@ -265,6 +266,14 @@ Resume with: ${getCliName()} send <id> "continue"
         process.exit(3); // infra: daemon rejected session creation
       }
 
+      if (Array.isArray(result.skippedTiers)) {
+        for (const skipped of result.skippedTiers) {
+          console.error(
+            `Skipped ${skipped.harness}${skipped.model ? ` / ${skipped.model}` : ""} (cooldown until ${skipped.until}).`,
+          );
+        }
+      }
+
       const session = result.session;
       const displayId = shortSessionId(session.id);
       if (opts.json) {
@@ -292,8 +301,10 @@ Resume with: ${getCliName()} send <id> "continue"
 
       let followDone = false;
       let outcome: { status: string; failure?: FailureInfo } | null = null;
+      let settlePromise: Promise<boolean> | null = null;
+      let unsubscribe = () => {};
 
-      const onEvent = (ev: AgentEvent) => {
+      const renderEvent = (ev: AgentEvent) => {
         if (opts.json) {
           console.log(JSON.stringify(ev));
         } else if (ev.type === "message") {
@@ -313,41 +324,72 @@ Resume with: ${getCliName()} send <id> "continue"
           console.log(`\n! Error: ${ev.error}`);
         }
         if (ev.type === "session.completed") {
-          followDone = true;
           outcome = { status: "completed" };
         } else if (ev.type === "session.failed") {
-          followDone = true;
           outcome = { status: "failed", failure: ev.failure };
         }
       };
 
-      // Single authoritative exit path: the daemon persists status+failure
-      // BEFORE broadcasting the terminal event, so the store always knows the
-      // final state — even when the event stream died without one.
-      const finishFromStore = async () => {
-        try {
-          const info = await client.request<{ session: Session }>("session.get", { id: session.id });
-          process.exit(exitCodeForOutcome({ status: info.session.status, failure: info.session.failure }));
-        } catch {
-          // Stream AND store both lost: cannot confirm success, report failed.
-          process.exit(exitCodeForOutcome(outcome ?? { status: "failed" }));
+      // A terminal frame is only the end of the follow when the store says the
+      // session is over. The daemon persists the intermediate USAGE_LIMIT
+      // failure while the row stays working and the next tier starts; exiting
+      // on that frame would drop a fallback that is still running.
+      const finishIfTerminal = (): Promise<boolean> => {
+        if (followDone) return Promise.resolve(true);
+        if (!settlePromise) {
+          settlePromise = (async () => {
+            try {
+              const info = await client.request<{ session: Session }>("session.get", { id: session.id });
+              if (!isTerminalStatus(info.session.status)) return false;
+              followDone = true;
+              unsubscribe();
+              process.exit(exitCodeForOutcome({ status: info.session.status, failure: info.session.failure }));
+              return true;
+            } catch {
+              // Store AND stream both lost: the terminal frame is all we have.
+              followDone = true;
+              unsubscribe();
+              process.exit(exitCodeForOutcome(outcome ?? { status: "failed" }));
+              return true;
+            } finally {
+              settlePromise = null;
+            }
+          })();
+        }
+        return settlePromise;
+      };
+
+      const onEvent = (ev: AgentEvent) => {
+        renderEvent(ev);
+        if (ev.type === "session.completed" || ev.type === "session.failed") {
+          void finishIfTerminal();
         }
       };
 
-      const unsubscribe = client.subscribe(session.id, onEvent, () => {
+      unsubscribe = client.subscribe(session.id, onEvent, () => {
         if (!followDone && !opts.json) console.log(`\n— log stream ended —`);
-        void finishFromStore();
+        void finishIfTerminal();
       }, (err) => {
         console.error(`Subscribe error: ${err.message}`);
       });
 
-      // Also fetch initial logs that may have been missed before subscribe
+      // Also fetch initial logs that may have been missed before subscribe.
+      // The reply carries the row the events were read with: a replayed
+      // USAGE_LIMIT failure is intermediate when that row is still active.
       try {
-        const logs = await client.request<{ events?: AgentEvent[] }>("session.logs", { id: session.id });
-        for (const ev of logs.events || []) onEvent(ev);
-        if (followDone) {
-          unsubscribe();
-          await finishFromStore();
+        const logs = await client.request<{ session?: Session; events?: AgentEvent[] }>("session.logs", { id: session.id });
+        const replayed = logs.events || [];
+        for (const ev of replayed) renderEvent(ev);
+        const sawTerminal = replayed.some((ev) => ev.type === "session.completed" || ev.type === "session.failed");
+        if (sawTerminal) {
+          if (logs.session && isTerminalStatus(logs.session.status)) {
+            followDone = true;
+            unsubscribe();
+            process.exit(exitCodeForOutcome({ status: logs.session.status, failure: logs.session.failure }));
+          } else if (logs.session === undefined) {
+            await finishIfTerminal();
+          }
+          // A non-terminal row means the daemon is switching tiers: keep following.
         }
       } catch {}
 

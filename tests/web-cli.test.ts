@@ -155,32 +155,80 @@ describe("ui CLI command", () => {
 });
 
 describe("ui route table", () => {
-  it("serves its registered home, review, setup, and usage pages", async () => {
+  it("opens on Now and serves Runs, Review, Setup and Usage inside the shell", async () => {
     const started = await startEphemeralServer({ routes: createUiRoutes(), initialPath: "/", open: false, log: vi.fn() });
+    const get = sessionFetch(started);
+    const current = (html: string) => [...html.matchAll(/<a href="([^"]+)" aria-current="page"/g)].map((match) => match[1]);
 
-    const rootResponse = await sessionFetch(started)(`${started.baseUrl}/`);
+    const rootResponse = await get(`${started.baseUrl}/`);
     const rootHtml = await rootResponse.text();
     expect(rootResponse.status).toBe(200);
-    expect(rootHtml).not.toContain('href="/"');
-    expect(rootHtml).toContain('href="/review"');
-    expect(rootHtml).toContain('href="/setup"');
-    expect(rootHtml).toContain('href="/usage"');
+    expect(current(rootHtml)).toEqual(["/"]);
+    for (const path of ["/runs", "/review", "/usage", "/setup"]) expect(rootHtml).toContain(`<a href="${path}">`);
+    expect(rootHtml).toContain("/api/now");
 
-    const reviewResponse = await sessionFetch(started)(`${started.baseUrl}/review`);
+    const runsResponse = await get(`${started.baseUrl}/runs?run=A&session=B`);
+    expect(runsResponse.status).toBe(200);
+    expect(current(await runsResponse.text())).toEqual(["/runs"]);
+
+    const reviewResponse = await get(`${started.baseUrl}/review`);
     expect(reviewResponse.status).toBe(200);
     expect(reviewResponse.headers.get("content-security-policy")).toBe("frame-ancestors 'none'");
-    expect(await reviewResponse.text()).toContain("Review local");
+    const reviewHtml = await reviewResponse.text();
+    expect(reviewHtml).toContain("Review changes");
+    expect(current(reviewHtml)).toEqual(["/review"]);
 
-    const setupResponse = await sessionFetch(started)(`${started.baseUrl}/setup`);
-    const setupHtml = await setupResponse.text();
-    const usageResponse = await sessionFetch(started)(`${started.baseUrl}/usage`);
-    const setupNav = setupHtml.split('<nav aria-label="Main navigation">')[1]?.split("</nav>")[0] ?? "";
+    const setupResponse = await get(`${started.baseUrl}/setup`);
     expect(setupResponse.status).toBe(200);
-    expect(setupNav).toContain('href="/">Home</a>');
-    expect(setupNav).toContain('href="/review">Review</a>');
-    expect(setupNav).toContain('href="/setup" aria-current="page" class="active">Setup</a>');
-    expect(setupNav).toContain('href="/usage">Usage</a>');
+    expect(current(await setupResponse.text())).toEqual(["/setup"]);
+    const usageResponse = await get(`${started.baseUrl}/usage`);
     expect(usageResponse.status).toBe(200);
+    expect(current(await usageResponse.text())).toEqual(["/usage"]);
+  });
+
+  it("sends the old Sessions address to Runs", async () => {
+    const started = await startEphemeralServer({ routes: createUiRoutes(), initialPath: "/", open: false, log: vi.fn() });
+    const response = await sessionFetch(started)(`${started.baseUrl}/sessions`, { redirect: "manual" });
+    expect(response.status).toBe(303);
+    expect(response.headers.get("location")).toBe("/runs");
+  });
+
+  it("registers the five pages and the routes the pages call", () => {
+    const routes = createUiRoutes();
+    const paths = (kind: string) => routes.filter((route) => route.kind === kind).map((route) => route.path).sort();
+    expect(paths("page")).toEqual(["/", "/review", "/runs", "/sessions", "/setup", "/usage"]);
+    expect(paths("api")).toEqual(expect.arrayContaining([
+      "/api/now", "/api/shell", "/api/sessions", "/api/sessions/events",
+      "/api/sessions/send", "/api/sessions/stop", "/api/sessions/dismiss",
+    ]));
+    expect(paths("asset")).toEqual([
+      "/assets/fonts/inter.woff2", "/assets/fonts/jetbrains-mono-400.woff2", "/assets/fonts/jetbrains-mono-500.woff2",
+    ]);
+    expect(new Set(routes.map((route) => route.path)).size).toBe(routes.length);
+  });
+
+  it("feeds the sidebar counts and the worker needs from one Now snapshot", async () => {
+    const listSessions = vi.fn(async () => [{
+      id: "w1", agent: "claude", status: "failed", cwd: "/repo", runId: "A",
+      createdAt: new Date("2026-12-19T10:00:00.000Z"), updatedAt: new Date("2026-12-19T10:05:00.000Z"),
+    }]);
+    const started = await startEphemeralServer({
+      routes: createUiRoutes({
+        sessions: { listSessions: listSessions as never, recentEvents: async () => [] },
+        now: { sessionDiff: async () => ({ files: [] }) },
+        shell: { detectHarnesses: async () => 4 },
+      }),
+      initialPath: "/", open: false, log: vi.fn(),
+    });
+    const get = sessionFetch(started);
+    // The first answer does not wait for the harness detection.
+    await (await get(`${started.baseUrl}/api/shell`)).json();
+    const shell = await (await get(`${started.baseUrl}/api/shell`)).json();
+    expect(shell).toEqual({ needsYou: 1, runningRuns: 0, harnesses: { detected: 4, total: 6 } });
+    const now = await (await get(`${started.baseUrl}/api/now`)).json();
+    expect(now.needsYou.map((item: { id: string; kind: string }) => [item.id, item.kind])).toEqual([["w1", "failed"]]);
+    const sessions = await (await get(`${started.baseUrl}/api/sessions?all=1`)).json();
+    expect(sessions.runs[0].roots[0]).toMatchObject({ id: "w1", need: "failed" });
   });
 
   it("serves setup state, catalog, actions, and usage query routes", async () => {

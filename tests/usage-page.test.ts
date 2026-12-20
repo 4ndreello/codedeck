@@ -339,7 +339,7 @@ describe("usage page behavior", () => {
   });
 
   it("injects executable behavior functions into the standalone page", async () => {
-    const script = USAGE_PAGE.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+    const script = [...USAGE_PAGE.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)?.[1];
     if (!script) throw new Error("usage page inline script is missing");
 
     const document = { getElementById: () => null };
@@ -384,7 +384,8 @@ describe("usage page behavior", () => {
     expect(html.match(/data-range(?=\s)/g)).toHaveLength(1);
     expect(html.match(/data-live(?=\s)/g)).toHaveLength(1);
     expect(html).not.toContain('data-action="refresh"');
-    expect(html).toContain('aria-current="page" class="active">Usage</a>');
+    expect([...html.matchAll(/<a href="([^"]+)" aria-current="page">/g)].map((match) => match[1])).toEqual(["/usage"]);
+    expect(html).not.toContain('class="topbar"');
     expect(html).toContain('<h1>Usage</h1>');
     expect(html).toContain('class="usage-actions"');
     expect(html).toContain('data-copy>Copy link</button>');
@@ -413,7 +414,7 @@ describe("usage page behavior", () => {
       setInterval = function() { if (this !== globalThis) throw new TypeError("Illegal invocation"); return 19; };
       clearInterval = function(handle) { if (this !== globalThis || handle !== 19) throw new TypeError("Illegal invocation"); };
     `, context);
-    const script = USAGE_PAGE.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+    const script = [...USAGE_PAGE.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)?.[1];
     if (!script) throw new Error("usage page inline script is missing");
     vm.runInContext(script, context);
     await vm.runInContext("usageEnvironment.fetch('/api/usage').then(() => { const timer=usageEnvironment.setInterval(() => {},20); usageEnvironment.clearInterval(timer); })", context);
@@ -631,5 +632,14 @@ describe("hourly chart", () => {
     expect(svg.match(/class="day-divider"/g)).toHaveLength(2);
     expect(svg).toContain("chart-partial");
     expect(svg).toContain(">6h<");
+  });
+});
+
+describe("usage page in the console shell", () => {
+  it("declares no color of its own and no top bar", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("../src/web/usage-page.ts", import.meta.url), "utf8");
+    expect(source.match(/#[0-9a-fA-F]{3,8}\b|rgba?\(/g)).toBeNull();
+    expect(source).not.toContain("renderTopBar");
   });
 });

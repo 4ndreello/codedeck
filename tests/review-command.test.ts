@@ -83,8 +83,8 @@ describe("review route table", () => {
       const alias = await sessionFetch(started)(`${started.baseUrl}/review`);
       expect(root.status).toBe(200);
       expect(alias.status).toBe(200);
-      expect(await root.text()).toContain("Review local");
-      expect(await alias.text()).toContain("Review local");
+      expect(await root.text()).toContain("Review changes");
+      expect(await alias.text()).toContain("Review changes");
 
       const repo = encodeURIComponent(process.cwd());
       const api = await sessionFetch(started)(`${started.baseUrl}/api/review?file=src/web/server.ts&repo=${repo}`);

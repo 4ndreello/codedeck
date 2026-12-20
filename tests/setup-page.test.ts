@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { REASONING_EFFORTS } from "../src/core/driver.js";
@@ -5,10 +6,12 @@ import { ROLES, type Role } from "../src/core/roles.js";
 import { AGENT_IDS } from "../src/core/session.js";
 import type { BatchModelsResult } from "../src/core/models.js";
 import { ORCHESTRATOR_PRESETS } from "../src/config/orchestrator-mode.js";
-import type { RoleBinding } from "../src/config/config.js";
+import type { CodedeckConfig, RoleBinding } from "../src/config/config.js";
+import { buildSetupState } from "../src/web/setup-routes.js";
 import {
   buildSetupSelection,
   createSetupPageController,
+  findDuplicateTierRows,
   SETUP_PAGE,
   SETUP_POLICY_AXES,
   SETUP_ROLE_ORDER,
@@ -151,6 +154,12 @@ function makeController(overrides: Partial<SetupPageControllerOptions> = {}, han
   return { controller, posts, ...fake };
 }
 
+async function startedController(...args: Parameters<typeof makeController>) {
+  const fixture = makeController(...args);
+  await fixture.controller.start();
+  return fixture;
+}
+
 function dryRunEnvelope(overrides: Record<string, unknown> = {}) {
   return {
     proposta: { agents: { ...STATE.bindings, reviewer: { harness: "claude", model: "claude-sonnet-5", effort: "low" } }, orchestrator: STATE.orchestrator, defaultSandbox: "workspace-write", autocompact: { enabled: false } },
@@ -197,19 +206,29 @@ describe("setup page markup", () => {
     expect(SETUP_PAGE).not.toContain("confirm(");
   });
 
-  it("keeps the standalone topbar pointing at setup only", () => {
+  it("renders inside the console shell with Setup marked current", () => {
     expect(SETUP_PAGE).toContain('href="data:image/svg+xml,');
-    expect(SETUP_PAGE).toContain('aria-current="page" class="active">Setup</a>');
-    expect(SETUP_PAGE).toContain('href="/setup" aria-label="CodeDeck home"');
-    expect(SETUP_PAGE).not.toContain('href="/review"');
-    expect(SETUP_PAGE).not.toContain('href="/usage"');
+    expect([...SETUP_PAGE.matchAll(/<a href="([^"]+)" aria-current="page">/g)].map((match) => match[1])).toEqual(["/setup"]);
+    for (const path of ["/", "/runs", "/review", "/usage"]) expect(SETUP_PAGE).toContain(`<a href="${path}">`);
+    expect(SETUP_PAGE).not.toContain('class="topbar"');
+    expect(SETUP_PAGE.match(/<main\b/g)).toHaveLength(1);
+  });
+
+  it("declares no color of its own and no top bar", () => {
+    const source = readFileSync(new URL("../src/web/setup-page.ts", import.meta.url), "utf8");
+    expect(source.match(/#[0-9a-fA-F]{3,8}\b|rgba?\(/g)).toBeNull();
+    expect(source).not.toContain("renderTopBar");
+  });
+
+  it("keeps its type size off the shared sidebar", () => {
+    expect(SETUP_PAGE).not.toMatch(/[}\n]body\{font-size/);
+    expect(SETUP_PAGE).toContain(".setup-root{font-size:13px");
   });
 });
 
 describe("setup page controller", () => {
   it("renders the saved bindings, policy, and runtime settings after start", async () => {
-    const { controller, el } = makeController();
-    await controller.start();
+    const { controller, el } = await startedController();
 
     expect(el("setup-config-path").textContent).toBe(STATE.config!.path);
     expect(el("catalog-status").textContent).toBe("Catalog updated 5 min ago");
@@ -262,8 +281,7 @@ describe("setup page controller", () => {
   });
 
   it("tracks role edits in the draft and sends only changed roles", async () => {
-    const { controller, el } = makeController();
-    await controller.start();
+    const { controller, el } = await startedController();
 
     controller.setEffort("reviewer", "low");
     expect(controller.changeNames()).toEqual(["Reviewer"]);
@@ -313,8 +331,7 @@ describe("setup page controller", () => {
   });
 
   it("maps presets, custom picks, and parallelism to the orchestrator selection", async () => {
-    const { controller, el } = makeController();
-    await controller.start();
+    const { controller, el } = await startedController();
 
     controller.choosePreset("explorer");
     expect(el("policy-table").className).toBe("cmp col-2");
@@ -341,8 +358,7 @@ describe("setup page controller", () => {
   });
 
   it("sends sandbox and autocompact only when they change", async () => {
-    const { controller, el } = makeController();
-    await controller.start();
+    const { controller, el } = await startedController();
 
     controller.setSandbox("workspace-write");
     controller.setAutocompact(false);
@@ -358,8 +374,7 @@ describe("setup page controller", () => {
   });
 
   it("filters the picker, offers a typed off-catalog entry, and picks with the keyboard", async () => {
-    const { controller, el } = makeController();
-    await controller.start();
+    const { controller, el } = await startedController();
 
     controller.openPicker("general");
     expect(el("setup-picker").className).toBe("picker open");
@@ -395,8 +410,7 @@ describe("setup page controller", () => {
         bindings: [{ role: "reviewer", harness: "claude", model: "claude-sonnet-5", status: "accepted", message: "" }],
       },
     });
-    const { controller, el, posts } = makeController({}, (path) => path === "/api/setup/dry-run" ? response(envelope) : undefined);
-    await controller.start();
+    const { controller, el, posts } = await startedController({}, (path) => path === "/api/setup/dry-run" ? response(envelope) : undefined);
     controller.setEffort("reviewer", "low");
 
     await controller.openReview();
@@ -465,6 +479,52 @@ describe("setup page controller", () => {
     expect(el("setup-toast").innerHTML).toContain(`Saved to ${STATE.config!.path}`);
     expect(controller.changeNames()).toEqual([]);
     expect(el("role-state-general").innerHTML).toContain("Saved");
+  });
+
+  it("gates a new off-catalog fallback on the same confirmation as the primary", async () => {
+    const { controller, el, posts } = makeController({}, (path) => {
+      if (path === "/api/setup/dry-run") {
+        return response(dryRunEnvelope({
+          validacoes: { bindings: [{ role: "reviewer", harness: "codex", model: "my-local-model", status: "unknown-model", message: "Not in the codex catalog." }] },
+          resultado: { status: "error", code: 12, saved: false, message: "Unknown model." },
+        }), 422);
+      }
+      if (path === "/api/setup/apply") {
+        return response({ mudancas: [], resultado: { status: "applied", code: 0, saved: true, message: "Configuration saved." } });
+      }
+    });
+    await controller.start();
+    controller.addFallback("reviewer");
+    controller.selectFallbackBinding("reviewer", 0, "codex", "my-local-model");
+
+    await controller.openReview();
+    expect(controller.state.error).toBeUndefined();
+    expect(el("setup-confirmations").innerHTML).toContain('data-act="confirm-off" data-role="reviewer"');
+    expect(el("setup-confirmations").innerHTML).toContain("my-local-model");
+    expect(el("setup-confirmations").innerHTML).toContain("fallback #1");
+    expect(el("setup-apply").disabled).toBe(true);
+
+    await controller.apply();
+    expect(controller.state.error).toBe("Confirm the off-catalog model for reviewer before saving.");
+    expect(posts.map((post) => post.path)).toEqual(["/api/setup/dry-run"]);
+
+    controller.confirmOffCatalog("reviewer", true);
+    await controller.apply();
+
+    expect(posts[1]).toEqual({
+      path: "/api/setup/apply",
+      body: {
+        agents: {
+          reviewer: {
+            harness: "claude",
+            model: "claude-sonnet-5",
+            effort: "high",
+            fallbacks: [{ harness: "codex", model: "my-local-model" }],
+          },
+        },
+        offCatalogConfirmed: { reviewer: true },
+      },
+    });
   });
 
   it("keeps Save disabled when the dry run fails for a reason the user cannot confirm", async () => {
@@ -561,8 +621,7 @@ describe("setup page controller", () => {
   });
 
   it("shows the exact reload and restart message after a protected action returns 403", async () => {
-    const { controller } = makeController({}, (_path, init) => init?.method === "POST" ? response({ error: "forbidden" }, 403) : undefined);
-    await controller.start();
+    const { controller } = await startedController({}, (_path, init) => init?.method === "POST" ? response({ error: "forbidden" }, 403) : undefined);
 
     await controller.apply(form());
 
@@ -602,8 +661,7 @@ describe("setup page effort meter per model", () => {
   const handler: Handler = (path) => (path === "/api/setup/catalog" ? response(catalog) : undefined);
 
   it("EFF-15: disables every level and says so for a model that takes no effort", async () => {
-    const { controller, el } = makeController({}, handler, state);
-    await controller.start();
+    const { controller, el } = await startedController({}, handler, state);
 
     expect(el("effort-auditor").className).toContain("none");
     expect(el("effort-note-auditor").textContent).toBe("This model takes no effort");
@@ -611,8 +669,7 @@ describe("setup page effort meter per model", () => {
   });
 
   it("EFF-15: switching from a model with an effort to one that takes none saves no effort", async () => {
-    const { controller } = makeController({}, handler, state);
-    await controller.start();
+    const { controller } = await startedController({}, handler, state);
 
     controller.selectBinding("general", "antigravity", "gemini-pro-orchestrator");
 
@@ -625,8 +682,7 @@ describe("setup page effort meter per model", () => {
   });
 
   it("keeps the meter live, within the model's levels, for a model that lists them on the same harness", async () => {
-    const { controller, el } = makeController({}, handler, state);
-    await controller.start();
+    const { controller, el } = await startedController({}, handler, state);
 
     expect(el("effort-general").className).not.toContain("none");
     expect(el("effort-general-high").disabled).toBe(false);
@@ -707,7 +763,7 @@ describe("setup page inline behavior", () => {
     ["with refresh=1", "?refresh=1", ["/api/setup/state", "/api/setup/catalog", "POST /api/setup/catalog/refresh"]],
     ["without refresh", "", ["/api/setup/state", "/api/setup/catalog"]],
   ])("refreshes the catalog once after the initial load only %s", async (_label, search, expected) => {
-    const script = SETUP_PAGE.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+    const script = [...SETUP_PAGE.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)?.[1];
     const { calls, context } = pageContext(search);
 
     runInNewContext(script!, context);
@@ -718,7 +774,7 @@ describe("setup page inline behavior", () => {
   });
 
   it("runs the injected functions in a clean VM with only browser adapters stubbed", async () => {
-    const script = SETUP_PAGE.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+    const script = [...SETUP_PAGE.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)?.[1];
     expect(script).toBeDefined();
     const { calls, context } = pageContext("");
 
@@ -735,5 +791,260 @@ describe("setup page inline behavior", () => {
 
     await page.refreshCatalog();
     expect(calls).toEqual(["/api/setup/state", "/api/setup/catalog", "POST /api/setup/catalog/refresh"]);
+  });
+});
+
+describe("setup page fallback tier editor", () => {
+  it("renders only the valid fallbacks of a hand-edited config", async () => {
+    const state = buildSetupState({
+      status: "ok",
+      source: "canonical",
+      path: "/tmp/codedeck-config.json",
+      config: {
+        agents: {
+          reviewer: {
+            harness: "claude",
+            model: "claude-sonnet-5",
+            effort: "high",
+            fallbacks: [null, "x", { harness: "codex", model: "gpt-known" }, { harness: "codex" }],
+          },
+        },
+      } as unknown as CodedeckConfig,
+      raw: null,
+      message: null,
+    });
+    const { controller, el } = await startedController({}, () => undefined, state);
+
+    expect(el("fallbacks-reviewer").innerHTML).toContain("GPT Known");
+    expect((el("fallbacks-reviewer").innerHTML.match(/class="fb-row/g) ?? [])).toHaveLength(1);
+  });
+
+  it("adds, reorders, and removes fallbacks and sends them in the displayed order", async () => {
+    const { controller, el } = await startedController();
+
+    expect(el("fallbacks-reviewer").innerHTML).toContain('id="add-fallback-reviewer"');
+    expect(el("fallbacks-general").innerHTML).toBe("");
+
+    controller.addFallback("reviewer");
+    controller.selectFallbackBinding("reviewer", 0, "codex", "gpt-known");
+    controller.addFallback("reviewer");
+    controller.selectFallbackBinding("reviewer", 1, "opencode", "qwen");
+
+    expect(controller.changeNames()).toEqual(["Reviewer"]);
+    expect(controller.buildSelection()).toEqual({
+      agents: {
+        reviewer: {
+          harness: "claude",
+          model: "claude-sonnet-5",
+          effort: "high",
+          fallbacks: [
+            { harness: "codex", model: "gpt-known" },
+            { harness: "opencode", model: "qwen" },
+          ],
+        },
+      },
+    });
+    expect(el("fallbacks-reviewer").innerHTML).toContain('data-act="move-fallback-up"');
+    expect(el("fallbacks-reviewer").innerHTML).toContain('data-act="move-fallback-down"');
+    expect(el("fallbacks-reviewer").innerHTML).toContain('data-act="remove-fallback"');
+
+    controller.moveFallback("reviewer", 1, -1);
+    expect(controller.buildSelection().agents.reviewer?.fallbacks).toEqual([
+      { harness: "opencode", model: "qwen" },
+      { harness: "codex", model: "gpt-known" },
+    ]);
+
+    controller.moveFallback("reviewer", 0, 1);
+    expect(controller.buildSelection().agents.reviewer?.fallbacks).toEqual([
+      { harness: "codex", model: "gpt-known" },
+      { harness: "opencode", model: "qwen" },
+    ]);
+
+    controller.removeFallback("reviewer", 0);
+    expect(controller.buildSelection().agents.reviewer?.fallbacks).toEqual([
+      { harness: "opencode", model: "qwen" },
+    ]);
+
+    controller.removeFallback("reviewer", 0);
+    expect(controller.changeNames()).toEqual([]);
+    expect(controller.buildSelection()).toEqual({ agents: {} });
+  });
+
+  it("hides the add-fallback control once a role has 3 tiers and enforces the cap", async () => {
+    const { controller, el } = await startedController();
+
+    controller.addFallback("reviewer");
+    controller.selectFallbackBinding("reviewer", 0, "codex", "gpt-known");
+    expect(el("fallbacks-reviewer").innerHTML).toContain('id="add-fallback-reviewer"');
+
+    controller.addFallback("reviewer");
+    controller.selectFallbackBinding("reviewer", 1, "opencode", "qwen");
+    expect(el("fallbacks-reviewer").innerHTML).not.toContain('id="add-fallback-reviewer"');
+    expect(el("fallbacks-reviewer").innerHTML).not.toContain('data-act="add-fallback"');
+
+    controller.addFallback("reviewer");
+    expect(controller.draft.agents.reviewer?.fallbacks).toHaveLength(2);
+
+    controller.removeFallback("reviewer", 1);
+    expect(el("fallbacks-reviewer").innerHTML).toContain('id="add-fallback-reviewer"');
+  });
+
+  it("marks duplicate tier rows and blocks review and apply until resolved", async () => {
+    const { controller, el, posts } = await startedController();
+
+    controller.addFallback("reviewer");
+    controller.selectFallbackBinding("reviewer", 0, "claude", "claude-sonnet-5");
+
+    expect(el("fallbacks-reviewer").innerHTML).toContain("fb-row dup");
+    expect(el("fallbacks-reviewer").innerHTML).toContain("Duplicates primary");
+    expect(el("setup-bar").className).toContain("has-error");
+    expect(el("setup-review").disabled).toBe(true);
+    expect(el("setup-apply").disabled).toBe(true);
+
+    const reviewResult = await controller.openReview();
+    expect(reviewResult).toBeUndefined();
+    const applyResult = await controller.apply();
+    expect(applyResult).toBeUndefined();
+    expect(posts).toEqual([]);
+
+    controller.selectFallbackBinding("reviewer", 0, "codex", "gpt-known");
+    controller.addFallback("reviewer");
+    controller.selectFallbackBinding("reviewer", 1, "codex", "gpt-known");
+    expect(el("fallbacks-reviewer").innerHTML).toContain("Duplicates fallback #1");
+    expect(el("setup-review").disabled).toBe(true);
+
+    controller.selectFallbackBinding("reviewer", 1, "opencode", "qwen");
+    expect(el("fallbacks-reviewer").innerHTML).not.toContain("fb-row dup");
+    expect(el("setup-review").disabled).toBe(false);
+  });
+
+  it("sends fallbacks as an empty array when clearing saved fallbacks", async () => {
+    const stateWithFallbacks: SetupPageTargetState = {
+      ...STATE,
+      bindings: {
+        ...STATE.bindings,
+        reviewer: {
+          harness: "claude",
+          model: "claude-sonnet-5",
+          effort: "high",
+          fallbacks: [{ harness: "codex", model: "gpt-known" }],
+        },
+      },
+    };
+    const { controller, el } = await startedController({}, () => undefined, stateWithFallbacks);
+
+    expect(el("fallbacks-reviewer").innerHTML).toContain("GPT Known");
+    controller.removeFallback("reviewer", 0);
+
+    expect(controller.changeNames()).toEqual(["Reviewer"]);
+    expect(controller.buildSelection()).toEqual({
+      agents: {
+        reviewer: {
+          harness: "claude",
+          model: "claude-sonnet-5",
+          effort: "high",
+          fallbacks: [],
+        },
+      },
+    });
+    expect(el("role-state-reviewer").innerHTML).toContain("1 fallback");
+  });
+
+  it("uses the same no-effort predicate for a fallback row as for the primary", async () => {
+    const catalog: BatchModelsResult = {
+      ...CATALOG,
+      models: [
+        ...CATALOG.models.map((harness) => harness.agent === "opencode"
+          ? {
+            ...harness,
+            providers: [{ provider: "x", models: [
+              { id: "qwen", name: "Qwen", provider: "x", reasoningEfforts: ["low", "high"] },
+              { id: "plain", name: "Plain", provider: "x", reasoningEfforts: [] },
+            ] }],
+          }
+          : harness),
+      ],
+    };
+    const state: SetupPageTargetState = {
+      ...STATE,
+      bindings: {
+        ...STATE.bindings,
+        reviewer: {
+          harness: "claude",
+          model: "claude-sonnet-5",
+          effort: "high",
+          fallbacks: [{ harness: "opencode", model: "qwen", effort: "high" }],
+        },
+      },
+    };
+    const handler: Handler = (path) => (path === "/api/setup/catalog" ? response(catalog) : undefined);
+    const { controller } = await startedController({}, handler, state);
+
+    // opencode qwen lists levels, so the fallback row carries the effort like
+    // any other harness. The old `harness === "opencode"` special case blanked it.
+    controller.selectFallbackBinding("reviewer", 0, "opencode", "qwen");
+    expect(controller.draft.agents.reviewer?.fallbacks).toEqual([
+      { harness: "opencode", model: "qwen", effort: "high" },
+    ]);
+
+    // A model that takes no effort drops it, the same rule primary rows use.
+    controller.removeFallback("reviewer", 0);
+    controller.addFallback("reviewer");
+    controller.selectFallbackBinding("reviewer", 0, "opencode", "plain");
+    expect(controller.draft.agents.reviewer?.fallbacks).toEqual([
+      { harness: "opencode", model: "plain", effort: "" },
+    ]);
+  });
+
+  it("detects duplicate tier rows and ignores empty fallback placeholders", () => {    const dups = findDuplicateTierRows(
+      { harness: "claude", model: "sonnet" },
+      [
+        { harness: "", model: "" },
+        { harness: "claude", model: "sonnet" },
+        { harness: "codex", model: "gpt" },
+        { harness: "codex", model: "gpt" },
+      ],
+    );
+
+    expect(dups.has(0)).toBe(false);
+    expect(dups.get(1)).toBe("Duplicates primary");
+    expect(dups.has(2)).toBe(false);
+    expect(dups.get(3)).toBe("Duplicates fallback #3");
+  });
+
+  it("preserves fallback ordering and rejects incomplete fallback values in buildSetupSelection", () => {
+    const ordered = build(form({
+      roles: {
+        reviewer: {
+          skip: false,
+          binding: "claude:claude-sonnet-5",
+          effort: "high",
+          fallbacks: [
+            { binding: "codex:gpt-known", effort: "medium" },
+            { binding: "opencode:qwen", effort: "high" },
+          ],
+        },
+      },
+    }), {});
+    expect(ordered.agents.reviewer).toEqual({
+      harness: "claude",
+      model: "claude-sonnet-5",
+      effort: "high",
+      fallbacks: [
+        { harness: "codex", model: "gpt-known", effort: "medium" },
+        { harness: "opencode", model: "qwen", effort: "high" },
+      ],
+    });
+
+    expect(() => build(form({
+      roles: {
+        reviewer: {
+          skip: false,
+          binding: "claude:claude-sonnet-5",
+          effort: "high",
+          fallbacks: [{ binding: "", effort: "keep" }],
+        },
+      },
+    }), {})).toThrow("Enter a harness:model value for reviewer fallback #1.");
   });
 });

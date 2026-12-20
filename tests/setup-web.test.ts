@@ -1,4 +1,7 @@
 import http from "node:http";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BatchModelsOptions, BatchModelsResult, HarnessModels } from "../src/core/models.js";
@@ -113,6 +116,17 @@ function json(response: ResponseValue): Record<string, unknown> {
   return JSON.parse(response.body) as Record<string, unknown>;
 }
 
+async function expectRejectedProposal(handle: WebServerHandle, payload: unknown, ...fragments: string[]) {
+  const dryRun = await post(handle, "/api/setup/dry-run", payload);
+  const apply = await post(handle, "/api/setup/apply", payload);
+  for (const response of [dryRun, apply]) {
+    expect(response.status).toBe(422);
+    expect(resultOf(response)).toMatchObject({ status: "error", saved: false });
+    const message = String(resultOf(response).message);
+    for (const fragment of fragments) expect(message).toContain(fragment);
+  }
+}
+
 function resultOf(response: ResponseValue): Record<string, unknown> {
   return json(response).resultado as Record<string, unknown>;
 }
@@ -152,11 +166,8 @@ describe("setup page and state route", () => {
     expect(page.status).toBe(200);
     expect(page.headers["content-type"]).toBe("text/html; charset=utf-8");
     expect(page.headers["content-security-policy"]).toBe("frame-ancestors 'none'");
-    expect(page.body).toContain('href="/setup" aria-label="CodeDeck home"');
-    expect(page.body).toContain('href="/setup" aria-current="page" class="active">Setup</a>');
-    expect(page.body).not.toContain('href="/review"');
-    expect(page.body).not.toContain('href="/usage"');
-    expect(page.body).not.toContain('href="/"');
+    expect(page.body).toContain('<a href="/setup" aria-current="page">');
+    expect(page.body).toContain('<a href="/usage">');
     expect(payload.target).toEqual({ kind: "global" });
     expect(payload.bindings).toEqual({ general: { harness: "claude", model: "top-level" } });
     expect(payload.efforts).toEqual({});
@@ -499,5 +510,335 @@ describe("setup dry-run and apply routes", () => {
     expect(response.status).toBe(500);
     expect(resultOf(response)).toMatchObject({ status: "error", code: 15, saved: false });
     expect((resultOf(response).message as string)).toContain("disk full");
+  });
+});
+
+describe("setup role fallbacks", () => {
+  function multiHarnessCatalog(): BatchModelsResult {
+    return modelCatalog([
+      {
+        agent: "codex",
+        available: true,
+        providers: [{
+          provider: "openai",
+          models: [
+            { id: "gpt-known", name: "gpt-known", provider: "openai" },
+            { id: "gpt-backup", name: "gpt-backup", provider: "openai" },
+          ],
+        }],
+      },
+      {
+        agent: "opencode",
+        available: true,
+        providers: [{
+          provider: "deepseek",
+          models: [{ id: "deepseek-r1", name: "deepseek-r1", provider: "deepseek" }],
+        }],
+      },
+    ]);
+  }
+
+  function fallbackServer(
+    config: CodedeckConfig,
+    saveConfig: Parameters<typeof createSetupRoutes>[0]["saveConfig"],
+    getBatchModels: Parameters<typeof createSetupRoutes>[0]["getBatchModels"] = async () => multiHarnessCatalog(),
+  ) {
+    return makeServer({ readConfig: () => readConfig(config), saveConfig, getBatchModels });
+  }
+
+  it("saves agents.<role>.fallbacks in the submitted order and validates changed fallback entries", async () => {
+    const config: CodedeckConfig = {
+      agents: { general: { harness: "claude", model: "sonnet" } },
+    };
+    const saveConfig = vi.fn(() => true);
+    const getBatchModels = vi.fn(async (_options: BatchModelsOptions) => multiHarnessCatalog());
+    const handle = await fallbackServer(config, saveConfig, getBatchModels);
+
+    const fallbacks = [
+      { harness: "opencode", model: "deepseek-r1" },
+      { harness: "codex", model: "gpt-known", effort: "high" },
+    ];
+    const response = await post(handle, "/api/setup/apply", {
+      agents: { general: { harness: "claude", model: "sonnet", fallbacks } },
+    });
+
+    expect(response.status).toBe(200);
+    expect(resultOf(response)).toEqual({ status: "applied", code: 0, saved: true, message: "Configuration saved." });
+    expect(getBatchModels).toHaveBeenCalledTimes(1);
+    expect(getBatchModels).toHaveBeenLastCalledWith({ agents: ["opencode", "codex"], allowNetwork: false });
+    expect(saveConfig).toHaveBeenCalledTimes(1);
+    expect(saveConfig.mock.calls[0][0].agents?.general).toEqual({
+      harness: "claude",
+      model: "sonnet",
+      fallbacks,
+    });
+  });
+
+  it("rejects duplicate harness:model between primary and fallback with 422 on dry-run and apply", async () => {
+    const config: CodedeckConfig = {
+      agents: { general: { harness: "claude", model: "sonnet" } },
+    };
+    const saveConfig = vi.fn(() => true);
+    const getBatchModels = vi.fn(async () => multiHarnessCatalog());
+    const handle = await fallbackServer(config, saveConfig, getBatchModels);
+
+    const payload = {
+      agents: {
+        general: {
+          harness: "claude",
+          model: "sonnet",
+          fallbacks: [{ harness: "claude", model: "sonnet", effort: "low" }],
+        },
+      },
+    };
+    await expectRejectedProposal(handle, payload, "general", "fallback #1", "claude:sonnet");
+    expect(saveConfig).not.toHaveBeenCalled();
+    expect(getBatchModels).not.toHaveBeenCalled();
+  });
+
+  it("rejects duplicate harness:model between two fallbacks with 422 pointing to the repeated row", async () => {
+    const config: CodedeckConfig = {
+      agents: { reviewer: { harness: "claude", model: "sonnet" } },
+    };
+    const saveConfig = vi.fn(() => true);
+    const handle = await fallbackServer(config, saveConfig);
+
+    const payload = {
+      agents: {
+        reviewer: {
+          harness: "claude",
+          model: "sonnet",
+          fallbacks: [
+            { harness: "codex", model: "gpt-known" },
+            { harness: "codex", model: "gpt-known", effort: "medium" },
+          ],
+        },
+      },
+    };
+    await expectRejectedProposal(handle, payload, "reviewer", "fallback #2", "codex:gpt-known");
+    expect(saveConfig).not.toHaveBeenCalled();
+  });
+
+  it("rejects a role with more than two fallbacks with 422 naming the role", async () => {
+    const config: CodedeckConfig = {
+      agents: { auditor: { harness: "claude", model: "sonnet" } },
+    };
+    const saveConfig = vi.fn(() => true);
+    const handle = await fallbackServer(config, saveConfig);
+
+    const payload = {
+      agents: {
+        auditor: {
+          harness: "claude",
+          model: "sonnet",
+          fallbacks: [
+            { harness: "codex", model: "gpt-known" },
+            { harness: "codex", model: "gpt-backup" },
+            { harness: "opencode", model: "deepseek-r1" },
+          ],
+        },
+      },
+    };
+    await expectRejectedProposal(handle, payload, "auditor", "3");
+    expect(saveConfig).not.toHaveBeenCalled();
+  });
+
+  it("validates the saved fallbacks against a changed primary on dry-run and apply", async () => {
+    const config: CodedeckConfig = {
+      agents: {
+        general: {
+          harness: "claude",
+          model: "sonnet",
+          fallbacks: [{ harness: "codex", model: "gpt-known" }],
+        },
+      },
+    };
+    const saveConfig = vi.fn(() => true);
+    const handle = await fallbackServer(config, saveConfig);
+
+    // The page omits `fallbacks` when they were not edited; the plan keeps the
+    // saved list, so the changed primary now repeats the saved fallback.
+    const payload = {
+      agents: { general: { harness: "codex", model: "gpt-known" } },
+    };
+    await expectRejectedProposal(handle, payload, "general", "fallback #1", "codex:gpt-known");
+    expect(saveConfig).not.toHaveBeenCalled();
+  });
+
+  it("rejects a saved list above the cap when only the primary changes", async () => {
+    const catalog = modelCatalog([
+      {
+        agent: "claude",
+        available: true,
+        providers: [{ provider: "anthropic", models: [{ id: "sonnet", name: "sonnet", provider: "anthropic" }] }],
+      },
+      ...multiHarnessCatalog().models,
+    ]);
+    const config: CodedeckConfig = {
+      agents: {
+        auditor: {
+          harness: "claude",
+          model: "sonnet",
+          fallbacks: [
+            { harness: "codex", model: "gpt-known" },
+            { harness: "codex", model: "gpt-backup" },
+            { harness: "opencode", model: "deepseek-r1" },
+          ],
+        },
+      },
+    };
+    const saveConfig = vi.fn(() => true);
+    const handle = await makeServer({
+      readConfig: () => readConfig(config),
+      saveConfig,
+      getBatchModels: async () => catalog,
+    });
+
+    const payload = {
+      agents: { auditor: { harness: "claude", model: "sonnet" } },
+    };
+    await expectRejectedProposal(handle, payload, "auditor", "3");
+    expect(saveConfig).not.toHaveBeenCalled();
+  });
+
+  it("removes the fallbacks key from saved config when fallbacks is submitted as an empty array", async () => {
+    const config: CodedeckConfig = {
+      agents: {
+        general: {
+          harness: "claude",
+          model: "sonnet",
+          fallbacks: [{ harness: "codex", model: "gpt-known" }],
+        },
+      },
+    };
+    const saveConfig = vi.fn(() => true);
+    const handle = await makeServer({
+      readConfig: () => readConfig(config),
+      saveConfig,
+    });
+
+    const response = await post(handle, "/api/setup/apply", {
+      agents: { general: { harness: "claude", model: "sonnet", fallbacks: [] } },
+    });
+
+    expect(response.status).toBe(200);
+    expect(resultOf(response)).toMatchObject({ status: "applied", code: 0, saved: true });
+    expect(saveConfig).toHaveBeenCalledTimes(1);
+    const savedBinding = saveConfig.mock.calls[0][0].agents?.general;
+    expect(savedBinding).toEqual({ harness: "claude", model: "sonnet" });
+    expect(Object.hasOwn(savedBinding ?? {}, "fallbacks")).toBe(false);
+  });
+
+  it("returns 400 for malformed fallback entries without saving", async () => {
+    const saveConfig = vi.fn(() => true);
+    const handle = await makeServer({ readConfig: () => readConfig({}), saveConfig });
+
+    const cases = [
+      { agents: { general: { harness: "claude", model: "sonnet", fallbacks: "not-an-array" } } },
+      { agents: { general: { harness: "claude", model: "sonnet", fallbacks: [{ harness: "unknown", model: "x" }] } } },
+      { agents: { general: { harness: "claude", model: "sonnet", fallbacks: [{ harness: "codex", model: "" }] } } },
+      { agents: { general: { harness: "claude", model: "sonnet", fallbacks: [{ harness: "codex", model: "gpt", effort: "turbo" }] } } },
+      { agents: { general: { harness: "claude", model: "sonnet", fallbacks: [{ harness: "codex", model: "gpt", fallbacks: [] }] } } },
+    ];
+
+    for (const payload of cases) {
+      const response = await post(handle, "/api/setup/apply", payload);
+      expect(response.status).toBe(400);
+    }
+    expect(saveConfig).not.toHaveBeenCalled();
+  });
+
+  it.each([{ fallbacks: [null] }, { fallbacks: "x" }])("replaces malformed saved fallbacks (%j) in dry-run and apply", async ({ fallbacks }) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "setup-fallbacks-"));
+    vi.stubEnv("CODEDECK_CONFIG_DIR", dir);
+    const file = path.join(dir, "config.json");
+    try {
+      fs.writeFileSync(file, JSON.stringify({ agents: { general: { harness: "claude", model: "sonnet", fallbacks } } }));
+      const handle = await makeServer({ getBatchModels: async () => multiHarnessCatalog() });
+      const replacement = [{ harness: "codex", model: "gpt-known" }];
+      const payload = { agents: { general: { harness: "claude", model: "sonnet", fallbacks: replacement } } };
+      const dryRun = await post(handle, "/api/setup/dry-run", payload);
+      expect(dryRun.status).toBe(200);
+      expect(JSON.parse(fs.readFileSync(file, "utf8")).agents.general.fallbacks).toEqual(fallbacks);
+      const apply = await post(handle, "/api/setup/apply", payload);
+      expect(apply.status).toBe(200);
+      expect(JSON.parse(fs.readFileSync(file, "utf8")).agents.general.fallbacks).toEqual(replacement);
+    } finally {
+      vi.unstubAllEnvs();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("persists an off-catalog fallback after explicit confirmation", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "setup-confirmed-fallback-"));
+    vi.stubEnv("CODEDECK_CONFIG_DIR", dir);
+    const file = path.join(dir, "config.json");
+    try {
+      fs.writeFileSync(file, JSON.stringify({ agents: { general: { harness: "claude", model: "sonnet" } } }));
+      const handle = await makeServer({ getBatchModels: async () => multiHarnessCatalog() });
+      const fallbacks = [{ harness: "codex", model: "gpt-missing" }];
+      const payload = { agents: { general: { harness: "claude", model: "sonnet", fallbacks } } };
+      const rejected = await post(handle, "/api/setup/apply", payload);
+      expect(rejected.status).toBe(422);
+      expect(JSON.parse(fs.readFileSync(file, "utf8")).agents.general.fallbacks).toBeUndefined();
+      const confirmed = await post(handle, "/api/setup/apply", { ...payload, offCatalogConfirmed: { general: true } });
+      expect(confirmed.status).toBe(200);
+      expect(resultOf(confirmed)).toMatchObject({ saved: true });
+      expect(JSON.parse(fs.readFileSync(file, "utf8")).agents.general.fallbacks).toEqual(fallbacks);
+    } finally {
+      vi.unstubAllEnvs();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("skips catalog validation when reordering existing fallbacks and rejects unknown new fallbacks", async () => {
+    const config: CodedeckConfig = {
+      agents: {
+        general: {
+          harness: "claude",
+          model: "sonnet",
+          fallbacks: [
+            { harness: "codex", model: "gpt-known" },
+            { harness: "opencode", model: "deepseek-r1" },
+          ],
+        },
+      },
+    };
+    const saveConfig = vi.fn(() => true);
+    const getBatchModels = vi.fn(async () => multiHarnessCatalog());
+    const handle = await fallbackServer(config, saveConfig, getBatchModels);
+
+    const reorder = await post(handle, "/api/setup/apply", {
+      agents: {
+        general: {
+          harness: "claude",
+          model: "sonnet",
+          fallbacks: [
+            { harness: "opencode", model: "deepseek-r1" },
+            { harness: "codex", model: "gpt-known" },
+          ],
+        },
+      },
+    });
+    expect(reorder.status).toBe(200);
+    expect(getBatchModels).not.toHaveBeenCalled();
+    expect(saveConfig.mock.calls[0][0].agents?.general?.fallbacks).toEqual([
+      { harness: "opencode", model: "deepseek-r1" },
+      { harness: "codex", model: "gpt-known" },
+    ]);
+
+    const unknownFallback = await post(handle, "/api/setup/apply", {
+      agents: {
+        general: {
+          harness: "claude",
+          model: "sonnet",
+          fallbacks: [{ harness: "codex", model: "gpt-missing" }],
+        },
+      },
+    });
+    expect(unknownFallback.status).toBe(422);
+    expect(resultOf(unknownFallback)).toMatchObject({ status: "error", code: 12, saved: false });
+    expect(getBatchModels).toHaveBeenCalledTimes(1);
+    expect(saveConfig).toHaveBeenCalledTimes(1);
   });
 });

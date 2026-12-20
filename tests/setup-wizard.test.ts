@@ -1164,6 +1164,29 @@ describe("collecting selections", () => {
       write: false,
     });
   });
+
+  it("preserves existing fallbacks when replacing a role binding", () => {
+    const fallbacks = [
+      { harness: "opencode" as const, model: "deepseek/r1" },
+      { harness: "antigravity" as const, model: "gemini-3", effort: "high" as const },
+    ];
+    expect(
+      collectSelections(
+        [{ kind: "picked", role: "reviewer", harness: "codex", id: "gpt-5" }],
+        {
+          reviewer: { harness: "claude", model: "sonnet", fallbacks },
+          general: { harness: "claude", model: "opus" },
+        },
+        1,
+      ),
+    ).toEqual({
+      agents: {
+        reviewer: { harness: "codex", model: "gpt-5", fallbacks },
+        general: { harness: "claude", model: "opus" },
+      },
+      write: true,
+    });
+  });
 });
 
 describe("setup command", () => {

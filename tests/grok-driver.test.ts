@@ -147,7 +147,17 @@ describe("parseGrokLine", () => {
       }),
       "s1",
     );
-    expect(events).toMatchObject([{ type: "session.failed", error: "Couldn't start session" }]);
+    expect(events).toMatchObject([
+      {
+        type: "session.failed",
+        error: "Couldn't start session",
+        failure: {
+          code: "UNKNOWN",
+          blame: "harness",
+          retryable: true,
+        },
+      },
+    ]);
   });
 
   it("uses a Grok fallback when an error result carries no text", () => {
@@ -155,7 +165,41 @@ describe("parseGrokLine", () => {
       JSON.stringify({ type: "result", subtype: "error_max_turns", is_error: false }),
       "s1",
     );
-    expect(events).toMatchObject([{ type: "session.failed", error: "Grok execution failed" }]);
+    expect(events).toMatchObject([
+      {
+        type: "session.failed",
+        error: "Grok execution failed",
+        failure: {
+          code: "UNKNOWN",
+          blame: "harness",
+          retryable: true,
+        },
+      },
+    ]);
+  });
+
+  it("classifies exit_code on Grok error results without inventing USAGE_LIMIT patterns", () => {
+    const events = parseGrokLine(
+      JSON.stringify({
+        type: "result",
+        subtype: "error_during_execution",
+        is_error: true,
+        exit_code: 1,
+        error: "Grok rate limit reached",
+      }),
+      "s1",
+    );
+    expect(events).toMatchObject([
+      {
+        type: "session.failed",
+        error: "Grok rate limit reached",
+        failure: {
+          code: "TASK_ERROR",
+          blame: "task",
+          retryable: false,
+        },
+      },
+    ]);
   });
 
   it("ignores a line that is not JSON", () => {

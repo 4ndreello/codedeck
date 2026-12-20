@@ -8,6 +8,7 @@ import { EventStore } from "../store/events.js";
 import { ClaimsStore } from "../store/claims.js";
 import { BoardStore, CardArchivedError } from "../store/board.js";
 import { handleBoardRequest } from "./board-handlers.js";
+import { CooldownStore } from "../store/cooldowns.js";
 import { getPaths, ensureDirs } from "../config/paths.js";
 import { createIpcServer } from "./ipc.js";
 import { acquireInstanceLock, type InstanceLock } from "./instance-lock.js";
@@ -21,14 +22,27 @@ import { getGitInfo } from "../git/repository.js";
 import { createWorktree } from "../git/worktree.js";
 import { getDiff } from "../git/diff.js";
 import { killTree, pidIdentity, processAlive, processStartTime, sleep, type PidIdentity } from "../utils/process.js";
-import { readSessionProcessMetadata } from "../drivers/session-runtime.js";
-import type { AgentEvent } from "../core/events.js";
-import { loadConfig, resolveDefaultSandbox } from "../config/config.js";
+import { readSessionProcessMetadata, rotateSessionLogs } from "../drivers/session-runtime.js";
+import type { AgentEvent, SessionFallbackEvent } from "../core/events.js";
+import { loadConfig, resolveCooldownMinutes, resolveDefaultSandbox, resolveRoleTiers } from "../config/config.js";
 import { buildAutoResumePrompt, isAutoResumeEligible } from "./auto-resume.js";
+import {
+  buildFallbackPrompt,
+  deriveTierProgress,
+  extractOriginalPrompt,
+  exhaustedTierFailure,
+  findPendingBootFallback,
+  nextFallbackTier,
+  pickStartingTier,
+  resolveTierStart,
+  type NextFallbackTierPlan,
+  type PendingBootFallback,
+  type SkippedTier,
+} from "./fallback.js";
 import { invalidWebHostMessage, resolveWebHost } from "../config/web-host.js";
 import { invalidWebPortMessage, resolveWebPort } from "../config/web-port.js";
 import { classifyFailure, errorMessage, isStoreBusy, CodedeckError, type FailureInfo } from "../core/errors.js";
-import { parseRole } from "../core/roles.js";
+import { parseRole, resolvePluginDir, resolveRolePrompt } from "../core/roles.js";
 import { getCachedOrDiscoverModels, type HarnessModels } from "../core/models.js";
 import { aggregateRunUsage } from "../core/run-usage.js";
 import { UsageLedger } from "../store/usage-ledger.js";
@@ -94,6 +108,25 @@ function sessionPidIdentity(s: Session): PidIdentity {
   return pidIdentity(s.pid, s.pidStartTime, { alive: processAlive, startTime: processStartTime });
 }
 
+// A driver start that rejects before any harness output is a spawn failure:
+// the binary is missing, not executable, or not found on the path. Without
+// this the generic classifier reports UNKNOWN/harness, and an agent retries
+// the prompt instead of fixing the environment.
+const SPAWN_ERROR_CODES = new Set(["ENOENT", "EACCES", "EPERM", "ENOTDIR", "ENOEXEC"]);
+
+function classifyStartFailure(error: unknown): FailureInfo {
+  const code = (error as NodeJS.ErrnoException)?.code;
+  if (code !== undefined && SPAWN_ERROR_CODES.has(code)) {
+    return {
+      code: "SPAWN_FAILED",
+      blame: "infra",
+      retryable: code !== "ENOENT",
+      detail: errorMessage(error).slice(0, 300),
+    };
+  }
+  return classifyFailure(errorMessage(error));
+}
+
 // Whether the recorded PID may still be this session's harness. A recycled
 // PID must not block a legitimate resume. Where the platform cannot read
 // start times (Windows, macOS) a live PID is "unknown". It counts as live
@@ -126,6 +159,13 @@ export interface DaemonOptions {
 const STORE_BUSY_RETRY_BASE_MS = 25;
 const STORE_BUSY_RETRY_MAX_MS = 2000;
 
+function firstTurnHasRawPrompt(events: readonly AgentEvent[]): boolean {
+  const firstTurn = events.find((event) => event.type === "turn.started");
+  if (!firstTurn?.raw || typeof firstTurn.raw !== "object") return false;
+  const rawPrompt = (firstTurn.raw as Record<string, unknown>).rawPrompt;
+  return typeof rawPrompt === "string" && rawPrompt.length > 0;
+}
+
 function appendDaemonLog(line: string): void {
   try {
     fs.appendFileSync(getPaths().daemonLog, `[${new Date().toISOString()}] ${line}\n`);
@@ -138,6 +178,7 @@ class Daemon {
   private events: EventStore;
   private claims: ClaimsStore;
   private board: BoardStore;
+  private cooldowns: CooldownStore;
   private usageLedger: UsageLedger;
   private nativeLinks: NativeLinkStore;
   private registry = getRegistry();
@@ -152,6 +193,11 @@ class Daemon {
   // Sessions recover() revived from a store-busy failure: the sequence the
   // drain starts after, and the log mtime when the harness is already dead.
   private healing = new Map<string, { fromSequence: number; endedAt?: Date }>();
+  // Sessions currently switching harness tiers on USAGE_LIMIT. Tracked
+  // separately from sessionLocks so session.stop can cancel an in-flight switch.
+  private fallbackInFlight = new Set<string>();
+  private cancellingFallback = new Set<string>();
+  private pendingDriverStarts = new Set<Promise<void>>();
   // Power-shutdown state. `shuttingDown` is set synchronously by the signal
   // handler so concurrent handleRequest calls are refused during the drain.
   private shuttingDown = false;
@@ -346,6 +392,7 @@ class Daemon {
     this.events = new EventStore(handle);
     this.claims = new ClaimsStore(handle);
     this.board = new BoardStore(handle);
+    this.cooldowns = new CooldownStore(handle);
     this.usageLedger = new UsageLedger(handle);
     this.nativeLinks = new NativeLinkStore(handle);
   }
@@ -504,8 +551,12 @@ class Daemon {
   private async recover(): Promise<void> {
     const paths = getPaths();
     this.reviveStoreBusyFailures(paths.logsDir);
+    const pendingFallbacks = this.revivePendingFallbacks();
     const actives = this.sessions.listActive();
     for (const s of actives) {
+      // Sessions whose fallback start is already queued must not be reattached
+      // or marked failed by the stale-PID loop below.
+      if (pendingFallbacks.has(s.id)) continue;
       // Power-shutdown rows are terminal: never reattach, never flip. A
       // harness that survived the kill stays an untracked orphan by design
       // (no hunt). Defensive: listActive() already returns only
@@ -610,6 +661,7 @@ class Daemon {
       const identityVerified = !alive || (recordedStart !== undefined && currentStart === recordedStart);
 
       if (typeof driver.attach === "function" && pid != null && hasDetachedLogs && identityVerified) {
+        const logGeneration = deriveTierProgress(this.events.listAll(s.id)).usageLimitFallbacks;
         try {
           await driver.attach({
             sessionId: s.id,
@@ -618,6 +670,7 @@ class Daemon {
             nativeSessionId: s.nativeSessionId,
             logOffset: s.logOffset,
             stderrOffset: s.stderrOffset,
+            ...(logGeneration > 0 ? { logGeneration } : {}),
           });
         } catch (e) {
           // Corrupt log / fs failure: fall back to the legacy marking.
@@ -684,6 +737,61 @@ class Daemon {
       });
       appendDaemonLog(`healing ${s.id} from store-busy failure (${alive ? "live" : "dead"} harness)`);
     }
+  }
+
+  private revivePendingFallbacks(): Set<string> {
+    const queued = new Set<string>();
+    const cfg = loadConfig();
+    const candidates = new Map<string, Session>();
+
+    // Case A: failed with USAGE_LIMIT before fallback started.
+    const failedRows = this.db.getHandle().prepare(
+      `SELECT id FROM sessions WHERE status = 'failed' AND origin IS NOT 'open' AND role IS NOT NULL`,
+    ).all() as Array<{ id: string }>;
+    for (const row of failedRows) {
+      const s = this.sessions.getExact(row.id);
+      if (s?.failure?.code === "USAGE_LIMIT") candidates.set(s.id, s);
+    }
+
+    // Case B: active session with no live PID whose last meaningful event is session.fallback.
+    for (const s of this.sessions.listActive()) {
+      if (s.origin === "open" || !s.role) continue;
+      if (this.pidMayBeLive(s)) continue;
+      candidates.set(s.id, s);
+    }
+
+    for (const s of candidates.values()) {
+      const role = parseRole(s.role ?? undefined);
+      const tiers = resolveRoleTiers(role, cfg);
+      const allEvents = this.events.listAll(s.id);
+      const plan = findPendingBootFallback(s, allEvents, tiers, readSessionProcessMetadata(s.id) !== undefined);
+      if (!plan) {
+        // The failure was durable, but configuration may have removed every
+        // remaining tier before recovery could start one.
+        const last = allEvents.findLast((event) => event.type !== "usage.updated");
+        if ((s.status === "starting" || s.status === "working") &&
+          last?.type === "session.failed" && last.failure?.code === "USAGE_LIMIT") {
+          this.sessions.setStatus(s.id, "failed", {
+            lastEvent: last.error.slice(0, 200),
+            failure: exhaustedTierFailure(last.failure, allEvents),
+          });
+        }
+        continue;
+      }
+
+      // Mark non-terminal synchronously so recover() skips it and IPC never
+      // sees a stale terminal row before the async start finishes.
+      this.sessions.setStatus(s.id, "starting", {
+        failure: null,
+        completedAt: null,
+        lastEvent: `fallback: ${plan.to.harness}/${plan.to.model}`.slice(0, 200),
+      });
+      queued.add(s.id);
+      appendDaemonLog(`reviving pending fallback for ${s.id} (${plan.mode} tier=${plan.index} -> ${plan.to.harness}/${plan.to.model})`);
+      void this.executeFallback(s.id, plan);
+    }
+
+    return queued;
   }
 
   // Once a revived session's stream ends, pin the drained backlog and the
@@ -843,12 +951,31 @@ class Daemon {
         if (!prompt) { send({ error: { code: "INVALID", message: "prompt required" } }); return; }
         const cwdIn = p.cwd || process.cwd();
         const cfg = loadConfig();
-        const rawAgent = p.agent || cfg.defaultAgent || "claude";
+        const role = typeof p.role === "string" ? parseRole(p.role) : undefined;
+        const tiers = role ? resolveRoleTiers(role, cfg) : [];
+        const now = new Date();
+        const startingTier = tiers.length > 0
+          ? pickStartingTier(tiers, this.cooldowns.listActive(now), now)
+          : undefined;
+        const skippedTiers: SkippedTier[] = startingTier && startingTier.index > 0 ? startingTier.skipped : [];
+        const rawAgent = startingTier && startingTier.index > 0
+          ? startingTier.tier.harness
+          : p.agent || cfg.defaultAgent || "claude";
         const { agent, registered } = this.resolveRegisteredAgent(rawAgent);
         if (!registered) { send({ error: { code: "AGENT_NOT_FOUND", message: `Unknown agent ${agent}` } }); return; }
+        const cooldownStart = startingTier && startingTier.index > 0
+          ? resolveTierStart(startingTier.tier, p.effort)
+          : undefined;
+        const model = cooldownStart ? cooldownStart.model : p.model;
+        const effort = cooldownStart ? cooldownStart.effort : p.effort;
+        if (cooldownStart?.warning) appendDaemonLog(`cooldown start ${cooldownStart.warning}`);
+        const fast = startingTier && startingTier.index > 0 && agent === "claude" ? false : !!p.fast;
         const requestSandbox = resolveRequestSandbox(p.sandbox);
         const configuredSandbox = resolveDefaultSandbox(cfg);
         const sandbox = agent === "codex" ? requestSandbox ?? configuredSandbox : undefined;
+        const dangerouslyBypassApprovalsAndSandbox = agent === "codex"
+          ? !!p.dangerouslyBypassApprovalsAndSandbox
+          : false;
 
         let cwd = path.resolve(cwdIn);
         // Only record an edge to a session the store knows: a stale or foreign
@@ -923,19 +1050,20 @@ class Daemon {
           baseCommit = gitInfo.head;
         }
 
-        const now = new Date();
         const session: any = {
           id: sessionId,
           runId: typeof p.runId === "string" ? p.runId : parent?.runId ?? undefined,
           parentId: parent?.id,
-          role: typeof p.role === "string" ? parseRole(p.role) : undefined,
+          role,
           name: p.name,
           agent,
-          model: p.model,
-          effort: p.effort,
-          fast: !!p.fast,
+          model,
+          effort,
+          fast,
           sandbox,
-          dangerouslyBypassApprovalsAndSandbox: !!p.dangerouslyBypassApprovalsAndSandbox,
+          dangerouslyBypassApprovalsAndSandbox: startingTier && startingTier.index > 0
+            ? dangerouslyBypassApprovalsAndSandbox
+            : !!p.dangerouslyBypassApprovalsAndSandbox,
           status: "starting",
           repository,
           cwd,
@@ -962,14 +1090,28 @@ class Daemon {
           session.cardId = cardId;
         }
 
+        if (startingTier && startingTier.index > 0) {
+          const fallbackEvent: SessionFallbackEvent = {
+            type: "session.fallback",
+            sessionId,
+            timestamp: now.toISOString(),
+            from: { harness: tiers[0].harness, model: tiers[0].model },
+            to: { harness: startingTier.tier.harness, model: startingTier.tier.model },
+            reason: "COOLDOWN",
+            tier: startingTier.index,
+          };
+          this.emit(sessionId, fallbackEvent);
+        }
+
         // Start driver async (don't block response too long)
-        send({ result: { session } });
+        send({ result: skippedTiers.length > 0 ? { session, skippedTiers } : { session } });
 
         // Now start driver in background
-        this.startDriverForSession(sessionId, prompt, p.model).catch((e) => {
+        const rawPrompt = typeof p.rawPrompt === "string" && p.rawPrompt.length > 0 ? p.rawPrompt : undefined;
+        this.startDriverForSession(sessionId, prompt, model, { rawPrompt }).catch((e) => {
           if (this.shuttingDown) return;
           const msg = errorMessage(e);
-          const failure = classifyFailure(msg);
+          const failure = classifyStartFailure(e);
           const failEv: AgentEvent = {
             type: "session.failed",
             sessionId,
@@ -1179,7 +1321,12 @@ class Daemon {
       case "session.list": {
         const p = params as any;
         const all = p?.all;
-        const list = this.sessions.list(100, all).map(withLiveStatus);
+        const rawList = this.sessions.list(100, all).map(withLiveStatus);
+        const origins = this.events.listFirstFallbackBySession(rawList.map((s) => s.id));
+        const list = rawList.map((s) => {
+          const origin = origins.get(s.id);
+          return origin ? { ...s, originAgent: origin.from.harness } : s;
+        });
         const hidden = all ? 0 : this.sessions.countHiddenByWindow();
         send({ result: { sessions: list, hidden } });
         break;
@@ -1195,7 +1342,15 @@ class Daemon {
         const recent = Number.isInteger(tail) && tail > 0
           ? this.events.listRecent(s.id, Math.min(tail, 200))
           : this.events.list(s.id, 10);
-        send({ result: { session: s, events: recent, eventCount: evCount } });
+        const fallbacks = this.events.listByType(s.id, "session.fallback");
+        send({
+          result: {
+            session: s,
+            events: recent,
+            eventCount: evCount,
+            ...(fallbacks.length > 0 ? { fallbacks } : {}),
+          },
+        });
         break;
       }
 
@@ -1253,7 +1408,12 @@ class Daemon {
           ? busyHandle as { done?: boolean; drained?: boolean }
           : undefined;
         const runtimeBusy = busyHandle !== undefined && (busyState?.done !== true || busyState?.drained !== true);
-        const busy = s.status === "starting" || runtimeBusy || this.pidMayBeLive(s);
+        // A tier fallback owns the session until its new harness is attached:
+        // the row is starting with no pid and no runtime, so the checks above
+        // cannot see it. Starting a send turn there launches a second harness
+        // on the same session id.
+        const busy =
+          this.fallbackInFlight.has(s.id) || s.status === "starting" || runtimeBusy || this.pidMayBeLive(s);
         if (busy) {
           // One-slot queue, last-wins: persist without holding the lifecycle
           // lock, then converge — the turn may have ended between the busy
@@ -1313,6 +1473,38 @@ class Daemon {
         // Stop cancels a queued message on every exit (explicit cancel),
         // including the BUSY/NOT_RUNNING/UNSAFE early returns below.
         this.clearPending(s.id);
+        if (this.fallbackInFlight.has(s.id)) {
+          this.cancellingFallback.add(s.id);
+          this.sessions.setStatus(s.id, "stopped", { lastEvent: "stopped during tier fallback" });
+          try {
+            const fallbackDriver = this.registry.get(s.agent);
+            const fallbackHandle = fallbackDriver.getHandle?.(s.id);
+            if (fallbackHandle !== undefined) {
+              await fallbackDriver.stop({
+                id: s.id,
+                nativeSessionId: s.nativeSessionId,
+                cwd: s.worktree || s.cwd,
+                pid: s.pid,
+                pidStartTime: s.pidStartTime,
+              });
+            }
+          } catch {}
+          if (this.shuttingDown) {
+            sendShuttingDown();
+            return;
+          }
+          const ev: AgentEvent = {
+            type: "session.completed",
+            sessionId: s.id,
+            timestamp: new Date().toISOString(),
+            reason: "stopped",
+            exitCode: 130,
+          };
+          this.emit(s.id, ev);
+          this.clearPending(s.id);
+          send({ result: { ok: true } });
+          break;
+        }
         const driver = this.registry.get(s.agent);
         if (this.sessionLocks.has(s.id)) {
           send({ error: { code: "SESSION_BUSY", message: `Session ${s.id} has another lifecycle operation in progress` } });
@@ -1430,6 +1622,17 @@ class Daemon {
         return;
       }
 
+      case "session.dismiss": {
+        const p = params as { id: string };
+        const s = this.sessions.get(p?.id);
+        if (!s) { sendSessionNotFound(p?.id); return; }
+        // Keep updated_at: dismissing is not session activity, and the
+        // console orders and windows sessions by it.
+        this.sessions.update(s.id, { dismissedAt: new Date().toISOString(), updatedAt: s.updatedAt });
+        send({ result: { ok: true } });
+        break;
+      }
+
       case "session.diff": {
         const p = params as any;
         const s = this.sessions.get(p.id);
@@ -1495,6 +1698,7 @@ class Daemon {
             power: {
               serviceInstalled: powerServiceInstalled(),
             },
+            cooldowns: this.cooldowns.listActive(),
           },
         });
         break;
@@ -1691,70 +1895,198 @@ class Daemon {
       .catch((error: unknown) => appendDaemonLog(`web autostart failed: ${errorMessage(error)}`));
   }
 
-  private async startDriverForSession(sessionId: string, prompt: string, model?: string): Promise<void> {
-    if (this.shuttingDown) return;
+  private async startDriverForSession(
+    sessionId: string,
+    prompt: string,
+    model?: string,
+    options?: {
+      rawPrompt?: string;
+      logGeneration?: number;
+      isFallbackStart?: boolean;
+      onStarted?: () => void;
+    },
+  ): Promise<void> {
+    const cancelled = () =>
+      this.shuttingDown || (options?.isFallbackStart === true && this.cancellingFallback.has(sessionId));
     const session = this.sessions.get(sessionId);
+    if (cancelled()) return;
     if (!session) throw new Error("Session not found for driver start");
-    if (this.shuttingDown) return;
 
     const driver = this.registry.get(session.agent);
-    if (this.shuttingDown) return;
+    if (cancelled()) return;
     this.sessions.update(sessionId, { status: "working" });
 
-    const turnEvent: AgentEvent = { type: "turn.started", sessionId, timestamp: new Date().toISOString(), prompt };
+    const turnEvent: AgentEvent = {
+      type: "turn.started",
+      sessionId,
+      timestamp: new Date().toISOString(),
+      prompt,
+      ...(options?.rawPrompt !== undefined ? { raw: { rawPrompt: options.rawPrompt } } : {}),
+    };
     this.emit(sessionId, turnEvent);
 
-    const drvSession = await driver.start({
-      sessionId,
-      prompt,
-      cwd: session.worktree || session.cwd,
-      runId: session.runId ?? undefined,
-      model: model || session.model,
-      // Read back from the session rather than the request so a follow-up turn
-      // from send() runs with the same effort/tier the session was started with.
-      effort: session.effort,
-      fast: session.fast,
-      sandbox: session.sandbox,
-      dangerouslyBypassApprovalsAndSandbox: session.dangerouslyBypassApprovalsAndSandbox,
-    });
-    if (this.shuttingDown) {
-      try { await driver.stop(drvSession); } catch {}
-      return;
-    }
-
-    // Update pid and native id when available
-    if (drvSession.pid) this.sessions.update(sessionId, { pid: drvSession.pid, pidStartTime: processStartTime(drvSession.pid) });
-    // Poll native id shortly
-    for (let i = 0; i < 10; i++) {
-      await new Promise((r) => setTimeout(r, 200));
-      if (this.shuttingDown) {
+    const pendingStart = Promise.withResolvers<void>();
+    this.pendingDriverStarts.add(pendingStart.promise);
+    let drvSession: DriverSession;
+    try {
+      drvSession = await driver.start({
+        sessionId,
+        prompt,
+        cwd: session.worktree || session.cwd,
+        runId: session.runId ?? undefined,
+        model: model || session.model,
+        // Read back from the session rather than the request so a follow-up turn
+        // from send() runs with the same effort/tier the session was started with.
+        effort: session.effort,
+        fast: session.fast,
+        sandbox: session.sandbox,
+        dangerouslyBypassApprovalsAndSandbox: session.dangerouslyBypassApprovalsAndSandbox,
+        ...(options?.logGeneration !== undefined ? { logGeneration: options.logGeneration } : {}),
+      });
+      if (cancelled()) {
         try { await driver.stop(drvSession); } catch {}
         return;
       }
-      const handle = driver.getHandle?.(sessionId);
-      if (
-        handle &&
-        typeof handle === "object" &&
-        "nativeSessionId" in handle &&
-        typeof handle.nativeSessionId === "string" &&
-        handle.nativeSessionId !== session.nativeSessionId
-      ) {
-        this.sessions.update(sessionId, { nativeSessionId: handle.nativeSessionId });
-        session.nativeSessionId = handle.nativeSessionId;
-        break;
-      }
-      if (drvSession.nativeSessionId) {
-        this.sessions.update(sessionId, { nativeSessionId: drvSession.nativeSessionId });
-        break;
-      }
-    }
 
-    if (this.shuttingDown) {
-      try { await driver.stop(drvSession); } catch {}
-      return;
+      // Update pid and native id when available
+      if (drvSession.pid) this.sessions.update(sessionId, { pid: drvSession.pid, pidStartTime: processStartTime(drvSession.pid) });
+      // Poll native id shortly
+      for (let i = 0; i < 10; i++) {
+        await new Promise((r) => setTimeout(r, 200));
+        if (cancelled()) {
+          try { await driver.stop(drvSession); } catch {}
+          return;
+        }
+        const handle = driver.getHandle?.(sessionId);
+        if (
+          handle &&
+          typeof handle === "object" &&
+          "nativeSessionId" in handle &&
+          typeof handle.nativeSessionId === "string" &&
+          handle.nativeSessionId !== session.nativeSessionId
+        ) {
+          this.sessions.update(sessionId, { nativeSessionId: handle.nativeSessionId });
+          session.nativeSessionId = handle.nativeSessionId;
+          break;
+        }
+        if (drvSession.nativeSessionId) {
+          this.sessions.update(sessionId, { nativeSessionId: drvSession.nativeSessionId });
+          break;
+        }
+      }
+
+      if (cancelled()) {
+        try { await driver.stop(drvSession); } catch {}
+        return;
+      }
+    } finally {
+      pendingStart.resolve();
+      this.pendingDriverStarts.delete(pendingStart.promise);
     }
+    options?.onStarted?.();
     // Attach events
     await this.attachDriverEvents(sessionId, driver, drvSession);
+  }
+
+  private async executeFallback(sessionId: string, plan: PendingBootFallback): Promise<void> {
+    if (this.fallbackInFlight.has(sessionId)) return;
+    this.fallbackInFlight.add(sessionId);
+    try {
+      if (this.shuttingDown || this.cancellingFallback.has(sessionId)) return;
+      const current = this.sessions.get(sessionId);
+      if (!current || isTerminalStatus(current.status) || current.origin === "open" || !current.role) return;
+
+      const allEventsBefore = this.events.listAll(sessionId);
+      if (this.shuttingDown || this.cancellingFallback.has(sessionId)) return;
+
+      const cfg = loadConfig();
+      const tierStart = resolveTierStart(plan.to, current.effort);
+      if (tierStart.warning) appendDaemonLog(`fallback ${sessionId} ${tierStart.warning}`);
+      const nextEffort = tierStart.effort;
+      const nextModel = tierStart.model;
+      const nextSandbox = plan.to.harness === "codex"
+        ? current.sandbox ?? resolveDefaultSandbox(cfg)
+        : undefined;
+      const nextBypass = plan.to.harness === "codex"
+        ? current.dangerouslyBypassApprovalsAndSandbox
+        : false;
+      const nextFast = plan.to.harness === "claude" ? false : current.fast;
+
+      const originalPrompt = extractOriginalPrompt(allEventsBefore);
+      const withNotice = buildFallbackPrompt(originalPrompt ?? "");
+      const nextPrompt = originalPrompt !== undefined && firstTurnHasRawPrompt(allEventsBefore)
+        ? resolveRolePrompt(resolvePluginDir(), current.role, withNotice)
+        : withNotice;
+
+      // Everything below is the switch itself and must be all-or-nothing: a
+      // cancellation raised while the prompt was composed leaves the row
+      // claiming a tier that never runs, and the event log recording it.
+      if (this.shuttingDown || this.cancellingFallback.has(sessionId)) return;
+
+      if (plan.mode === "emit_and_start") {
+        const from = plan.from ?? {
+          harness: current.agent,
+          model: current.model ?? "",
+        };
+        const fallbackEvent: SessionFallbackEvent = {
+          type: "session.fallback",
+          sessionId,
+          timestamp: new Date().toISOString(),
+          from: { harness: from.harness, model: from.model },
+          to: { harness: plan.to.harness, model: nextModel },
+          reason: "USAGE_LIMIT",
+          tier: plan.index,
+        };
+        this.emit(sessionId, fallbackEvent);
+      }
+
+      rotateSessionLogs(sessionId, Math.max(0, plan.logGeneration - 1));
+
+      this.sessions.update(sessionId, {
+        agent: plan.to.harness,
+        model: nextModel,
+        effort: nextEffort ?? null,
+        sandbox: (nextSandbox ?? null) as unknown as CodexSandbox | undefined,
+        dangerouslyBypassApprovalsAndSandbox: nextBypass,
+        fast: nextFast,
+        nativeSessionId: null,
+        pid: null,
+        pidStartTime: null,
+        logOffset: 0,
+        stderrOffset: 0,
+        status: "starting",
+        failure: null,
+        lastEvent: `fallback: ${plan.to.harness}/${nextModel}`.slice(0, 200),
+        updatedAt: new Date(),
+      });
+
+      await this.startDriverForSession(sessionId, nextPrompt, nextModel, {
+        logGeneration: plan.logGeneration,
+        isFallbackStart: true,
+        onStarted: () => {
+          this.fallbackInFlight.delete(sessionId);
+          this.cancellingFallback.delete(sessionId);
+        },
+      });
+    } catch (e) {
+      if (this.shuttingDown || this.cancellingFallback.has(sessionId)) return;
+      const msg = errorMessage(e);
+      const failure = classifyStartFailure(e);
+      const failEv: AgentEvent = {
+        type: "session.failed",
+        sessionId,
+        timestamp: new Date().toISOString(),
+        error: msg,
+        failure,
+        raw: e,
+      };
+      try { this.events.append(sessionId, failEv); } catch {}
+      try { this.sessions.setStatus(sessionId, "failed", { lastEvent: msg.slice(0, 200), failure }); } catch {}
+      this.broadcast(sessionId, failEv);
+    } finally {
+      this.fallbackInFlight.delete(sessionId);
+      this.cancellingFallback.delete(sessionId);
+    }
   }
 
   /** Best-effort queue cancel; stop/release own the terminal outcome. */
@@ -1774,7 +2106,9 @@ class Daemon {
       early.code = "SERVICE_UNAVAILABLE";
       throw early;
     }
-    this.sessions.setStatus(s.id, "working", { lastEvent: `send: ${message.slice(0, 80)}` });
+    // A new turn puts the session back in play: a later failure or question
+    // must reach the console again.
+    this.sessions.setStatus(s.id, "working", { lastEvent: `send: ${message.slice(0, 80)}`, dismissedAt: null });
     const turnEvent: AgentEvent = {
       type: "turn.started",
       sessionId: s.id,
@@ -1786,6 +2120,9 @@ class Daemon {
       id: s.id,
       runId: s.runId ?? undefined,
       nativeSessionId: s.nativeSessionId,
+      // Keep the rotated-log namespace: this turn runs on the tier the
+      // session is on, and an earlier tier may have written at these offsets.
+      logGeneration: deriveTierProgress(this.events.listAll(s.id)).usageLimitFallbacks,
       cwd: s.worktree || s.cwd,
       model: s.model,
       effort: s.effort,
@@ -1903,7 +2240,11 @@ class Daemon {
   // log file, so retry the same event until the store frees up instead of
   // failing a live session. Returns undefined when shutdown interrupts the
   // wait (the drain owns the outcome); any other error propagates.
-  private async persistDriverEvent(sessionId: string, driver: AgentDriver, ev: AgentEvent): Promise<number | undefined> {
+  private async persistDriverEvent(
+    sessionId: string,
+    driver: AgentDriver,
+    ev: AgentEvent,
+  ): Promise<{ inserted: number; fallbackPlan?: NextFallbackTierPlan; event: AgentEvent } | undefined> {
     const db = this.db.getHandle();
     for (let attempt = 0; ; attempt += 1) {
       try {
@@ -1912,17 +2253,59 @@ class Daemon {
         // the upgrade, which no busy handler retries.
         db.exec("BEGIN IMMEDIATE");
         try {
-          const inserted = this.events.append(sessionId, ev, ev.raw);
+          let fallbackPlan: NextFallbackTierPlan | undefined;
+          let eventToPersist: AgentEvent = ev;
+          let usageLimitCooldown: { harness: AgentId; until: Date } | undefined;
+          if (ev.type === "session.failed" && ev.failure?.code === "USAGE_LIMIT") {
+            const current = this.sessions.get(sessionId);
+            if (current && current.status !== "stopped") {
+              const cfg = loadConfig();
+              const parsedReset = ev.failure.resetsAt ? Date.parse(ev.failure.resetsAt) : Number.NaN;
+              const until = Number.isFinite(parsedReset)
+                ? new Date(parsedReset)
+                : new Date(Date.now() + resolveCooldownMinutes(cfg) * 60_000);
+              usageLimitCooldown = { harness: current.agent, until };
+              if (!this.fallbackInFlight.has(sessionId)) {
+                const role = parseRole(current.role ?? undefined);
+                const tiers = resolveRoleTiers(role, cfg);
+                const allEvents = this.events.listAll(sessionId);
+                const plan = nextFallbackTier({
+                  session: current,
+                  failure: ev.failure,
+                  tiers,
+                  events: allEvents,
+                  shuttingDown: this.shuttingDown,
+                  stopRequested: this.cancellingFallback.has(sessionId),
+                });
+                if (plan) {
+                  fallbackPlan = plan;
+                } else {
+                  eventToPersist = { ...ev, failure: exhaustedTierFailure(ev.failure, allEvents) };
+                }
+              }
+            }
+          }
+          const inserted = this.events.append(sessionId, eventToPersist, eventToPersist.raw);
           const offsets = driver.getOffsets?.(sessionId);
           if (offsets) {
             this.sessions.update(sessionId, { logOffset: offsets.log, stderrOffset: offsets.stderr });
           }
           if (inserted !== 0) {
-            // Update session status based on event.
-            this.updateSessionFromEvent(sessionId, ev, inserted);
+            if (usageLimitCooldown) {
+              this.cooldowns.set(usageLimitCooldown.harness, usageLimitCooldown.until, "USAGE_LIMIT");
+            }
+            if (fallbackPlan) {
+              // Keep the session non-terminal while switching tiers.
+              this.sessions.update(sessionId, { updatedAt: new Date() });
+            } else {
+              // Update session status based on event.
+              this.updateSessionFromEvent(sessionId, eventToPersist, inserted);
+            }
+          } else {
+            fallbackPlan = undefined;
           }
           db.exec("COMMIT");
-          return inserted;
+          return { inserted, fallbackPlan, event: eventToPersist };
         } catch (error) {
           try { db.exec("ROLLBACK"); } catch {}
           throw error;
@@ -1944,11 +2327,17 @@ class Daemon {
         if (this.sessionLocks.has(sessionId) && (ev.type === "session.completed" || ev.type === "session.failed")) {
           continue;
         }
-        const inserted = await this.persistDriverEvent(sessionId, driver, ev);
-        if (inserted === undefined) return;
+        const persisted = await this.persistDriverEvent(sessionId, driver, ev);
+        if (persisted === undefined) return;
+        if (persisted.fallbackPlan) {
+          // Do not broadcast the intermediate session.failed (would emit `done`
+          // and terminate foreground `run` / `wait` callers mid-fallback).
+          void this.executeFallback(sessionId, { mode: "emit_and_start", ...persisted.fallbackPlan });
+          return;
+        }
         // Broadcast only after the durable event+cursor commit, and never
         // broadcast a replay that was already in the event store.
-        if (inserted !== 0) this.broadcast(sessionId, ev);
+        if (persisted.inserted !== 0) this.broadcast(sessionId, persisted.event);
       }
     } catch (e) {
       if (this.shuttingDown) return;
@@ -1980,7 +2369,8 @@ class Daemon {
       if (last?.type === "session.completed") {
         this.sessions.setStatus(sessionId, "completed", { lastEvent: last.reason || "completed" });
       } else if (last?.type === "session.failed") {
-        this.sessions.setStatus(sessionId, "failed", { lastEvent: last.error?.slice(0, 200), failure: last.failure });
+        const failure = last.failure ?? classifyFailure(last.error ?? "");
+        this.sessions.setStatus(sessionId, "failed", { lastEvent: last.error?.slice(0, 200), failure });
       } else {
         // Stream ended with NO terminal event: the harness died without
         // reporting (the EPIPE class of crash). A false "completed" makes a
@@ -2046,6 +2436,9 @@ class Daemon {
         if (ev.nativeSessionId) this.sessions.update(sessionId, { nativeSessionId: ev.nativeSessionId });
       } else if (ev.type === "session.completed") {
         this.sessions.setStatus(sessionId, "completed", { lastEvent: ev.reason || "completed" });
+        if (current && ev.reason !== "stopped") {
+          this.cooldowns.clear(current.agent);
+        }
       } else if (ev.type === "session.failed") {
         this.sessions.setStatus(sessionId, "failed", { lastEvent: ev.error.slice(0, 200), failure: ev.failure });
       } else if (ev.type === "tool.started") {
@@ -2144,6 +2537,10 @@ class Daemon {
     for (const s of actives) {
       await this.markInterrupted(s, reason);
     }
+
+    // A start may still be waiting for its process handle. Let its cancellation
+    // path stop that process before the daemon exits and loses the handle.
+    await Promise.all(this.pendingDriverStarts);
 
     // Bounded grace per session, in parallel so 5+ sessions fit the delay
     // budget. Identity-checked: a recycled PID is never signaled. A row with

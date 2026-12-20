@@ -609,7 +609,13 @@ export function collectSelections(
   const agents: Partial<Record<Role, RoleBinding>> = { ...(existing ?? {}) };
   for (const result of results) {
     if (result.kind !== "picked") continue;
-    agents[result.role as Role] = { harness: result.harness as AgentId, model: result.id };
+    const role = result.role as Role;
+    const existingFallbacks = existing?.[role]?.fallbacks;
+    agents[role] = {
+      harness: result.harness as AgentId,
+      model: result.id,
+      ...(Array.isArray(existingFallbacks) ? { fallbacks: existingFallbacks } : {}),
+    };
   }
   const aborted = results.some((result) => result.kind === "aborted");
   return { agents, write: shown > 0 && !aborted };

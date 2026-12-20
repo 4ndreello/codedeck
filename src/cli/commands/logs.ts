@@ -1,5 +1,6 @@
 import type { Command } from "commander";
 import { IpcClient } from "../../daemon/ipc.js";
+import { isTerminalStatus } from "../../core/session.js";
 
 export function formatEvent(ev: any): string {
   const t = new Date(ev.timestamp).toLocaleTimeString();
@@ -30,6 +31,8 @@ export function formatEvent(ev: any): string {
         const tag = f ? ` [${f.blame}${f.retryable ? ", retryable" : ""}]` : "";
         return `[${t}] ✗ Session failed${tag}: ${ev.error}`;
       }
+    case "session.fallback":
+      return `[${t}] ↘ Fallback to tier ${ev.tier}: ${ev.from.harness}/${ev.from.model} -> ${ev.to.harness}/${ev.to.model} (${ev.reason})`;
     case "error":
       return `[${t}] ✗ Error: ${ev.error}`;
     case "permission.requested":
@@ -89,6 +92,7 @@ export function registerLogsCommand(program: Command): void {
       // Follow mode: subscribe
       console.log(`\n— following ${id} (Ctrl+C to exit) —\n`);
 
+      let off = () => {};
       const onEvent = (ev: any) => {
         if (opts.json) {
           console.log(JSON.stringify(ev));
@@ -99,18 +103,41 @@ export function registerLogsCommand(program: Command): void {
           else console.log(formatEvent(ev));
         }
         if (ev.type === "session.completed" || ev.type === "session.failed") {
-          console.log(`\n— session ${ev.type === "session.completed" ? "completed" : "failed"} —`);
-          process.exit(ev.type === "session.failed" ? 1 : 0);
+          void finishIfTerminal(ev);
         }
       };
 
-      const off = client.subscribe(id, onEvent, () => {
+      // A terminal frame is not the end while the daemon is still switching
+      // tiers: it persists the intermediate USAGE_LIMIT failure with the row
+      // left working and starts the next tier. Only a terminal row ends the
+      // follow, including the exit status.
+      const finishIfTerminal = async (ev: any): Promise<void> => {
+        let status: string | undefined;
+        let failure: any;
+        try {
+          const info: any = await client.request("session.get", { id });
+          status = info.session.status;
+          failure = info.session.failure;
+        } catch {
+          status = undefined;
+        }
+        if (status !== undefined && !isTerminalStatus(status as any)) return;
+        const failed = status !== undefined
+          ? status === "failed" || status === "orphaned" || status === "interrupted"
+          : ev.type === "session.failed";
+        console.log(`\n— session ${failed ? "failed" : "completed"} —`);
+        off();
+        process.exit(failed ? 1 : 0);
+      };
+
+      off = client.subscribe(id, onEvent, () => {
         console.log("\n— stream ended —");
         process.exit(0);
       }, (err) => {
         console.error(`Subscribe error: ${err.message}`);
         process.exit(1);
       });
+
 
       process.on("SIGINT", () => {
         console.log("\nDetached.");

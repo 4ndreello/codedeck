@@ -115,6 +115,17 @@ describe("codedeck run --role", () => {
     expect(params.prompt).toContain("You are the CodeDeck reviewer.");
     expect(params.prompt).toMatch(/\n\n---\n\ndo the thing$/);
     expect(params.prompt).not.toMatch(/^---/);
+    expect(params.rawPrompt).toBe("do the thing");
+  });
+
+  it("sends rawPrompt alongside the composed prompt when no role is specified", async () => {
+    await expect(runProgram(["do the thing", "--agent", "codex", "--effort", "high", "--bg"]))
+      .rejects.toThrow(Exited);
+
+    const [, params] = request.mock.calls[0];
+    expect(params.rawPrompt).toBe("do the thing");
+    expect(params.prompt).toMatch(/\n\n---\n\ndo the thing$/);
+    expect(params.prompt).not.toBe(params.rawPrompt);
   });
 
   it("sends only the headless run section before the task without the flag", async () => {
@@ -247,5 +258,41 @@ describe("the harness and model a role is bound to", () => {
       model: "claude-configured",
     });
     expect(errors.join("\n")).toMatch(/role "auditor" is not bound/);
+  });
+
+  it("prints skipped cooldown harnesses and until timestamps on stderr without polluting --json stdout", async () => {
+    const until1 = "2026-12-20T00:00:00.000Z";
+    const until2 = "2026-12-20T01:30:00.000Z";
+    const session = { id: "abcd", agent: "opencode", model: "deepseek/r1" };
+    request.mockResolvedValue({
+      session,
+      skippedTiers: [
+        { harness: "claude", model: "claude-opus", until: until1 },
+        { harness: "codex", model: "gpt-5", until: until2 },
+      ],
+    });
+    const logs: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      logs.push(args.join(" "));
+    });
+
+    await expect(runProgram(["do the thing", "--agent", "claude", "--effort", "high", "--bg", "--json"]))
+      .rejects.toThrow(expect.objectContaining({ code: 0 }));
+
+    expect(JSON.parse(logs.join("\n"))).toEqual(session);
+    const stderr = errors.join("\n");
+    expect(stderr).toContain("claude");
+    expect(stderr).toContain(until1);
+    expect(stderr).toContain("codex");
+    expect(stderr).toContain(until2);
+  });
+
+  it("writes nothing to stderr for cooldowns when skippedTiers is absent", async () => {
+    request.mockResolvedValue({ session: { id: "abcd", agent: "codex" } });
+
+    await expect(runProgram(["do the thing", "--agent", "codex", "--effort", "high", "--bg", "--json"]))
+      .rejects.toThrow(expect.objectContaining({ code: 0 }));
+
+    expect(errors).toEqual([]);
   });
 });

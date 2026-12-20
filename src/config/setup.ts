@@ -338,9 +338,26 @@ export function buildSetupPlan(
   const currentAgents = jsonObject(currentConfig.agents)
     ? currentConfig.agents as Partial<Record<Role, RoleBinding>>
     : {};
+  const mergedAgents: Partial<Record<Role, RoleBinding>> = { ...currentAgents };
+  for (const [role, nextBinding] of Object.entries(selections.agents) as Array<[Role, RoleBinding | undefined]>) {
+    if (nextBinding === undefined) continue;
+    if (!Object.hasOwn(nextBinding, "fallbacks")) {
+      const existingFallbacks = currentAgents[role]?.fallbacks;
+      mergedAgents[role] = Array.isArray(existingFallbacks)
+        ? { ...nextBinding, fallbacks: existingFallbacks }
+        : nextBinding;
+      continue;
+    }
+    if (Array.isArray(nextBinding.fallbacks) && nextBinding.fallbacks.length === 0) {
+      const { fallbacks: _cleared, ...withoutFallbacks } = nextBinding;
+      mergedAgents[role] = withoutFallbacks;
+      continue;
+    }
+    mergedAgents[role] = nextBinding;
+  }
   const updatedTarget: CodedeckConfig = {
     ...currentConfig,
-    agents: { ...currentAgents, ...selections.agents },
+    agents: mergedAgents,
   };
   if (selections.orchestrator !== undefined) {
     updatedTarget.orchestrator = {

@@ -1,115 +1,108 @@
 /** Local staged/unstaged review UI served by `codedeck review`.
  *
- * Self-contained page (no external requests besides `api/review`): file
+ * Rendered inside the console shell. Self-contained page (no external requests besides `api/review`): file
  * tree on the left, unified diff on the right, per-line comment boxes
  * with a "copy markdown" export (`file:line` + quoted code + free text).
  * Drafts persist in localStorage; nothing is sent anywhere.
  */
-export const REVIEW_PAGE: string = `<!doctype html>
-<html lang="pt-BR">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CodeDeck review local</title>
-<link rel="icon" href="data:,">
-<style>
-  :root { color-scheme: dark; }
-  * { box-sizing: border-box; }
-  body { font-family: system-ui, sans-serif; margin: 0; background: #08090c; color: #f5f5f7; }
-  header { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 12px;
-    padding: 12px 16px; background: rgba(10,12,16,.94); border-bottom: 1px solid rgba(255,255,255,.1);
+import { renderShell } from "./shell.js";
+
+const REVIEW_CSS = `
+  .review-head { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 12px;
+    padding: 12px 16px; background: var(--bg); border-bottom: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
     backdrop-filter: blur(10px); flex-wrap: wrap; }
-  header h1 { font-size: 15px; margin: 0; }
-  header h1 .live { display: inline-block; width: 8px; height: 8px; border-radius: 99px; background: #0a84ff; margin-right: 8px; }
-  #meta { font-size: 12px; color: #98989f; }
-  #meta b { color: #f5f5f7; }
-  header .spacer { flex: 1; }
-  header input[type="search"] { background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.12);
-    border-radius: 8px; color: #f5f5f7; padding: 6px 10px; font-size: 12.5px; font-family: inherit; width: 200px; }
-  header button { border: 1px solid rgba(255,255,255,.14); background: rgba(10,132,255,.25); color: #f5f5f7;
+  .review-head h1 { font-size: 15px; margin: 0; }
+  .review-head h1 .live { display: inline-block; width: 8px; height: 8px; border-radius: 99px; background: var(--blue); margin-right: 8px; }
+  #meta { font-size: 12px; color: var(--text-dim); }
+  #meta b { color: var(--text); }
+  .review-head .spacer { flex: 1; }
+  .review-head input[type="search"] { background: color-mix(in srgb, var(--text) 6%, transparent); border: 1px solid color-mix(in srgb, var(--text) 12%, transparent);
+    border-radius: 8px; color: var(--text); padding: 6px 10px; font-size: 12.5px; font-family: inherit; width: 200px; }
+  .review-head button { border: 1px solid color-mix(in srgb, var(--text) 14%, transparent); background: color-mix(in srgb, var(--blue) 25%, transparent); color: var(--text);
     border-radius: 8px; padding: 7px 12px; cursor: pointer; font-family: inherit; font-size: 12.5px; }
-  header button.ghost { background: transparent; }
-  header button:hover { border-color: rgba(255,255,255,.3); }
+  .review-head button.ghost { background: transparent; }
+  .review-head button:hover { border-color: color-mix(in srgb, var(--text) 30%, transparent); }
   #layout { display: flex; align-items: flex-start; }
-  #files { position: sticky; top: 57px; width: 280px; max-height: calc(100vh - 57px); overflow-y: auto;
-    border-right: 1px solid rgba(255,255,255,.08); padding: 12px; flex-shrink: 0; }
-  #files h2 { font-size: 11px; letter-spacing: .06em; color: #98989f; margin: 0 0 8px; }
+  #files { position: sticky; top: 57px; align-self: flex-start; width: 280px; max-height: calc(100vh - 57px); overflow-y: auto;
+    border-right: 1px solid color-mix(in srgb, var(--text) 8%, transparent); padding: 12px; flex-shrink: 0; }
+  #files h2 { font-size: 11px; letter-spacing: .06em; color: var(--text-dim); margin: 0 0 8px; }
   #files ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-  #files li a { display: flex; gap: 8px; align-items: baseline; font-size: 12.5px; color: #c7c7cc;
+  #files li a { display: flex; gap: 8px; align-items: baseline; font-size: 12.5px; color: var(--text-muted);
     text-decoration: none; padding: 5px 8px; border-radius: 7px; word-break: break-all; }
-  #files li a:hover { background: rgba(255,255,255,.06); }
-  #files li a.hasComments { color: #f5f5f7; }
+  #files li a:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
+  #files li a.hasComments { color: var(--text); }
   .st { font-size: 10.5px; font-weight: 700; width: 14px; flex-shrink: 0; text-align: center; }
-  .st.M { color: #ff9f0a; } .st.A { color: #30d158; } .st.D { color: #ff453a; } .st.R { color: #0a84ff; }
-  .cnt { margin-left: auto; font-size: 10.5px; background: rgba(10,132,255,.3); border-radius: 99px;
+  .st.M { color: var(--amber); } .st.A { color: var(--green); } .st.D { color: var(--red); } .st.R { color: var(--blue); }
+  .cnt { margin-left: auto; font-size: 10.5px; background: color-mix(in srgb, var(--blue) 30%, transparent); border-radius: 99px;
     padding: 1px 7px; flex-shrink: 0; }
   #main { flex: 1; min-width: 0; padding: 16px 20px 60px; }
-  .file { border: 1px solid rgba(255,255,255,.1); border-radius: 12px; margin-bottom: 18px; overflow: hidden; }
-  .file > h3 { margin: 0; padding: 10px 14px; font-size: 13px; background: rgba(255,255,255,.04);
+  .file { border: 1px solid color-mix(in srgb, var(--text) 10%, transparent); border-radius: 12px; margin-bottom: 18px; overflow: hidden; }
+  .file > h3 { margin: 0; padding: 10px 14px; font-size: 13px; background: color-mix(in srgb, var(--text) 4%, transparent);
     display: flex; gap: 10px; align-items: baseline; word-break: break-all; }
-  .file > h3 .old { color: #636366; font-weight: 400; font-size: 12px; }
-  .hunkhead { padding: 4px 14px; font-size: 11.5px; color: #636366; background: rgba(255,255,255,.02);
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-  table.diff { width: 100%; border-collapse: collapse; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  .file > h3 .old { color: var(--text-dim); font-weight: 400; font-size: 12px; }
+  .hunkhead { padding: 4px 14px; font-size: 11.5px; color: var(--text-dim); background: color-mix(in srgb, var(--text) 2%, transparent);
+    font-family: var(--font-mono); }
+  table.diff { width: 100%; border-collapse: collapse; font-family: var(--font-mono);
     font-size: 12px; line-height: 1.55; }
   table.diff td { padding: 0 10px; vertical-align: top; white-space: pre-wrap; word-break: break-word; }
-  td.no { width: 44px; min-width: 44px; text-align: right; color: #636366; user-select: none; cursor: pointer; }
-  td.no:hover { color: #f5f5f7; background: rgba(10,132,255,.25); }
-  tr.add td.code { background: rgba(48,209,88,.10); }
-  tr.del td.code { background: rgba(255,69,58,.10); }
-  tr.add td.no.new { color: #30d158; } tr.del td.no.old { color: #ff453a; }
-  .tok-k { color: #ff7b72; }
-  .tok-s { color: #a5d6ff; }
-  .tok-c { color: #8b949e; font-style: italic; }
-  .tok-n { color: #79c0ff; }
-  .tok-f { color: #d2a8ff; }
-  .sign { color: #636366; user-select: none; }
-  tr.chg td.code { background: rgba(255,159,10,.06); }
+  td.no { width: 44px; min-width: 44px; text-align: right; color: var(--text-dim); user-select: none; cursor: pointer; }
+  td.no:hover { color: var(--text); background: color-mix(in srgb, var(--blue) 25%, transparent); }
+  tr.add td.code { background: color-mix(in srgb, var(--green) 10%, transparent); }
+  tr.del td.code { background: color-mix(in srgb, var(--red) 10%, transparent); }
+  tr.add td.no.new { color: var(--green); } tr.del td.no.old { color: var(--red); }
+  .tok-k { color: var(--code-keyword); }
+  .tok-s { color: var(--code-string); }
+  .tok-c { color: var(--code-comment); font-style: italic; }
+  .tok-n { color: var(--code-number); }
+  .tok-f { color: var(--code-function); }
+  .sign { color: var(--text-dim); user-select: none; }
+  tr.chg td.code { background: color-mix(in srgb, var(--amber) 6%, transparent); }
   .wd, .wd-del { border-radius: 3px; }
-  .wd { background: rgba(48,209,88,.38); }
-  .wd-del { background: rgba(255,69,58,.38); text-decoration: line-through; }
-  tr.cbox td { padding: 8px 12px 10px 54px; background: rgba(10,132,255,.07); }
-  .cbox textarea { width: 100%; min-height: 64px; background: rgba(255,255,255,.06);
-    border: 1px solid rgba(255,255,255,.14); border-radius: 8px; color: #f5f5f7;
+  .wd { background: color-mix(in srgb, var(--green) 38%, transparent); }
+  .wd-del { background: color-mix(in srgb, var(--red) 38%, transparent); text-decoration: line-through; }
+  tr.cbox td { padding: 8px 12px 10px 54px; background: color-mix(in srgb, var(--blue) 7%, transparent); }
+  .cbox textarea { width: 100%; min-height: 64px; background: color-mix(in srgb, var(--text) 6%, transparent);
+    border: 1px solid color-mix(in srgb, var(--text) 14%, transparent); border-radius: 8px; color: var(--text);
     padding: 8px 10px; font-size: 12.5px; font-family: inherit; resize: vertical; }
-  .cbox .row { display: flex; gap: 8px; margin-top: 8px; align-items: center; flex-wrap: wrap; }
-  .cbox button { border: 1px solid rgba(255,255,255,.14); background: rgba(10,132,255,.25); color: #f5f5f7;
+  .cbox .cbox-row { display: flex; gap: 8px; margin-top: 8px; align-items: center; flex-wrap: wrap; }
+  .cbox button { border: 1px solid color-mix(in srgb, var(--text) 14%, transparent); background: color-mix(in srgb, var(--blue) 25%, transparent); color: var(--text);
     border-radius: 8px; padding: 6px 12px; cursor: pointer; font-family: inherit; font-size: 12px; }
   .cbox button.ghost { background: transparent; }
-  .cbox .ok { font-size: 11.5px; color: #30d158; }
+  .cbox .ok { font-size: 11.5px; color: var(--green); }
   .hasNote td.no { text-decoration: underline dotted; text-underline-offset: 3px; }
-  tr.sel td.code { background: rgba(10,132,255,.20); }
-  tr.sel td.no { background: rgba(10,132,255,.35); color: #fff; }
+  tr.sel td.code { background: color-mix(in srgb, var(--blue) 20%, transparent); }
+  tr.sel td.no { background: color-mix(in srgb, var(--blue) 35%, transparent); color: var(--text); }
   tr.thread td { padding: 6px 12px 10px 54px; }
-  .threadbox { border: 1px solid rgba(255,255,255,.12); border-radius: 10px; background: rgba(255,255,255,.03); overflow: hidden; }
-  .threadbox .thead { padding: 7px 12px; font-size: 11.5px; color: #98989f; border-bottom: 1px solid rgba(255,255,255,.08); }
+  .threadbox { border: 1px solid color-mix(in srgb, var(--text) 12%, transparent); border-radius: 10px; background: color-mix(in srgb, var(--text) 3%, transparent); overflow: hidden; }
+  .threadbox .thead { padding: 7px 12px; font-size: 11.5px; color: var(--text-dim); border-bottom: 1px solid color-mix(in srgb, var(--text) 8%, transparent); }
   .threadbox .tbody { padding: 9px 12px; font-size: 12.5px; white-space: pre-wrap; word-break: break-word; }
   .threadbox .trow { display: flex; gap: 8px; padding: 0 12px 10px; }
-  .threadbox button { border: 1px solid rgba(255,255,255,.14); background: transparent; color: #c7c7cc;
+  .threadbox button { border: 1px solid color-mix(in srgb, var(--text) 14%, transparent); background: transparent; color: var(--text-muted);
     border-radius: 7px; padding: 4px 10px; cursor: pointer; font-family: inherit; font-size: 11.5px; }
-  .threadbox button:hover { color: #f5f5f7; border-color: rgba(255,255,255,.3); }
-  #empty, #error { max-width: 640px; margin: 60px auto; text-align: center; color: #98989f; font-size: 14px; }
-  #error { color: #ff453a; }
-  #toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: #1c1e22;
-    border: 1px solid rgba(255,255,255,.15); border-radius: 10px; padding: 8px 16px; font-size: 12.5px;
+  .threadbox button:hover { color: var(--text); border-color: color-mix(in srgb, var(--text) 30%, transparent); }
+  #empty, #error { max-width: 640px; margin: 60px auto; text-align: center; color: var(--text-dim); font-size: 14px; }
+  #error { color: var(--red); }
+  #toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--surface-selected);
+    border: 1px solid color-mix(in srgb, var(--text) 15%, transparent); border-radius: 10px; padding: 8px 16px; font-size: 12.5px;
     display: none; z-index: 50; }
   @media (max-width: 800px) { #files { display: none; } }
-</style>
-</head>
-<body>
-<header>
-  <h1><span class="live"></span>Review local</h1>
-  <span id="meta">carregando…</span>
+`;
+
+const REVIEW_BODY = `<header class="review-head">
+  <h1><span class="live"></span>Review changes</h1>
+  <span id="meta">loading…</span>
   <span class="spacer"></span>
-  <input id="filter" type="search" placeholder="filtrar arquivos…" aria-label="Filtrar arquivos">
-  <button id="copyAll" type="button" title="Copiar todos os comentários em markdown">Copiar todos (<span id="nComments">0</span>)</button>
+  <input id="filter" type="search" placeholder="filter files…" aria-label="Filter files">
+  <button id="copyAll" type="button" title="Copy every comment as markdown">Copy all (<span id="nComments">0</span>)</button>
 </header>
 <div id="layout">
-  <nav id="files" aria-label="Arquivos"><h2>ARQUIVOS</h2><ul id="fileList"></ul></nav>
+  <nav id="files" aria-label="Files"><h2>FILES</h2><ul id="fileList"></ul></nav>
   <div id="main"></div>
 </div>
-<div id="toast" role="status"></div>
-<script>
+<div id="toast" role="status"></div>`;
+
+/** The page script, exported so tests can run it without the shell's own script. */
+export const REVIEW_SCRIPT = `
 "use strict";
 var main = document.getElementById("main");
 var meta = document.getElementById("meta");
@@ -250,7 +243,7 @@ function formatComment(c) {
   return "\`" + anchor + "\`\\n" + mark + "> \`\`\`" + lang + "\\n" + quoted + "\\n> \`\`\`\\n" + String(c.body).trim();
 }
 function copyText(t, okMsg) {
-  function done() { toast(okMsg || "markdown copiado"); refreshCounts(); }
+  function done() { toast(okMsg || "markdown copied"); refreshCounts(); }
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(t).then(done, function () { fallback(); });
   } else fallback();
@@ -259,7 +252,7 @@ function copyText(t, okMsg) {
     ta.value = t;
     document.body.appendChild(ta);
     ta.select();
-    try { document.execCommand("copy"); done(); } catch (e) { toast("falha ao copiar"); }
+    try { document.execCommand("copy"); done(); } catch (e) { toast("could not copy"); }
     document.body.removeChild(ta);
   }
 }
@@ -377,31 +370,31 @@ function commentRow(file, line, code, deleted, endLine, onClose) {
   td.colSpan = 2;
   var spec = endLine && endLine !== line ? line + "-" + endLine : String(line);
   var ta = document.createElement("textarea");
-  ta.placeholder = "comentar " + file + ":" + spec + "… (shift+enter envia)";
-  ta.setAttribute("aria-label", "Comentário em " + file + ":" + spec);
+  ta.placeholder = "comment on " + file + ":" + spec + "… (shift+enter sends)";
+  ta.setAttribute("aria-label", "Comment on " + file + ":" + spec);
   var prev = loadDraft(file, line, endLine);
   if (prev && prev.body) ta.value = prev.body;
   var row = document.createElement("div");
-  row.className = "row";
+  row.className = "cbox-row";
   var btnSend = document.createElement("button");
   btnSend.type = "button";
-  btnSend.textContent = "Enviar";
-  btnSend.title = "salva e recolhe — exporte tudo em Copiar todos no topo";
+  btnSend.textContent = "Send";
+  btnSend.title = "saves and collapses; Copy all at the top exports everything";
   var btnClear = document.createElement("button");
   btnClear.type = "button";
   btnClear.className = "ghost";
-  btnClear.textContent = "Limpar";
+  btnClear.textContent = "Clear";
   var ok = document.createElement("span");
   ok.className = "ok";
   btnSend.addEventListener("click", function () {
-    if (!ta.value.trim()) { toast("escreva o comentário antes de enviar"); return; }
+    if (!ta.value.trim()) { toast("write the comment before sending"); return; }
     var saved = { file: file, line: line, endLine: endLine, code: code, body: ta.value, deleted: deleted };
     saveDraft(file, line, { code: code, body: ta.value, deleted: deleted }, endLine);
     refreshCounts();
     tr.remove();
     if (onClose) onClose();
     renderThread(saved);
-    toast("salvo ✓ — Copiar todos no topo exporta tudo");
+    toast("saved; Copy all at the top exports everything");
   });
   ta.addEventListener("keydown", function (ev) {
     if (ev.key === "Enter" && ev.shiftKey) {
@@ -461,7 +454,7 @@ function renderThread(d) {
   box.className = "threadbox";
   var head = document.createElement("div");
   head.className = "thead";
-  head.textContent = lo === hi ? "Comentário na linha " + lo : "Comentário nas linhas " + lo + "-" + hi;
+  head.textContent = lo === hi ? "Comment on line " + lo : "Comment on lines " + lo + "-" + hi;
   var body = document.createElement("div");
   body.className = "tbody";
   body.textContent = d.body;
@@ -469,13 +462,13 @@ function renderThread(d) {
   trow.className = "trow";
   var bCopy = document.createElement("button");
   bCopy.type = "button";
-  bCopy.textContent = "Copiar";
+  bCopy.textContent = "Copy";
   bCopy.addEventListener("click", function () {
-    copyText(formatComment({ file: d.file, line: d.line, endLine: d.endLine, code: d.code, body: d.body, deleted: d.deleted }), "comentário copiado");
+    copyText(formatComment({ file: d.file, line: d.line, endLine: d.endLine, code: d.code, body: d.body, deleted: d.deleted }), "comment copied");
   });
   var bEdit = document.createElement("button");
   bEdit.type = "button";
-  bEdit.textContent = "Editar";
+  bEdit.textContent = "Edit";
   bEdit.addEventListener("click", function () {
     tr.remove();
     var ed = commentRow(d.file, d.line, d.code, d.deleted, d.endLine, null);
@@ -485,12 +478,12 @@ function renderThread(d) {
   });
   var bDel = document.createElement("button");
   bDel.type = "button";
-  bDel.textContent = "Excluir";
+  bDel.textContent = "Delete";
   bDel.addEventListener("click", function () {
     saveDraft(d.file, d.line, null, d.endLine);
     refreshCounts();
     tr.remove();
-    toast("comentário excluído");
+    toast("comment deleted");
   });
   trow.appendChild(bCopy);
   trow.appendChild(bEdit);
@@ -506,11 +499,11 @@ function render(data) {
   main.innerHTML = "";
   fileList.innerHTML = "";
   var files = data.files || [];
-  meta.innerHTML = "ref <b>" + esc(data.ref || "HEAD") + "</b> · <b>" + files.length + "</b> arquivos" +
-    (data.truncated ? " · <b>truncado</b>" : "") +
+  meta.innerHTML = "ref <b>" + esc(data.ref || "HEAD") + "</b> · <b>" + files.length + "</b> files" +
+    (data.truncated ? " · <b>truncated</b>" : "") +
     (data.base ? " · " + esc(String(data.base).slice(0, 8)) : "");
   if (!files.length) {
-    main.innerHTML = '<div id="empty">Nada para revisar — working tree limpo contra ' + esc(data.ref || "HEAD") + ".</div>";
+    main.innerHTML = '<div id="empty">Nothing to review: the working tree is clean against ' + esc(data.ref || "HEAD") + ".</div>";
     refreshCounts();
     return;
   }
@@ -540,13 +533,13 @@ function render(data) {
     sec.appendChild(h);
     if (f.binary) {
       var p = document.createElement("p");
-      p.style.cssText = "padding:4px 14px 12px;color:#98989f;font-size:12.5px";
-      p.textContent = "arquivo binário — sem diff textual.";
+      p.style.cssText = "padding:4px 14px 12px;color:var(--text-dim);font-size:12.5px";
+      p.textContent = "binary file, no text diff.";
       sec.appendChild(p);
     } else if (f.tooLarge) {
       var q = document.createElement("p");
-      q.style.cssText = "padding:4px 14px 12px;color:#98989f;font-size:12.5px";
-      q.textContent = "arquivo grande demais para exibir — veja no git.";
+      q.style.cssText = "padding:4px 14px 12px;color:var(--text-dim);font-size:12.5px";
+      q.textContent = "file too large to show; see it in git.";
       sec.appendChild(q);
     }
     (f.hunks || []).forEach(function (hu) {
@@ -589,7 +582,7 @@ function render(data) {
         tdG.className = "no" + (pm ? "" : ln.type === "add" ? " new" : ln.type === "del" ? " old" : "");
         var showNo = showNew != null ? showNew : ln.oldNo;
         tdG.textContent = showNo != null ? String(showNo) : "";
-        tdG.title = "arraste para selecionar · clique comenta a linha" + (pm && ln.oldNo !== showNo ? " · era " + ln.oldNo + " no ref" : "");
+        tdG.title = "drag to select · click comments on the line" + (pm && ln.oldNo !== showNo ? " · was " + ln.oldNo + " in the ref" : "");
         var tdC = document.createElement("td");
         tdC.className = "code";
         if (pm) tdC.innerHTML = mergeWords(ln.text, showCode, lang);
@@ -635,19 +628,19 @@ function load() {
   }
   fetch("api/review?ref=" + encodeURIComponent(ref) + "&repo=" + encodeURIComponent(REPO))
     .then(function (res) {
-      if (!res.ok) throw new Error("review indisponível (HTTP " + res.status + ")");
+      if (!res.ok) throw new Error("review unavailable (HTTP " + res.status + ")");
       return res.json();
     })
     .then(render)
     .catch(function (err) {
-      meta.textContent = "erro";
+      meta.textContent = "error";
       main.innerHTML = '<div id="error">' + esc(err.message) + "</div>";
     });
 }
 document.getElementById("copyAll").addEventListener("click", function () {
   var drafts = allDrafts();
-  if (!drafts.length) { toast("nenhum comentário ainda — clique num número de linha"); return; }
-  copyText(drafts.map(formatComment).join("\\n\\n---\\n\\n"), drafts.length + " comentários copiados");
+  if (!drafts.length) { toast("no comments yet; click a line number"); return; }
+  copyText(drafts.map(formatComment).join("\\n\\n---\\n\\n"), drafts.length + " comments copied");
 });
 document.getElementById("filter").addEventListener("input", function (ev) {
   var q = ev.target.value.toLowerCase();
@@ -664,6 +657,12 @@ document.getElementById("filter").addEventListener("input", function (ev) {
   });
 });
 load();
-</script>
-</body>
-</html>`;
+`;
+
+export const REVIEW_PAGE: string = renderShell({
+  active: "/review",
+  title: "Review",
+  detail: REVIEW_BODY,
+  css: REVIEW_CSS,
+  script: REVIEW_SCRIPT,
+});

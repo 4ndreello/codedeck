@@ -72,7 +72,9 @@ The exit code alone is not enough. It is the process status of `codedeck wait`, 
 | 0 | completed or stopped |
 | 1 | task failed, rerunning the same prompt will not help |
 | 2 | harness crashed, retryable |
-| 3 | infra error, or `interrupted` by power loss |
+| 3 | infra error (`USAGE_LIMIT` when no fallback remains), or `interrupted` by power loss |
+
+When `agents.<role>.fallbacks` is configured (capped at 3 tiers per role: the primary binding plus up to 2 fallbacks), the daemon handles `USAGE_LIMIT` automatically: it keeps the same session ID, emits a `session.fallback` event, and continues on the next tier in the same working directory. A harness that hits `USAGE_LIMIT` enters cooldown until `resetsAt` (when reported) or for `tiers.cooldownMinutes` (default `60`), so subsequent role runs skip it and report the skip on stderr. Usage-limit detection currently covers `codex`, `antigravity`, and `opencode` only.
 
 An `interrupted` session was cut off by a shutdown, not finished. Resume it with `codedeck send <id> "continue"`.
 
