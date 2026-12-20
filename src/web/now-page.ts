@@ -271,7 +271,10 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
   }
 
   function load() {
-    return getJson("/api/now" + (state.limit ? "?limit=" + state.limit : "")).then(function (data) {
+    var asked = state.limit;
+    return getJson("/api/now" + (asked ? "?limit=" + asked : "")).then(function (data) {
+      // A poll that left before Show more asked for a shorter page; its answer is dropped.
+      if (asked !== state.limit) return;
       state.data = data;
       state.failed = false;
       render();
