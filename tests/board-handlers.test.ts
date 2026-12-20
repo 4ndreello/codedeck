@@ -146,7 +146,9 @@ describe("handleBoardRequest decoration", () => {
     request("board.add", { project: "/repo", title: "Login flow", author: "human" });
     const linked = request("board.get", { cardId: 1 }, {
       ...deps,
-      sessions: { listByCards: () => [makeSession("session-a", "working")] },
+      sessions: { listByCards: () => [makeSession("session-a", "working", {
+        updatedAt: new Date("2026-12-19T13:00:00.000Z"),
+      })] },
       liveStatus: (session) => (session.id === "session-a" ? "failed" : session.status),
     });
 
@@ -160,6 +162,34 @@ describe("handleBoardRequest decoration", () => {
       },
     ]);
     expect(linked.result.card).toMatchObject({ column: "attention", attention: true });
+  });
+
+  it("groups listed sessions and attention by their own card", () => {
+    const first = store.add({ project: "/repo", title: "One", author: "human" });
+    const second = store.add({ project: "/repo", title: "Two", author: "human" });
+    sessions.create(makeSession("failed-a", "failed"));
+    sessions.create(makeSession("working-b", "working"));
+    sessions.create(makeSession("completed-b", "completed"));
+    store.linkSession(first.id, "failed-a");
+    store.linkSession(second.id, "working-b");
+    store.linkSession(second.id, "completed-b");
+
+    const response = request("board.list", { project: "/repo" }, { ...deps, sessions });
+
+    expect(response.result.cards).toMatchObject([
+      { id: first.id, column: "attention", attention: true },
+      { id: second.id, column: "doing", attention: false },
+    ]);
+    const [a, b] = response.result.cards;
+    expect(a.sessions.map((session: any) => [session.id, session.status])).toEqual([
+      ["failed-a", "failed"],
+    ]);
+    expect(b.sessions.map((session: any) => [session.id, session.status])).toEqual([
+      ["completed-b", "completed"],
+      ["working-b", "working"],
+    ]);
+    expect(a.sessions).toHaveLength(1);
+    expect(b.sessions).toHaveLength(2);
   });
 
   it("asks the lookup for exactly the listed cards", () => {

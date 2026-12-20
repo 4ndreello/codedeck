@@ -61,6 +61,29 @@ describe("BoardStore spec revisions", () => {
     });
   });
 
+  it("creates and logs revisions for whitespace-only text changes", () => {
+    withStore((store) => {
+      const card = store.add({ project: "/repo", title: "Login flow", author: "human" });
+      const bodies = ["Same text", "Same text\n", " Same text\n"];
+
+      for (const [index, body] of bodies.entries()) {
+        expect(store.writeSpec(card.id, body, "session-a")).toMatchObject({
+          revision: index + 1, changed: true,
+        });
+        expect(store.revision(card.id, index + 1)?.body).toBe(body);
+      }
+      expect(store.writeSpec(card.id, bodies[2]!, "session-a")).toMatchObject({
+        revision: 3, changed: false,
+      });
+      expect(store.log(card.id).slice(1).map(({ type, author, data }) => ({ type, author, data }))).toEqual(
+        bodies.map((_body, index) => ({
+          type: "spec_revised", author: "session-a", data: { revision: index + 1 },
+        })),
+      );
+      expect(store.revisions(card.id)).toHaveLength(3);
+    });
+  });
+
   it("keeps two writes from two connections as consecutive revisions", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "board-store-spec-"));
     const dbPath = path.join(dir, "shared.db");

@@ -114,6 +114,57 @@ describe("BoardStore cards", () => {
       vi.useRealTimers();
     }
   });
+
+  it.each([
+    ["move", (store: BoardStore, id: number) => store.move(id, "doing", "human")],
+    ["spec", (store: BoardStore, id: number) => store.writeSpec(id, "Spec", "human")],
+    ["edit", (store: BoardStore, id: number) => store.edit(id, { title: "Changed" }, "human")],
+    ["archive", (store: BoardStore, id: number) => store.setArchived(id, true, "human", false)],
+  ] as const)("orders projects by the latest %s", (_operation, change) => {
+    vi.useFakeTimers();
+    try {
+      withStore((store) => {
+        vi.setSystemTime(new Date("2026-12-19T10:00:00.000Z"));
+        const older = store.add({ project: "/a", title: "A1", author: "human" });
+        vi.setSystemTime(new Date("2026-12-19T10:00:01.000Z"));
+        store.add({ project: "/b", title: "B1", author: "human" });
+        expect(store.projects().map((project) => project.project)).toEqual(["/b", "/a"]);
+
+        vi.setSystemTime(new Date("2026-12-19T10:00:02.000Z"));
+        change(store, older.id);
+        expect(store.projects()).toEqual([
+          { project: "/a", cards: 1, updatedAt: "2026-12-19T10:00:02.000Z" },
+          { project: "/b", cards: 1, updatedAt: "2026-12-19T10:00:01.000Z" },
+        ]);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ranks three projects by their newest card rather than their oldest", () => {
+    vi.useFakeTimers();
+    try {
+      withStore((store) => {
+        vi.setSystemTime(new Date("2026-12-19T10:00:00.000Z"));
+        store.add({ project: "/a", title: "A1", author: "human" });
+        vi.setSystemTime(new Date("2026-12-19T10:00:01.000Z"));
+        store.add({ project: "/b", title: "B1", author: "human" });
+        vi.setSystemTime(new Date("2026-12-19T10:00:02.000Z"));
+        store.add({ project: "/c", title: "C1", author: "human" });
+        vi.setSystemTime(new Date("2026-12-19T10:00:03.000Z"));
+        store.add({ project: "/a", title: "A2", author: "human" });
+
+        expect(store.projects()).toEqual([
+          { project: "/a", cards: 2, updatedAt: "2026-12-19T10:00:03.000Z" },
+          { project: "/c", cards: 1, updatedAt: "2026-12-19T10:00:02.000Z" },
+          { project: "/b", cards: 1, updatedAt: "2026-12-19T10:00:01.000Z" },
+        ]);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("BoardStore move", () => {
@@ -185,6 +236,22 @@ describe("BoardStore edit", () => {
         author: "session-a",
         data: { from: null, to: "LINEAR-42" },
       });
+    });
+  });
+
+  it.each([
+    ["title", "Login flow", "login flow", "title_changed"],
+    ["ref", "R-1", "r-1", "ref_changed"],
+  ] as const)("logs a case-only change to the %s", (field, from, to, type) => {
+    withStore((store) => {
+      const card = store.add({ project: "/repo", title: "Login flow", ref: "R-1", author: "human" });
+
+      const edited = store.edit(card.id, { [field]: to }, "session-a");
+
+      expect(edited[field]).toBe(to);
+      expect(store.get(card.id)[field]).toBe(to);
+      expect(store.log(card.id).map((event) => event.type)).toEqual(["created", type]);
+      expect(store.log(card.id)[1]).toMatchObject({ type, author: "session-a", data: { from, to } });
     });
   });
 
