@@ -662,8 +662,23 @@ function stripTrailingSlashes(value: string): string {
   return value.slice(0, end);
 }
 
+// Worktrees live under ~/.codedeck/worktrees/<repo-hash>/<session>. That root
+// says nothing about the project, and its "codedeck" would match the alias
+// below for every worktree run, so drop it and keep the <repo-hash>/<session>
+// tail (a repo hash is itself an alias key).
+const WORKTREE_ROOT_MARKER = ".codedeck/worktrees/";
+
+function withoutWorktreeRoot(value: string): string {
+  const normalized = value.replaceAll("\\", "/");
+  const index = normalized.indexOf(WORKTREE_ROOT_MARKER);
+  return index === -1 ? value : normalized.slice(index + WORKTREE_ROOT_MARKER.length);
+}
+
 export function normalizeProjectName(row: { repository?: string | null; cwd?: string | null; worktree?: string | null }): string {
-  const all = [row.repository, row.cwd, row.worktree].filter(Boolean).join(" ");
+  const all = [row.repository, row.cwd, row.worktree]
+    .filter((value): value is string => Boolean(value))
+    .map(withoutWorktreeRoot)
+    .join(" ");
   if (all.includes("codedeck") || all.includes("3189bd7a") || all.includes("orchestrator-presets")) {
     return "codedeck";
   }
@@ -688,6 +703,14 @@ export function normalizeProjectName(row: { repository?: string | null; cwd?: st
   }
 
   const cwd = (row.cwd || "").replaceAll("\\", "/");
+  // Only a worktree path to go on (a run started inside another session's
+  // worktree): its <repo-hash> segment is the one stable per-repo name; the
+  // basename would be a session id.
+  const worktreePath = [repository, cwd].find((value) => value?.includes(WORKTREE_ROOT_MARKER));
+  if (worktreePath) {
+    const repoHash = withoutWorktreeRoot(worktreePath).split("/")[0];
+    if (repoHash) return repoHash;
+  }
   const wtMatch = cwd.match(/(.*?)(?:\.worktrees|-wt)(?:\/.*)?$/);
   if (wtMatch && wtMatch[1]) {
     const parts = stripTrailingSlashes(wtMatch[1]).split("/");

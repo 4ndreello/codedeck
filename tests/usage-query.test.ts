@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Database } from "../src/store/database.js";
-import { SessionStore } from "../src/store/sessions.js";
+import { SessionStore, normalizeProjectName } from "../src/store/sessions.js";
 import { NativeLinkStore } from "../src/store/native-links.js";
 import type { Session } from "../src/core/session.js";
 
@@ -380,5 +380,42 @@ describe("SessionStore.queryUsage", () => {
     const result = roStore.queryUsage({ period: "all" });
     expect(result.totals.sessionCount).toBe(0);
     readOnlyDb.close();
+  });
+});
+
+describe("normalizeProjectName", () => {
+  const worktreeRoot = "/home/u/.codedeck/worktrees";
+
+  it("names a worktree session after its repository, not the worktree root", () => {
+    const worktree = `${worktreeRoot}/a1b2c3d4/s-42`;
+    expect(normalizeProjectName({ repository: "/home/u/src/payments-api", cwd: worktree, worktree })).toBe("payments-api");
+  });
+
+  it("handles Windows worktree paths the same way", () => {
+    const worktree = "C:\\Users\\u\\.codedeck\\worktrees\\a1b2c3d4\\s-42";
+    expect(normalizeProjectName({ repository: "C:\\src\\payments-api", cwd: worktree, worktree })).toBe("payments-api");
+  });
+
+  it("still maps the codedeck repository to codedeck, with or without a worktree", () => {
+    expect(normalizeProjectName({ repository: "/home/u/src/codedeck", cwd: "/home/u/src/codedeck" })).toBe("codedeck");
+    const worktree = `${worktreeRoot}/a1b2c3d4/s-7`;
+    expect(normalizeProjectName({ repository: "/home/u/src/codedeck", cwd: worktree, worktree })).toBe("codedeck");
+  });
+
+  it("keeps repo-hash aliases that only appear in the worktree path", () => {
+    const worktree = `${worktreeRoot}/b56732e7/s-9`;
+    expect(normalizeProjectName({ repository: null, cwd: worktree, worktree })).toBe("thoth-analytics");
+  });
+
+  it("groups a run started inside another worktree by its repo hash", () => {
+    const cwd = `${worktreeRoot}/a1b2c3d4/s-42`;
+    expect(normalizeProjectName({ repository: cwd, cwd })).toBe("a1b2c3d4");
+  });
+
+  it("leaves non-worktree names unchanged", () => {
+    expect(normalizeProjectName({ repository: "/dev/bank-classifier", cwd: "/dev/bank-classifier" })).toBe("bank-classifier-mvp");
+    expect(normalizeProjectName({ repository: "/dev/frontend/", cwd: "/dev/frontend" })).toBe("frontend");
+    expect(normalizeProjectName({ repository: null, cwd: "/dev/app.worktrees/feature" })).toBe("app");
+    expect(normalizeProjectName({ repository: null, cwd: "/dev/toupeira-wt/x" })).toBe("toupeira");
   });
 });
