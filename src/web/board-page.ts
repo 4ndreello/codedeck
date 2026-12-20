@@ -95,7 +95,6 @@ interface BoardPageElement {
 export interface BoardPageEnvironment {
   fetch: (url: string) => Promise<{ ok: boolean; status?: number; json(): Promise<unknown> }>;
   setInterval: (callback: () => void, milliseconds: number) => unknown;
-  now?: () => number;
   document: { getElementById(id: string): BoardPageElement | null };
   storage?: { getItem(key: string): string | null; setItem(key: string, value: string): void };
 }
@@ -217,7 +216,7 @@ export function renderBoardPage(options: BoardPageOptions = {}): string {
 ${BOARD_CSS}
 </style></head><body>${topbar}<main><header class="page-header"><div><h1>Board</h1><p>Every card of one project, by column. Writes go through the CLI.</p></div><div id="board-projects"></div></header><div id="board-error" class="error" role="alert" hidden></div><div id="board-body"><div id="board-columns">${renderBoardColumns({ projects: [], project: null, cards: [] })}</div><div id="board-detail" aria-live="polite">${renderBoardDetail(null)}</div></div></main><script>
 ${behavior}
-const boardPage = startBoardPage({fetch:(url)=>globalThis.fetch(url,{credentials:"same-origin"}),setInterval:(cb,ms)=>globalThis.setInterval(cb,ms),now:()=>Date.now(),document:globalThis.document,storage:globalThis.localStorage});
+const boardPage = startBoardPage({fetch:(url)=>globalThis.fetch(url,{credentials:"same-origin"}),setInterval:(cb,ms)=>globalThis.setInterval(cb,ms),document:globalThis.document,storage:globalThis.localStorage});
 boardPage.refresh();
 </script></body></html>`;
 }

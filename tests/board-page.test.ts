@@ -161,7 +161,6 @@ describe("startBoardPage", () => {
     const controller = startBoardPage({
       fetch,
       setInterval: () => 0,
-      now: () => Date.parse(T),
       document,
       storage: { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => { stored.set(key, value); } },
     });
@@ -197,7 +196,6 @@ describe("startBoardPage", () => {
     const controller = startBoardPage({
       fetch,
       setInterval: () => 0,
-      now: () => Date.parse(T),
       document,
     });
     const target = (attribute: string, value: string) => ({
@@ -232,7 +230,6 @@ describe("startBoardPage", () => {
     const controller = startBoardPage({
       fetch,
       setInterval: () => 0,
-      now: () => Date.parse(T),
       document,
       storage: { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => { stored.set(key, value); } },
     });
@@ -265,7 +262,6 @@ describe("startBoardPage", () => {
     const controller = startBoardPage({
       fetch,
       setInterval: () => 0,
-      now: () => Date.parse(T),
       document,
     });
 
