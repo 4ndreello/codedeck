@@ -418,4 +418,31 @@ describe("normalizeProjectName", () => {
     expect(normalizeProjectName({ repository: null, cwd: "/dev/app.worktrees/feature" })).toBe("app");
     expect(normalizeProjectName({ repository: null, cwd: "/dev/toupeira-wt/x" })).toBe("toupeira");
   });
+
+  describe("with CODEDECK_DIR set", () => {
+    const previousCodedeckDir = process.env.CODEDECK_DIR;
+    afterEach(() => {
+      if (previousCodedeckDir === undefined) delete process.env.CODEDECK_DIR;
+      else process.env.CODEDECK_DIR = previousCodedeckDir;
+    });
+
+    it("drops the configured worktree root, whose path may itself say codedeck", () => {
+      process.env.CODEDECK_DIR = "/srv/codedeck";
+      const worktree = "/srv/codedeck/worktrees/a1b2c3d4/s-42";
+      expect(normalizeProjectName({ repository: "/src/payments-api", cwd: worktree, worktree })).toBe("payments-api");
+    });
+
+    it("groups a worktree-only run under the configured root by its repo hash", () => {
+      process.env.CODEDECK_DIR = "/data/cd";
+      const cwd = "/data/cd/worktrees/a1b2c3d4/s-42";
+      expect(normalizeProjectName({ repository: cwd, cwd })).toBe("a1b2c3d4");
+    });
+
+    it("still recognises rows written under the default root", () => {
+      process.env.CODEDECK_DIR = "/data/cd";
+      const worktree = `${worktreeRoot}/a1b2c3d4/s-42`;
+      expect(normalizeProjectName({ repository: "/home/u/src/payments-api", cwd: worktree, worktree })).toBe("payments-api");
+      expect(normalizeProjectName({ repository: worktree, cwd: worktree })).toBe("a1b2c3d4");
+    });
+  });
 });
