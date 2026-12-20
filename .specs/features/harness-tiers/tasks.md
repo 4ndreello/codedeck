@@ -926,11 +926,11 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] `SessionNode` inclui `originAgent` e `failure` (incluindo `resetsAt`)
-- [ ] `describeEvent` gera linha `fallback` legível com `from`, `to` e `reason`
-- [ ] `describeActivity` mostra `"Account limit reached"` (e `resetsAt` quando presente) para `USAGE_LIMIT`
-- [ ] Testes adicionados em `tests/web-sessions-routes.test.ts`
-- [ ] Gate passa: `npx vitest run tests/web-sessions-routes.test.ts && npx tsc --noEmit -p .`
+- [x] `SessionNode` inclui `originAgent` e `failure` (incluindo `resetsAt`)
+- [x] `describeEvent` gera linha `fallback` legível com `from`, `to` e `reason`
+- [x] `describeActivity` mostra `"Account limit reached"` (e `resetsAt` quando presente) para `USAGE_LIMIT`
+- [x] Testes adicionados em `tests/web-sessions-routes.test.ts`
+- [x] Gate passa: `npx vitest run tests/web-sessions-routes.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: unit
 **Gate**: full

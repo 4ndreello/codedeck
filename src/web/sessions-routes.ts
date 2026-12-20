@@ -18,10 +18,18 @@ export interface SessionNode {
   role: string | null;
   name: string | null;
   agent: string;
+  originAgent?: string | null;
   model: string | null;
   effort: string | null;
   status: string;
   active: boolean;
+  failure?: {
+    code: string;
+    blame: string;
+    retryable: boolean;
+    resetsAt?: string;
+    detail?: string;
+  } | null;
   path: string | null;
   branch: string | null;
   createdAt: string;
@@ -65,6 +73,7 @@ export type SessionLike = Omit<Session, "createdAt" | "updatedAt" | "completedAt
   createdAt: string | Date;
   updatedAt: string | Date;
   completedAt?: string | Date;
+  originAgent?: string | null;
 };
 
 const ACTIVITY_WIDTH = 120;
@@ -105,6 +114,11 @@ export function toolArgument(input: unknown): string {
 export function describeActivity(session: Pick<SessionLike, "status" | "lastEvent" | "failure">, events: readonly AgentEvent[]): string {
   const status = session.status as SessionStatus;
   if (!isActiveStatus(status)) {
+    if (session.failure?.code === "USAGE_LIMIT") {
+      return session.failure.resetsAt
+        ? clip(`Account limit reached (resets ${session.failure.resetsAt})`)
+        : "Account limit reached";
+    }
     if (session.failure?.code) return clip(`${session.failure.code}: ${session.lastEvent ?? ""}`);
     return clip(session.lastEvent ?? status);
   }
@@ -161,6 +175,7 @@ export function describeEvent(event: AgentEvent): EventLine | null {
     case "turn.completed": return line("turn done", event.reason ?? "");
     case "session.completed": return line("completed", event.reason ?? "");
     case "session.failed": return line("failed", event.failure?.code ? `${event.failure.code}: ${event.error}` : event.error);
+    case "session.fallback": return line("fallback", `${event.from.harness}/${event.from.model} -> ${event.to.harness}/${event.to.model} (${event.reason})`);
     case "error": return line("error", event.error);
     default: return null;
   }
@@ -184,10 +199,20 @@ function toNode(session: SessionLike, activity: string): SessionNode {
     role: session.role ?? null,
     name: session.name ?? null,
     agent: session.agent,
+    originAgent: session.originAgent ?? null,
     model: session.model ?? null,
     effort: session.effort ?? null,
     status: session.status,
     active: isActiveStatus(session.status),
+    failure: session.failure
+      ? {
+          code: session.failure.code,
+          blame: session.failure.blame,
+          retryable: session.failure.retryable,
+          ...(session.failure.resetsAt ? { resetsAt: session.failure.resetsAt } : {}),
+          ...(session.failure.detail ? { detail: session.failure.detail } : {}),
+        }
+      : null,
     path: session.worktree || session.cwd || null,
     branch: session.branch ?? null,
     createdAt: iso(session.createdAt),

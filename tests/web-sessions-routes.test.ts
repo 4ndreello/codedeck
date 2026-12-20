@@ -58,6 +58,19 @@ describe("describeActivity", () => {
       .toBe("HARNESS_EXIT: boom");
     expect(describeActivity({ status: "completed", lastEvent: "end_turn" }, [])).toBe("end_turn");
   });
+
+  it("labels USAGE_LIMIT failures as Account limit reached and includes resetsAt when present", () => {
+    expect(describeActivity({
+      status: "failed",
+      lastEvent: "Individual quota reached",
+      failure: { code: "USAGE_LIMIT", blame: "infra", retryable: true, resetsAt: "2026-12-19T18:30:00.000Z" },
+    }, [])).toBe("Account limit reached (resets 2026-12-19T18:30:00.000Z)");
+    expect(describeActivity({
+      status: "failed",
+      lastEvent: "weekly usage limit reached",
+      failure: { code: "USAGE_LIMIT", blame: "infra", retryable: true },
+    }, [])).toBe("Account limit reached");
+  });
 });
 
 describe("buildSessionTree", () => {
@@ -101,6 +114,25 @@ describe("buildSessionTree", () => {
       return [node.id, ...node.children.flatMap(walk)];
     });
     expect(ids.sort()).toEqual(["a", "b"]);
+  });
+
+  it("copies originAgent and failure metadata including resetsAt onto SessionNode", () => {
+    const failure = {
+      code: "USAGE_LIMIT" as const,
+      blame: "infra" as const,
+      retryable: true,
+      resetsAt: "2026-12-19T19:00:00.000Z",
+      detail: "tried: claude/opus -> opencode/deepseek-r1",
+    };
+    const snapshot = buildSessionTree([
+      session({ id: "fb", agent: "opencode", originAgent: "claude", status: "failed", failure } as Session),
+      session({ id: "plain", agent: "claude", status: "completed" }),
+    ]);
+    const nodes = new Map(snapshot.runs.flatMap((run) => run.roots).map((item) => [item.id, item]));
+    expect(nodes.get("fb")?.originAgent).toBe("claude");
+    expect(nodes.get("fb")?.failure).toEqual(failure);
+    expect(nodes.get("plain")?.originAgent).toBeNull();
+    expect(nodes.get("plain")?.failure).toBeNull();
   });
 });
 
@@ -249,5 +281,19 @@ describe("describeEvent", () => {
   it("skips events that add nothing to read", () => {
     expect(describeEvent(ev({ type: "tool.completed", tool: { name: "toolu_1" } }))).toBeNull();
     expect(describeEvent(ev({ type: "usage.updated", usage: {} }))).toBeNull();
+  });
+
+  it("describes session.fallback with from, to and reason", () => {
+    expect(describeEvent(ev({
+      type: "session.fallback",
+      from: { harness: "claude", model: "claude-opus-4" },
+      to: { harness: "opencode", model: "deepseek-r1" },
+      reason: "USAGE_LIMIT",
+      tier: 1,
+    }))).toEqual({
+      time: T,
+      kind: "fallback",
+      argument: "claude/claude-opus-4 -> opencode/deepseek-r1 (USAGE_LIMIT)",
+    });
   });
 });
