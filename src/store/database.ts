@@ -140,6 +140,13 @@ export class Database {
         cached_tokens INTEGER NOT NULL DEFAULT 0
       );
 
+      CREATE TABLE IF NOT EXISTS harness_cooldowns (
+        harness TEXT PRIMARY KEY,
+        until TEXT NOT NULL,
+        reason TEXT,
+        updated_at TEXT NOT NULL
+      );
+
       CREATE INDEX IF NOT EXISTS idx_events_session_seq ON events(session_id, sequence);
       CREATE INDEX IF NOT EXISTS idx_sessions_status ON sessions(status);
       CREATE INDEX IF NOT EXISTS idx_sessions_created ON sessions(created_at DESC);

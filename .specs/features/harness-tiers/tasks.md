@@ -707,9 +707,9 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] Banco novo e banco existente ganham a tabela `harness_cooldowns` de forma idempotente
-- [ ] Caso adicionado em `tests/power-database.test.ts`
-- [ ] Gate passa: `npx vitest run tests/power-database.test.ts && npx tsc --noEmit -p .`
+- [x] Banco novo e banco existente ganham a tabela `harness_cooldowns` de forma idempotente
+- [x] Caso adicionado em `tests/power-database.test.ts`
+- [x] Gate passa: `npx vitest run tests/power-database.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: integration
 **Gate**: full
