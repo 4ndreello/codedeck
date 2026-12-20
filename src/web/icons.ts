@@ -27,6 +27,7 @@ export const ICON_PATHS = {
   folder: "M3 6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6z",
   user: "M12 4a4 4 0 1 0 0 8a4 4 0 1 0 0-8z M4 21a8 8 0 0 1 16 0",
   msg: "M21 12a8 8 0 0 1-11.8 7L4 20l1.1-4.6A8 8 0 1 1 21 12z",
+  chevron: "M9 6l6 6-6 6",
 } as const;
 
 export type IconName = keyof typeof ICON_PATHS;

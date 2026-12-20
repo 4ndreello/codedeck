@@ -81,8 +81,11 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     ]);
   }
 
-  function group(label, runs) {
-    return runs.length ? [h("h2", { class: "group-label", text: label }), h("div", { class: "rows" }, runs.map(runRow))] : [];
+  // A group folds under its heading; the choice is kept for the next visit.
+  function group(key, label, runs) {
+    if (!runs.length) return [];
+    var head = foldHead("runs:" + key, "h2", "group-label", label, runs.length, render);
+    return isFolded("runs:" + key) ? [head] : [head, h("div", { class: "rows" }, runs.map(runRow))];
   }
 
   function renderList() {
@@ -91,8 +94,8 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     var finished = data.runs.filter(function (run) { return run.active === 0; });
     var today = finished.filter(function (run) { return sameDay(run.updatedAt, data.generatedAt); });
     var older = finished.filter(function (run) { return !sameDay(run.updatedAt, data.generatedAt); });
-    var children = group("Running", running).concat(group("Finished today", today));
-    if (state.all) children = children.concat(group("Older", older));
+    var children = group("running", "Running", running).concat(group("today", "Finished today", today));
+    if (state.all) children = children.concat(group("older", "Older", older));
     if (!running.length && !today.length && !(state.all && older.length)) children.push(h("p", { class: "empty", text: "No runs yet." }));
     if (!state.all) children.push(h("div", { class: "actions empty" }, [h("button", { class: "btn", type: "button", "data-older": "1", on: { click: function () {
       state.all = true;
@@ -102,7 +105,7 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     // take the keyboard focus or the hover off the row under the user.
     var listed = JSON.stringify([data.runs.map(function (run) {
       return [run.runId, run.active, run.total, run.updatedAt, runTitle(run), runKind(run).label];
-    }), state.all, state.run, String(data.generatedAt).slice(0, 16)]);
+    }), state.all, state.run, String(data.generatedAt).slice(0, 16), folds]);
     if (listed !== state.listed) {
       var first = !state.listed;
       state.listed = listed;
@@ -226,7 +229,8 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     if (node.need === "question" && buttons.length) children.push(h("div", { class: "actions" }, buttons));
     else if (buttons.length) head.appendChild(h("div", { class: "actions" }, buttons));
     children.push(note(node.id));
-    children.push(h("h3", { class: "section-label", text: "Last events" }));
+    children.push(foldHead("runs:events", "h3", "section-label", "Last events", null, renderDetail));
+    if (isFolded("runs:events")) return children;
     if (!events) children.push(eventsLoading());
     else if (!events.events.length) children.push(h("p", { class: "notice", text: "No events yet." }));
     else children.push(eventLines(node.id, events.events));
@@ -252,8 +256,8 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
       metaItem("clock", "Started " + clock(started) + " \\u00b7 " + ago(started, active ? state.data.generatedAt : run.updatedAt)),
       metaItem("coin", cost ? money(cost) : "")
     ]));
-    children.push(h("h3", { class: "section-label", text: "Workers" }));
-    children.push(h("div", { class: "rows", "data-tree": "1" }, tree(run, run.roots, 0)));
+    children.push(foldHead("runs:workers", "h3", "section-label", "Workers", null, renderDetail));
+    if (!isFolded("runs:workers")) children.push(h("div", { class: "rows", "data-tree": "1" }, tree(run, run.roots, 0)));
     state.workerAt = children.length;
     if (selected) children = children.concat(workerDetail(selected));
     return children;
@@ -263,7 +267,7 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
   // take the focus away; it catches up once the draft is sent or cleared.
   function signatureOf(run) {
     var typing = !!(state.session && state.drafts[state.session]);
-    return JSON.stringify([typing ? state.run : run, state.session, state.missing, typing ? null : state.events, state.busy, state.notes]);
+    return JSON.stringify([typing ? state.run : run, state.session, state.missing, typing ? null : state.events, state.busy, state.notes, folds]);
   }
 
   function renderDetail() {
