@@ -593,11 +593,11 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] `listAll` retorna todos os eventos em ordem crescente de `sequence`
-- [ ] `listByType` retorna apenas eventos do tipo pedido em ordem de `sequence`
-- [ ] `listFirstFallbackBySession` retorna um `Map` com o primeiro `from` de cada sessão em uma única query SQL
-- [ ] Casos adicionados em `tests/events.test.ts`
-- [ ] Gate passa: `npx vitest run tests/events.test.ts && npx tsc --noEmit -p .`
+- [x] `listAll` retorna todos os eventos em ordem crescente de `sequence`
+- [x] `listByType` retorna apenas eventos do tipo pedido em ordem de `sequence`
+- [x] `listFirstFallbackBySession` retorna um `Map` com o primeiro `from` de cada sessão em uma única query SQL
+- [x] Casos adicionados em `tests/events.test.ts`
+- [x] Gate passa: `npx vitest run tests/events.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: integration
 **Gate**: full

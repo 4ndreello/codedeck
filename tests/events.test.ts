@@ -1,4 +1,7 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { parseClaudeLine } from "../src/drivers/claude/parser.js";
 import { parseCodexLine } from "../src/drivers/codex/parser.js";
 import {
@@ -7,6 +10,9 @@ import {
   type AgentEvent,
   type SessionFallbackEvent,
 } from "../src/core/events.js";
+import { Database } from "../src/store/database.js";
+import { EventStore } from "../src/store/events.js";
+import { SessionStore } from "../src/store/sessions.js";
 
 describe("Claude parser", () => {
   it("parses system init to session.started", () => {
@@ -118,5 +124,135 @@ describe("session.fallback event", () => {
     expect(cooldownFallback.tier).toBe(2);
     expect(isTerminalEvent(usageLimitFallback)).toBe(false);
     expect(isTerminalEvent(cooldownFallback)).toBe(false);
+  });
+});
+
+describe("EventStore fallback history queries", () => {
+  function setup() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "events-fallback-"));
+    const db = new Database(path.join(dir, "test.db"));
+    const handle = db.getHandle();
+    const sessions = new SessionStore(handle);
+    const events = new EventStore(handle);
+    const now = new Date("2026-12-19T12:00:00.000Z");
+    const seed = (id: string) => {
+      sessions.create({ id, agent: "codex", status: "working", cwd: dir, createdAt: now, updatedAt: now });
+    };
+    const cleanup = () => {
+      db.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    };
+    return { handle, events, seed, cleanup };
+  }
+
+  it("listAll returns more than 200 events in ascending sequence order", () => {
+    const { events, seed, cleanup } = setup();
+    try {
+      seed("s-all");
+      for (let i = 1; i <= 205; i++) {
+        events.append(
+          "s-all",
+          createEvent({ type: "message", sessionId: "s-all", role: "assistant", content: `msg-${i}` }),
+        );
+      }
+      const all = events.listAll("s-all");
+      expect(all).toHaveLength(205);
+      expect((all[0] as any).content).toBe("msg-1");
+      expect((all[204] as any).content).toBe("msg-205");
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("listByType returns only matching events in ascending sequence order", () => {
+    const { events, seed, cleanup } = setup();
+    try {
+      seed("s-type");
+      events.append("s-type", createEvent({ type: "message", sessionId: "s-type", role: "assistant", content: "hi" }));
+      events.append(
+        "s-type",
+        createEvent<SessionFallbackEvent>({
+          type: "session.fallback",
+          sessionId: "s-type",
+          from: { harness: "claude", model: "opus" },
+          to: { harness: "opencode", model: "deepseek-r1" },
+          reason: "USAGE_LIMIT",
+          tier: 1,
+        }),
+      );
+      events.append("s-type", createEvent({ type: "message", sessionId: "s-type", role: "assistant", content: "after" }));
+      events.append(
+        "s-type",
+        createEvent<SessionFallbackEvent>({
+          type: "session.fallback",
+          sessionId: "s-type",
+          from: { harness: "opencode", model: "deepseek-r1" },
+          to: { harness: "codex", model: "gpt-5" },
+          reason: "USAGE_LIMIT",
+          tier: 2,
+        }),
+      );
+
+      const fallbacks = events.listByType("s-type", "session.fallback") as SessionFallbackEvent[];
+      expect(fallbacks).toHaveLength(2);
+      expect(fallbacks.map((f) => f.tier)).toEqual([1, 2]);
+      expect(fallbacks.map((f) => f.from.harness)).toEqual(["claude", "opencode"]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("listFirstFallbackBySession returns the earliest fallback from per session in one SQL query", () => {
+    const { handle, events, seed, cleanup } = setup();
+    try {
+      seed("s-1");
+      seed("s-2");
+      seed("s-none");
+      events.append(
+        "s-1",
+        createEvent<SessionFallbackEvent>({
+          type: "session.fallback",
+          sessionId: "s-1",
+          from: { harness: "claude", model: "opus" },
+          to: { harness: "opencode", model: "deepseek-r1" },
+          reason: "COOLDOWN",
+          tier: 1,
+        }),
+      );
+      events.append(
+        "s-1",
+        createEvent<SessionFallbackEvent>({
+          type: "session.fallback",
+          sessionId: "s-1",
+          from: { harness: "opencode", model: "deepseek-r1" },
+          to: { harness: "codex", model: "gpt-5" },
+          reason: "USAGE_LIMIT",
+          tier: 2,
+        }),
+      );
+      events.append(
+        "s-2",
+        createEvent<SessionFallbackEvent>({
+          type: "session.fallback",
+          sessionId: "s-2",
+          from: { harness: "antigravity", model: "gemini" },
+          to: { harness: "codex", model: "gpt-5" },
+          reason: "USAGE_LIMIT",
+          tier: 1,
+        }),
+      );
+
+      const prepareSpy = vi.spyOn(handle, "prepare");
+      expect(events.listFirstFallbackBySession([])).toEqual(new Map());
+      expect(prepareSpy).not.toHaveBeenCalled();
+
+      const firstMap = events.listFirstFallbackBySession(["s-1", "s-2", "s-none"]);
+      expect(prepareSpy).toHaveBeenCalledTimes(1);
+      expect(firstMap.get("s-1")).toEqual({ from: { harness: "claude", model: "opus" } });
+      expect(firstMap.get("s-2")).toEqual({ from: { harness: "antigravity", model: "gemini" } });
+      expect(firstMap.has("s-none")).toBe(false);
+    } finally {
+      cleanup();
+    }
   });
 });
