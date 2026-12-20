@@ -1,4 +1,10 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
+import type { HarnessQuota } from "../src/core/quota.js";
+import { Database } from "../src/store/database.js";
+import { CooldownStore } from "../src/store/cooldowns.js";
 import type { NowSnapshot } from "../src/web/now-routes.js";
 import { createShellRoutes } from "../src/web/shell-routes.js";
 import { callRoute } from "./helpers/route-call.js";
@@ -18,13 +24,13 @@ describe("GET /api/shell", () => {
     await callRoute(routes, "/api/shell");
     const result = await callRoute(routes, "/api/shell");
     expect(result.status).toBe(200);
-    expect(result.json).toEqual({ needsYou: 3, runningRuns: 2, harnesses: { detected: 4, total: 6 } });
+    expect(result.json).toEqual({ needsYou: 3, runningRuns: 2, harnesses: { detected: 4, total: 6 }, quota: [] });
   });
 
   it("answers the counts at once while the first detection is still running", async () => {
     let finish: (count: number) => void = () => {};
     const routes = createShellRoutes({ loadNow: async () => snapshot(3, 0, 2), detectHarnesses: () => new Promise((resolve) => { finish = resolve; }) });
-    expect((await callRoute(routes, "/api/shell")).json).toEqual({ needsYou: 3, runningRuns: 2, harnesses: null });
+    expect((await callRoute(routes, "/api/shell")).json).toEqual({ needsYou: 3, runningRuns: 2, harnesses: null, quota: [] });
     finish(5);
     await new Promise((resolve) => setImmediate(resolve));
     expect((await callRoute(routes, "/api/shell")).json.harnesses).toEqual({ detected: 5, total: 6 });
@@ -76,5 +82,81 @@ describe("GET /api/shell", () => {
   it("answers 405 to other methods", async () => {
     const routes = createShellRoutes({ loadNow: async () => snapshot(0, 0, 0), detectHarnesses: async () => 0 });
     expect((await callRoute(routes, "/api/shell", { method: "POST" })).status).toBe(405);
+  });
+
+  it("exposes quota snapshots and cooldowns only for detected harnesses", async () => {
+    const quota: HarnessQuota[] = [
+      {
+        harness: "codex",
+        windows: {
+          fiveHour: { usedPercent: 67, resetsAt: 1797753984 },
+          weekly: { usedPercent: 26, resetsAt: 1798321909 },
+        },
+        capturedAt: "2026-12-20T04:40:18.091Z",
+      },
+      {
+        harness: "claude",
+        windows: {},
+        cooldown: { until: "2026-12-20T06:00:00.000Z", reason: "USAGE_LIMIT" },
+      },
+      { harness: "opencode", windows: {} },
+      { harness: "grok", windows: { fiveHour: { usedPercent: 10, resetsAt: 1797753984 } } },
+    ];
+    const routes = createShellRoutes({
+      loadNow: async () => snapshot(0, 0, 0),
+      detectHarnesses: async () => ({ detected: 3, harnesses: ["codex", "claude", "opencode"] }),
+      loadQuota: () => quota,
+    });
+    await callRoute(routes, "/api/shell");
+    const result = await callRoute(routes, "/api/shell");
+    expect(result.status).toBe(200);
+    expect(result.json.quota).toEqual([quota[0], quota[1]]);
+  });
+
+  it("reads active cooldowns from CooldownStore for the default quota loader", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "codedeck-shell-quota-"));
+    const originalDir = process.env.CODEDECK_DIR;
+    const originalCodexHome = process.env.CODEX_HOME;
+    process.env.CODEDECK_DIR = root;
+    process.env.CODEX_HOME = path.join(root, "missing-codex");
+    try {
+      const db = new Database();
+      try {
+        new CooldownStore(db.getHandle()).set("codex", new Date(Date.now() + 3_600_000), "USAGE_LIMIT");
+      } finally {
+        db.close();
+      }
+      const routes = createShellRoutes({
+        loadNow: async () => snapshot(0, 0, 0),
+        detectHarnesses: async () => ({ detected: 1, harnesses: ["codex"] }),
+      });
+      await callRoute(routes, "/api/shell");
+      const result = await callRoute(routes, "/api/shell");
+      expect(result.status).toBe(200);
+      expect(result.json.quota).toHaveLength(1);
+      expect(result.json.quota[0]).toMatchObject({
+        harness: "codex",
+        windows: {},
+        cooldown: { reason: "USAGE_LIMIT" },
+      });
+    } finally {
+      if (originalDir === undefined) delete process.env.CODEDECK_DIR;
+      else process.env.CODEDECK_DIR = originalDir;
+      if (originalCodexHome === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = originalCodexHome;
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps answering when the quota loader fails", async () => {
+    const routes = createShellRoutes({
+      loadNow: async () => snapshot(0, 0, 0),
+      detectHarnesses: async () => ({ detected: 1, harnesses: ["codex"] }),
+      loadQuota: async () => { throw new Error("quota exploded"); },
+    });
+    await callRoute(routes, "/api/shell");
+    const result = await callRoute(routes, "/api/shell");
+    expect(result.status).toBe(200);
+    expect(result.json.quota).toEqual([]);
   });
 });

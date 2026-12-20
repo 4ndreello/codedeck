@@ -1,0 +1,9 @@
+{
+  "capturedAt": "2026-12-20T04:40:18.091Z",
+  "rate_limits": {
+    "five_hour": { "used_percentage": 67.0, "resets_at": 1797753984 },
+    "seven_day": { "used_percentage": 26.0, "resets_at": 1798321909 },
+    "spend_limit": { "used_percentage": 62.8, "resets_at": 1798321909, "period": "monthly" },
+    "unrecognised": { "used_percentage": 5, "resets_at": 1798321909 }
+  }
+}

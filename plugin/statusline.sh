@@ -8,8 +8,9 @@ set -u
 
 node --input-type=module -e '
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeSync } from "node:fs";
-import { basename } from "node:path";
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, join, resolve } from "node:path";
 
 let payload;
 try {
@@ -281,4 +282,47 @@ const fields = [
 ].filter(Boolean);
 
 writeSync(1, fields.join(paint(MUTED, " · ")));
+
+const quotaPercent = (value) =>
+  typeof value === "number" && Number.isFinite(value)
+    ? Math.max(0, Math.min(100, value))
+    : undefined;
+const quotaReset = (value) =>
+  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+const quotaWindow = (value) => {
+  if (!isObject(value)) return undefined;
+  const used = quotaPercent(value.used_percentage) ?? quotaPercent(value.used_percent);
+  const resetsAt = quotaReset(value.resets_at);
+  if (used === undefined || resetsAt === undefined) return undefined;
+  return { used_percentage: used, resets_at: resetsAt };
+};
+const quotaSnapshot = () => {
+  if (!isObject(payload.rate_limits)) return undefined;
+  const fiveHour = quotaWindow(payload.rate_limits.five_hour);
+  const sevenDay = quotaWindow(payload.rate_limits.seven_day);
+  if (!fiveHour && !sevenDay) return undefined;
+  const rateLimits = {};
+  if (fiveHour) rateLimits.five_hour = fiveHour;
+  if (sevenDay) rateLimits.seven_day = sevenDay;
+  return { capturedAt: new Date().toISOString(), rate_limits: rateLimits };
+};
+try {
+  const snapshot = quotaSnapshot();
+  if (snapshot) {
+    const configured = process.env.CODEDECK_DIR;
+    const base = typeof configured === "string" && configured.trim().length > 0
+      ? resolve(configured.trim())
+      : join(homedir(), ".codedeck");
+    const directory = join(base, "quota");
+    mkdirSync(directory, { recursive: true });
+    const target = join(directory, "claude.json");
+    const temporary = target + "." + process.pid + "." + Date.now() + ".tmp";
+    try {
+      writeFileSync(temporary, JSON.stringify(snapshot));
+      renameSync(temporary, target);
+    } catch {
+      try { unlinkSync(temporary); } catch {}
+    }
+  }
+} catch {}
 '
