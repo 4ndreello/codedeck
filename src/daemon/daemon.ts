@@ -1125,6 +1125,7 @@ class Daemon {
             failure,
             raw: e,
           };
+          try { this.events.append(sessionId, failEv); } catch {}
           try { this.sessions.setStatus(sessionId, "failed", { lastEvent: msg.slice(0, 200), failure }); } catch {}
           this.broadcast(sessionId, failEv);
         });
@@ -1463,7 +1464,21 @@ class Daemon {
             send({ error: { code, message: errText } });
             return;
           }
-          try { this.sessions.setStatus(s.id, "failed"); } catch {}
+          // The turn may already be on record (turn.started), so the failure
+          // has to be too, with a classified failure: without one `run`/`wait`
+          // read a harness or spawn error as a task failure (exit 1).
+          const failure = classifyStartFailure(e);
+          const failEv: AgentEvent = {
+            type: "session.failed",
+            sessionId: s.id,
+            timestamp: new Date().toISOString(),
+            error: errText,
+            failure,
+            raw: e,
+          };
+          try { this.events.append(s.id, failEv); } catch {}
+          try { this.sessions.setStatus(s.id, "failed", { lastEvent: errText.slice(0, 200), failure }); } catch {}
+          this.broadcast(s.id, failEv);
           send({ error: { code: "SEND_FAILED", message: errText } });
         } finally {
           if (!this.shuttingDown) this.sessionLocks.delete(s.id);
@@ -2114,8 +2129,14 @@ class Daemon {
       throw early;
     }
     // A new turn puts the session back in play: a later failure or question
-    // must reach the console again.
-    this.sessions.setStatus(s.id, "working", { lastEvent: `send: ${message.slice(0, 80)}`, dismissedAt: null });
+    // must reach the console again, and the previous turn's failure and end
+    // time no longer describe it.
+    this.sessions.setStatus(s.id, "working", {
+      lastEvent: `send: ${message.slice(0, 80)}`,
+      dismissedAt: null,
+      failure: null,
+      completedAt: null,
+    });
     const turnEvent: AgentEvent = {
       type: "turn.started",
       sessionId: s.id,
@@ -2129,7 +2150,7 @@ class Daemon {
       nativeSessionId: s.nativeSessionId,
       // Keep the rotated-log namespace: this turn runs on the tier the
       // session is on, and an earlier tier may have written at these offsets.
-      logGeneration: deriveTierProgress(this.events.listAll(s.id)).usageLimitFallbacks,
+      logGeneration: deriveTierProgress(this.events.listByType(s.id, "session.fallback")).usageLimitFallbacks,
       cwd: s.worktree || s.cwd,
       model: s.model,
       effort: s.effort,
