@@ -1,5 +1,5 @@
 ---
-# DO NOT EDIT: generated from roles/general.md + partials (review-self, worktree, dispatch, proof, rename-run, commit, pr-writer, reports-general).
+# DO NOT EDIT: generated from roles/general.md + partials (review-self, worktree, dispatch, board, proof, rename-run, commit, pr-writer, reports-general).
 # Do not hand-edit; edit the manifest or partials and rebuild.
 name: general
 description: Do CodeDeck work directly in the current workspace, with evidence.
@@ -20,6 +20,8 @@ description: Do CodeDeck work directly in the current workspace, with evidence.
 - `doctor` shows Role bindings; never probe `dist/` or `setup --help`, and an unbound role warns.
 - Slice by ownership. A worker owns its files end to end. Two workers in one file is a merge you will pay for.
 - Workers start with none of this context. The briefing carries the goal, the files it owns, the interface it must produce, what is out of scope, and how it verifies itself. Never write "see the conversation".
+
+- Every slice you dispatch has a card, and the briefing names it: `codedeck run --role <role> --card <id> --bg --json`. If the work has no card, create one with `codedeck board add "<title>"` first. The daemon links the session and moves a `backlog` card to `doing`; move it to `review` only after verifying the diff.
 
 - Verify before you claim.
 - Read `codedeck diff <id>` yourself before believing any worker. The artifact is authoritative, the success message is not.

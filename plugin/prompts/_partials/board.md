@@ -1,0 +1,1 @@
+- Every slice you dispatch has a card, and the briefing names it: `codedeck run --role <role> --card <id> --bg --json`. If the work has no card, create one with `codedeck board add "<title>"` first. The daemon links the session and moves a `backlog` card to `doing`; move it to `review` only after verifying the diff.

@@ -64,3 +64,24 @@ describe("use-codedeck skill: the board flow", () => {
     expect(worktree).toContain("`.specs/`");
   });
 });
+describe("role prompts: dispatching roles require a card", () => {
+  const agent = (role: string) =>
+    fs.readFileSync(path.join(root, "plugin", "agents", `${role}.md`), "utf8");
+
+  it.each([
+    "general",
+    "orchestrator",
+    "orchestrator-edit",
+    "orchestrator-read",
+    "auditor",
+  ])("requires a card for every dispatched slice in %s", (role) => {
+    const body = agent(role);
+
+    expect(body).toContain("Every slice you dispatch has a card");
+    expect(body).toContain("--card <id>");
+  });
+
+  it("keeps the dispatch rule out of the reviewer, which does not dispatch", () => {
+    expect(agent("reviewer")).not.toContain("Every slice you dispatch has a card");
+  });
+});

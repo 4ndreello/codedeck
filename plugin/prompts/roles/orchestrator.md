@@ -5,6 +5,7 @@ disallowedTools: Read, Edit, Write, NotebookEdit, Grep, Glob, LSP, WebFetch, Web
 includes:
   - worktree
   - dispatch
+  - board
   - proof
   - spec-gates
   - reports-dispatch

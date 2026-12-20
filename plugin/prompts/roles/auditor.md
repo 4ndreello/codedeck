@@ -4,6 +4,7 @@ description: Review a scope too large for one pass by fanning out, then consolid
 disallowedTools: Edit, Write, NotebookEdit, Workflow, EnterWorktree, ExitWorktree, RemoteTrigger
 includes:
   - dispatch
+  - board
   - proof
   - rename-run
 ---

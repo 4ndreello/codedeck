@@ -748,10 +748,10 @@ T23 → T24 → T25 → T26
 
 **Done when**:
 
-- [ ] Each of the five generated agents contains the rule that every dispatched slice has a card
-- [ ] The prose tests that pin role text pass with the new partial
-- [ ] Tests live in `tests/board-prose.test.ts` and assert the outcomes the spec states for the requirements above
-- [ ] Gate check passes: `npx vitest run tests/board-prose.test.ts`
+- [x] Each of the five generated agents contains the rule that every dispatched slice has a card
+- [x] The prose tests that pin role text pass with the new partial
+- [x] Tests live in `tests/board-prose.test.ts` and assert the outcomes the spec states for the requirements above
+- [x] Gate check passes: `npx vitest run tests/board-prose.test.ts`
 
 **Tests**: unit
 **Gate**: quick
