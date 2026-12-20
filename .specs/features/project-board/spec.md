@@ -259,11 +259,11 @@ CodeDeck records sessions, but nothing above a session. The unit a human cares a
 | BOARD-13 | P1: Spec on the card | Design | Implementing |
 | BOARD-18 | P1: Spec on the card | Design | Implementing |
 | BOARD-19 | P1: Spec on the card | Design | Implementing |
-| BOARD-20 | P1: Spec on the card | Design | In Tasks |
+| BOARD-20 | P1: Spec on the card | Design | Implementing |
 | BOARD-21 | P1: Spec on the card | Design | Implementing |
 | BOARD-23 | P1: Spec on the card | Design | Implementing |
 | BOARD-45 | P1: Spec on the card | Design | Implementing |
-| BOARD-47 | P1: Spec on the card | Design | In Tasks |
+| BOARD-47 | P1: Spec on the card | Design | Implementing |
 | BOARD-48 | P1: Spec on the card | Design | Implementing |
 | BOARD-14 | P1: Audit log | Design | Implementing |
 | BOARD-15 | P1: Audit log | Design | Implementing |

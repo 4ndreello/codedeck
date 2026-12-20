@@ -1,4 +1,5 @@
 import type { Command } from "commander";
+import { readFileSync } from "node:fs";
 import { IpcClient } from "../../daemon/ipc.js";
 import type {
   AddCardResult,
@@ -7,6 +8,7 @@ import type {
   GetCardResult,
   ListCardsResult,
   MoveCardResult,
+  WriteCardSpecResult,
 } from "../../daemon/protocol.js";
 import type { BoardCardView } from "../../daemon/protocol.js";
 import { resolveProjectArg } from "../../git/project.js";
@@ -17,6 +19,10 @@ interface BoardCommandOptions {
   project?: string;
   ref?: string;
   title?: string;
+  file?: string;
+  spec?: string;
+  specFile?: string;
+  revision?: string;
 }
 
 class BoardCommandError extends Error {
@@ -68,6 +74,53 @@ function parseCardId(value: string): number {
   return cardId;
 }
 
+function parseRevision(value: string): number {
+  if (!/^\d+$/.test(value)) {
+    throw new BoardCommandError(`Invalid revision "${value}"`, "INVALID_REVISION");
+  }
+  const revision = Number(value);
+  if (!Number.isSafeInteger(revision) || revision <= 0) {
+    throw new BoardCommandError(`Invalid revision "${value}"`, "INVALID_REVISION");
+  }
+  return revision;
+}
+
+export function readSpecInput(input: { file?: string; stdin?: boolean }): string {
+  if ((input.file !== undefined) === (input.stdin === true)) {
+    throw new BoardCommandError(
+      "Spec input needs exactly one of --file <path> or - (stdin)",
+      "INVALID_SPEC_INPUT",
+    );
+  }
+  if (input.stdin === true) return readFileSync(0, "utf8");
+  try {
+    return readFileSync(input.file!, "utf8");
+  } catch (error) {
+    throw new BoardCommandError(
+      `Cannot read spec file "${input.file}": ${errorMessage(error)}`,
+      "SPEC_UNREADABLE",
+    );
+  }
+}
+
+function readAddSpec(options: BoardCommandOptions): string | undefined {
+  if (options.specFile === undefined && options.spec === undefined) return undefined;
+  if (options.specFile !== undefined && options.spec !== undefined) {
+    throw new BoardCommandError(
+      "Give either --spec-file or --spec, not both",
+      "INVALID_SPEC_INPUT",
+    );
+  }
+  if (options.specFile !== undefined) return readSpecInput({ file: options.specFile });
+  if (options.spec !== "-") {
+    throw new BoardCommandError(
+      `Spec source must be - (stdin), got "${options.spec}"`,
+      "INVALID_SPEC_INPUT",
+    );
+  }
+  return readSpecInput({ stdin: true });
+}
+
 async function connect(): Promise<IpcClient> {
   const client = new IpcClient();
   try {
@@ -85,14 +138,14 @@ async function projectFor(options: BoardCommandOptions, mode: "read" | "write"):
   return resolveProjectArg(options.project ?? process.cwd(), mode);
 }
 
-function printCard(card: BoardCardView): void {
+function printCard(card: BoardCardView, revision = card.revision): void {
   console.log(`#${card.id} ${card.title}`);
   console.log(`stage: ${card.stage}`);
   console.log(`column: ${card.column}`);
   console.log(`attention: ${card.attention ? "yes" : "no"}`);
   console.log(`ref: ${card.ref ?? "-"}`);
   console.log(`sessions: ${card.sessions.length}`);
-  console.log(`revision: ${card.revision}`);
+  console.log(`revision: ${revision}`);
 }
 
 export function registerBoardCommand(program: Command): void {
@@ -106,17 +159,21 @@ export function registerBoardCommand(program: Command): void {
     .argument("<title>", "card title")
     .option("--project <path>", "project to add the card to (defaults to the cwd)")
     .option("--ref <text>", "external tracker reference")
+    .option("--spec-file <path>", "read the initial spec from a file")
+    .option("--spec <source>", "initial spec source; - reads stdin")
     .option("--session <id>", "author of the write")
     .option("--json", "output the card envelope as JSON")
     .action(async (title: string, options: BoardCommandOptions) => {
       try {
         const author = resolveAuthor(options.session, process.env);
+        const spec = readAddSpec(options);
         const project = await projectFor(options, "write");
         const client = await connect();
         const result = await client.request<AddCardResult>("board.add", {
           project,
           title,
           ...(options.ref !== undefined ? { ref: options.ref } : {}),
+          ...(spec !== undefined ? { spec } : {}),
           author,
         });
         if (options.json) console.log(JSON.stringify({ card: result.card }));
@@ -148,18 +205,63 @@ export function registerBoardCommand(program: Command): void {
     .command("show")
     .description("Show a card with its current spec")
     .argument("<id>", "card id")
+    .option("--revision <n>", "print this spec revision instead of the current one")
     .option("--json", "output the card envelope as JSON")
     .action(async (idValue: string, options: BoardCommandOptions) => {
       try {
         const cardId = parseCardId(idValue);
+        const revision = options.revision === undefined ? undefined : parseRevision(options.revision);
         const client = await connect();
-        const result = await client.request<GetCardResult>("board.get", { cardId });
+        const result = await client.request<GetCardResult>(
+          "board.get",
+          revision === undefined ? { cardId } : { cardId, revision },
+        );
         if (options.json) {
           console.log(JSON.stringify({ card: result.card, spec: result.spec }));
           return;
         }
-        printCard(result.card);
+        printCard(result.card, revision ?? result.card.revision);
         if (result.spec !== null) console.log(result.spec);
+      } catch (error) {
+        reportError(error, options.json === true);
+      }
+    });
+
+  board
+    .command("spec")
+    .description("Store a card's next spec revision from a file or stdin")
+    .argument("<id>", "card id")
+    .argument("[source]", "read the spec from stdin when it is -")
+    .option("--file <path>", "read the spec from a file")
+    .option("--session <id>", "author of the write")
+    .option("--json", "output the card envelope as JSON")
+    .action(async (idValue: string, source: string | undefined, options: BoardCommandOptions) => {
+      try {
+        const cardId = parseCardId(idValue);
+        const author = resolveAuthor(options.session, process.env);
+        const body = readSpecInput({
+          ...(options.file !== undefined ? { file: options.file } : {}),
+          stdin: source === "-",
+        });
+        const client = await connect();
+        const result = await client.request<WriteCardSpecResult>("board.spec", {
+          cardId,
+          body,
+          author,
+        });
+        if (options.json) {
+          console.log(JSON.stringify({
+            card: result.card,
+            revision: result.revision,
+            changed: result.changed,
+          }));
+          return;
+        }
+        console.log(
+          result.changed
+            ? `Wrote card #${cardId} spec revision ${result.revision}`
+            : `Card #${cardId} spec unchanged at revision ${result.revision}`,
+        );
       } catch (error) {
         reportError(error, options.json === true);
       }

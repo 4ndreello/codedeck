@@ -385,11 +385,11 @@ T23 → T24 → T25 → T26
 
 **Done when**:
 
-- [ ] Both or neither of `--file` and `-` fails with `INVALID_SPEC_INPUT` before any request
-- [ ] An unreadable file fails with `SPEC_UNREADABLE` before any request
-- [ ] A spec written from a file and one from stdin both read back byte-for-byte with `show` and `show --revision 1`
-- [ ] Tests live in `tests/board-cli-spec.test.ts` and assert the outcomes the spec states for the requirements above
-- [ ] Gate check passes: `npx vitest run tests/board-`
+- [x] Both or neither of `--file` and `-` fails with `INVALID_SPEC_INPUT` before any request
+- [x] An unreadable file fails with `SPEC_UNREADABLE` before any request
+- [x] A spec written from a file and one from stdin both read back byte-for-byte with `show` and `show --revision 1`
+- [x] Tests live in `tests/board-cli-spec.test.ts` and assert the outcomes the spec states for the requirements above
+- [x] Gate check passes: `npx vitest run tests/board-`
 
 **Tests**: integration
 **Gate**: full
