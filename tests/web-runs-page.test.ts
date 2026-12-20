@@ -563,4 +563,17 @@ describe("Runs page script", () => {
     expect(withoutReset.detail.text).toContain("Account limit");
     expect(withoutReset.detail.text).not.toContain("resets");
   });
+
+  it("brings the detail into view when a run is picked on a narrow screen, and not on a wide one", async () => {
+    for (const narrow of [true, false]) {
+      const page = open(TWO_RUNS());
+      await page.settle();
+      const scrolled: unknown[] = [];
+      (page.detail as unknown as { scrollIntoView: (options: unknown) => void }).scrollIntoView = (options) => { scrolled.push(options); };
+      page.context.matchMedia = (query: string) => ({ matches: query === "(max-width: 767px)" ? narrow : false });
+      page.runRow("B").click();
+      expect(scrolled).toEqual(narrow ? [{ block: "start", behavior: "smooth" }] : []);
+    }
+  });
 });
+

@@ -59,6 +59,14 @@ function tile(name, color, large) {
     style: spinning ? "--spin-at: -" + (Date.now() % 900) + "ms" : null
   }, [iconEl(name, large ? 20 : 16)]);
 }
+// On a phone the detail sits under the list, so picking a row brings it into
+// view. On a wide screen both columns show and nothing moves.
+function revealDetail(element) {
+  if (!element || !element.scrollIntoView || !window.matchMedia) return;
+  if (!window.matchMedia("(max-width: 767px)").matches) return;
+  var still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  element.scrollIntoView({ block: "start", behavior: still ? "auto" : "smooth" });
+}
 var ENTER_MS = 220;
 // Marks freshly built nodes so they animate in. Used when the selection
 // changes, never on a later poll, so a pane that refreshes does not flicker.

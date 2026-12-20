@@ -33,7 +33,7 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
   function row(key, tileEl, title, sub, figure, who) {
     return h("button", {
       class: "row", type: "button", "aria-selected": state.selected === key ? "true" : "false", "data-key": key,
-      on: { click: function () { state.selected = key; render(); loadEvents(); } }
+      on: { click: function () { state.selected = key; render(); revealDetail(detailEl.parentNode || detailEl); loadEvents(); } }
     }, [tileEl, h("span", { class: "text" }, [h("span", { class: "title", text: title }), h("span", { class: "sub", text: sub })]), who, h("span", { class: "figure", text: figure })]);
   }
 

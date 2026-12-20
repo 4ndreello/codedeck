@@ -193,6 +193,15 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--link); outline-
   .sidebar, .list-col { border-right: 0; border-bottom: 1px solid var(--line); overflow: visible; }
   .detail-col { overflow: visible; }
   .detail { padding: 24px 20px; }
+  /* One compact bar that stays on top: the logo, then the destinations in a row that scrolls sideways. */
+  .sidebar { position: sticky; top: 0; z-index: 20; flex-direction: row; align-items: center; gap: 4px; padding: 6px 8px; background: var(--bg); }
+  .sidebar .brand { flex: none; padding: 0 6px; }
+  .sidebar .brand span, .sidebar .new-run, .sidebar .sidebar-foot { display: none; }
+  .sidebar nav { flex: 1; flex-direction: row; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .sidebar nav a { flex: none; height: 36px; padding: 0 10px; }
+  .sidebar nav .count { margin-left: 2px; }
+  /* A row picked in the list scrolls the detail to the top, clear of the bar. */
+  .detail-col { scroll-margin-top: 56px; }
 }
 `;
 
