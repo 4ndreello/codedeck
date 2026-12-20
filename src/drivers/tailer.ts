@@ -168,6 +168,9 @@ export class FileTailer {
     let start = 0;
     let newline = chunk.indexOf(NEWLINE, start);
     while (newline !== -1) {
+      // onLine may stop the tailer; nothing after that is delivered, and the
+      // rest of the chunk is not kept as a partial line either.
+      if (this.stopped) return;
       const tail = chunk.subarray(start, newline);
       const bytes =
         this.partialLength > 0 ? Buffer.concat([...this.partial, tail], this.partialLength + tail.length) : tail;
@@ -188,7 +191,7 @@ export class FileTailer {
   }
 
   private finishPartial(): void {
-    if (this.partialLength === 0) return;
+    if (this.stopped || this.partialLength === 0) return;
     const bytes = Buffer.concat(this.partial, this.partialLength);
     this.partial = [];
     this.partialLength = 0;

@@ -113,4 +113,35 @@ describe("FileTailer byte-based lines", () => {
     expect(lines.map((l) => l.length)).toEqual([huge.length, 4]);
     expect(tailer.consumedOffset).toBe(huge.length + 1 + 5);
   });
+
+  it("delivers nothing after onLine stops it mid-chunk", async () => {
+    const { file } = (t = setupTailer("tailer-bytes-"));
+    // All 1000 lines sit in one read chunk, so a stop at line 3 must cut the
+    // loop over that chunk, not only the next read.
+    fs.writeFileSync(file, "line\n".repeat(1000) + "tail");
+    const seen: string[] = [];
+    const tailer = (t.tailer = new FileTailer(file, {
+      pollMs: 20,
+      onLine: (line) => {
+        seen.push(line);
+        if (seen.length === 3) tailer.stop();
+      },
+    }));
+    tailer.start();
+    await sleep(60);
+    expect(seen).toHaveLength(3);
+    expect(tailer.consumedOffset).toBe(15);
+
+    // flush() after a stop inside onLine emits no trailing partial either.
+    const flushed: string[] = [];
+    const flusher = (extra = new FileTailer(file, {
+      pollMs: 20,
+      onLine: (line) => {
+        flushed.push(line);
+        if (flushed.length === 3) flusher.stop();
+      },
+    }));
+    flusher.flush();
+    expect(flushed).toHaveLength(3);
+  });
 });
