@@ -1,7 +1,9 @@
 // Pins event schema v1: the normalized event format, the failure object and
 // the exit codes that agents calling codedeck branch on. A failure here means
-// the contract changed. If the change is additive (a new event type, failure
-// code or optional field), update the pinned list and docs/events.md. If it
+// the contract changed. The pinned lists are inline snapshots: never update
+// them with `vitest -u` without reading docs/events.md first. If the change is
+// additive (a new event type, failure code or optional field), update the
+// pinned list and docs/events.md. If it
 // removes, renames or changes the meaning of anything, it is a breaking change:
 // raise EVENT_SCHEMA_VERSION instead of editing v1.
 import { describe, expect, it } from "vitest";
@@ -42,24 +44,26 @@ describe("event schema v1", () => {
   });
 
   it("has exactly these event types", () => {
-    expect([...AGENT_EVENT_TYPES]).toEqual([
-      "session.started",
-      "turn.started",
-      "text.delta",
-      "message",
-      "message.queued",
-      "tool.started",
-      "tool.completed",
-      "file.changed",
-      "permission.requested",
-      "permission.resolved",
-      "usage.updated",
-      "turn.completed",
-      "session.completed",
-      "session.failed",
-      "session.fallback",
-      "error",
-    ]);
+    expect([...AGENT_EVENT_TYPES]).toMatchInlineSnapshot(`
+      [
+        "session.started",
+        "turn.started",
+        "text.delta",
+        "message",
+        "message.queued",
+        "tool.started",
+        "tool.completed",
+        "file.changed",
+        "permission.requested",
+        "permission.resolved",
+        "usage.updated",
+        "turn.completed",
+        "session.completed",
+        "session.failed",
+        "session.fallback",
+        "error",
+      ]
+    `);
   });
 
   it("requires these fields on every event", () => {
@@ -67,24 +71,54 @@ describe("event schema v1", () => {
   });
 
   it("requires these fields per event type", () => {
-    expect(EVENT_REQUIRED_FIELDS).toEqual({
-      "session.started": [],
-      "turn.started": [],
-      "text.delta": ["delta"],
-      message: ["role", "content"],
-      "message.queued": ["prompt", "pendingAt"],
-      "tool.started": ["tool"],
-      "tool.completed": ["tool"],
-      "file.changed": ["path", "change"],
-      "permission.requested": [],
-      "permission.resolved": ["approved"],
-      "usage.updated": ["usage"],
-      "turn.completed": [],
-      "session.completed": [],
-      "session.failed": ["error"],
-      "session.fallback": ["from", "to", "reason", "tier"],
-      error: ["error"],
-    });
+    expect(EVENT_REQUIRED_FIELDS).toMatchInlineSnapshot(`
+      {
+        "error": [
+          "error",
+        ],
+        "file.changed": [
+          "path",
+          "change",
+        ],
+        "message": [
+          "role",
+          "content",
+        ],
+        "message.queued": [
+          "prompt",
+          "pendingAt",
+        ],
+        "permission.requested": [],
+        "permission.resolved": [
+          "approved",
+        ],
+        "session.completed": [],
+        "session.failed": [
+          "error",
+        ],
+        "session.fallback": [
+          "from",
+          "to",
+          "reason",
+          "tier",
+        ],
+        "session.started": [],
+        "text.delta": [
+          "delta",
+        ],
+        "tool.completed": [
+          "tool",
+        ],
+        "tool.started": [
+          "tool",
+        ],
+        "turn.completed": [],
+        "turn.started": [],
+        "usage.updated": [
+          "usage",
+        ],
+      }
+    `);
   });
 
   it("stamps the version without overwriting one already set", () => {
@@ -98,16 +132,18 @@ describe("event schema v1", () => {
 describe("failure contract v1", () => {
   it("has exactly these blames and codes", () => {
     expect([...FAILURE_BLAMES]).toEqual(["harness", "task", "infra"]);
-    expect([...FAILURE_CODES]).toEqual([
-      "HARNESS_CRASH",
-      "TASK_ERROR",
-      "SPAWN_FAILED",
-      "TIMEOUT",
-      "SHUTDOWN",
-      "STORE_BUSY",
-      "USAGE_LIMIT",
-      "UNKNOWN",
-    ]);
+    expect([...FAILURE_CODES]).toMatchInlineSnapshot(`
+      [
+        "HARNESS_CRASH",
+        "TASK_ERROR",
+        "SPAWN_FAILED",
+        "TIMEOUT",
+        "SHUTDOWN",
+        "STORE_BUSY",
+        "USAGE_LIMIT",
+        "UNKNOWN",
+      ]
+    `);
   });
 
   it("classifies each kind of failure with a fixed code, blame and retryable", () => {
