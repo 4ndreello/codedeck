@@ -248,6 +248,117 @@ describe("handleBoardRequest spec", () => {
   });
 });
 
+describe("handleBoardRequest notes and archive", () => {
+  it("answers board.note with the event it appended", () => {
+    request("board.add", { project: "/repo", title: "Login flow", author: "human" });
+
+    const response = request("board.note", {
+      cardId: 1,
+      text: "  Waiting on design  ",
+      author: "session-a",
+    });
+
+    expect(response.result.event).toMatchObject({
+      cardId: 1,
+      type: "note",
+      author: "session-a",
+      data: { text: "Waiting on design" },
+    });
+    expect(store.log(1).map((event) => event.type)).toEqual(["created", "note"]);
+  });
+
+  it("answers INVALID_NOTE for an empty note and appends nothing", () => {
+    request("board.add", { project: "/repo", title: "Login flow", author: "human" });
+
+    const response = request("board.note", { cardId: 1, text: "   ", author: "human" });
+
+    expect(response.error).toEqual({
+      code: "INVALID_NOTE",
+      message: "Note must be between 1 and 16384 bytes",
+    });
+    expect(store.log(1)).toHaveLength(1);
+  });
+
+  it("asks the sessions lookup for the card's sessions before archiving", () => {
+    request("board.add", { project: "/repo", title: "Login flow", author: "human" });
+    const listByCards = vi.fn(() => []);
+
+    const response = request(
+      "board.archive",
+      { cardId: 1, archived: true, author: "human" },
+      { ...deps, sessions: { listByCards } },
+    );
+
+    expect(listByCards).toHaveBeenCalledWith([1]);
+    expect(response.result.card.archived).toBe(true);
+    expect(store.log(1).map((event) => event.type)).toEqual(["created", "archived"]);
+  });
+
+  it("answers CARD_HAS_ACTIVE_SESSIONS when a linked session is active and changes nothing", () => {
+    request("board.add", { project: "/repo", title: "Login flow", author: "human" });
+    const linked = { ...deps, sessions: { listByCards: () => [makeSession("session-a", "working")] } };
+
+    const response = request(
+      "board.archive",
+      { cardId: 1, archived: true, author: "human" },
+      linked,
+    );
+
+    expect(response.error).toEqual({
+      code: "CARD_HAS_ACTIVE_SESSIONS",
+      message: 'Card "1" has active sessions',
+      details: { cardId: 1 },
+    });
+    expect(store.get(1).archived).toBe(false);
+    expect(store.log(1).map((event) => event.type)).toEqual(["created"]);
+  });
+
+  it("archives a card whose linked session is finished", () => {
+    request("board.add", { project: "/repo", title: "Login flow", author: "human" });
+    const finished = {
+      ...deps,
+      sessions: { listByCards: () => [makeSession("session-a", "completed")] },
+    };
+
+    const response = request(
+      "board.archive",
+      { cardId: 1, archived: true, author: "human" },
+      finished,
+    );
+
+    expect(response.result.card.archived).toBe(true);
+  });
+
+  it("restores a card with archived false", () => {
+    request("board.add", { project: "/repo", title: "Login flow", author: "human" });
+    request("board.archive", { cardId: 1, archived: true, author: "human" });
+
+    const response = request("board.archive", { cardId: 1, archived: false, author: "human" });
+
+    expect(response.result.card.archived).toBe(false);
+    expect(store.log(1).map((event) => event.type)).toEqual([
+      "created",
+      "archived",
+      "unarchived",
+    ]);
+  });
+
+  it("answers board.list with archived true including archived cards, marked", () => {
+    request("board.add", { project: "/repo", title: "Visible", author: "human" });
+    request("board.add", { project: "/repo", title: "Hidden", author: "human" });
+    request("board.archive", { cardId: 2, archived: true, author: "human" });
+
+    expect(request("board.list", { project: "/repo" }).result.cards.map((card: any) => card.id))
+      .toEqual([1]);
+
+    const all = request("board.list", { project: "/repo", archived: true }).result.cards;
+    expect(all.map((card: any) => [card.id, card.archived])).toEqual([
+      [1, false],
+      [2, true],
+    ]);
+  });
+});
+
 describe("handleBoardRequest errors", () => {
   it("maps a CodedeckError to the error envelope", () => {
     const response = request("board.get", { cardId: 99 });

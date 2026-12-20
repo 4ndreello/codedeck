@@ -1,6 +1,6 @@
 import { cardColumn } from "../core/board.js";
 import { CodedeckError } from "../core/errors.js";
-import type { LiveSessionStatus, Session } from "../core/session.js";
+import { isActiveStatus, type LiveSessionStatus, type Session, type SessionStatus } from "../core/session.js";
 import type { BoardStore, Card, CardEvent } from "../store/board.js";
 import type { BoardCardView, IpcResponse } from "./protocol.js";
 
@@ -136,6 +136,31 @@ export function handleBoardRequest(
             changed: written.changed,
           },
         });
+        return;
+      }
+
+      case "board.note": {
+        const event = deps.board.note(
+          Number(params.cardId),
+          typeof params.text === "string" ? params.text : "",
+          String(params.author),
+        );
+        send({ result: { event } });
+        return;
+      }
+
+      case "board.archive": {
+        const cardId = Number(params.cardId);
+        const hasActiveSessions = deps.sessions
+          .listByCards([cardId])
+          .some((session) => isActiveStatus(deps.liveStatus(session) as SessionStatus));
+        const card = deps.board.setArchived(
+          cardId,
+          params.archived === true,
+          String(params.author),
+          hasActiveSessions,
+        );
+        send({ result: { card: decorateOne(card, deps) } });
         return;
       }
 

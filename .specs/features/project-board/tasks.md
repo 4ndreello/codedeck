@@ -443,10 +443,10 @@ T23 → T24 → T25 → T26
 
 **Done when**:
 
-- [ ] `board.archive` asks the sessions dependency for active linked sessions and passes the answer to the store
-- [ ] `board.list` with `archived: true` includes archived cards, marked
-- [ ] Tests live in `tests/board-handlers.test.ts` and assert the outcomes the spec states for the requirements above
-- [ ] Gate check passes: `npx vitest run tests/board-handlers.test.ts`
+- [x] `board.archive` asks the sessions dependency for active linked sessions and passes the answer to the store
+- [x] `board.list` with `archived: true` includes archived cards, marked
+- [x] Tests live in `tests/board-handlers.test.ts` and assert the outcomes the spec states for the requirements above
+- [x] Gate check passes: `npx vitest run tests/board-handlers.test.ts`
 
 **Tests**: unit
 **Gate**: quick
