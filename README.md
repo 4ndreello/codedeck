@@ -1,20 +1,51 @@
 # CodeDeck
 
-Local runtime for coding agents — session management, process supervision, event normalization, and git isolation.
+The local runtime another agent calls to run coding agents. An orchestrator hands CodeDeck a prompt and a role; CodeDeck starts the harness bound to that role, streams one normalized event format whatever the harness, and ends every run with a machine-readable result. When a role's account runs out of quota, the run can move to the next harness in that role's tiers instead of failing.
 
 > **Process manager for coding agents**: PM2 + tmux + git worktrees + normalized events
 
-## Overview
+CodeDeck is not an agent. It supervises the harnesses you already use (Claude Code, Codex, OpenCode, OMP, Antigravity and Grok) and gives the agent on top of them four guarantees:
 
-CodeDeck is not an agent. It manages the lifecycle of existing harnesses:
+- **Quota fallback.** Each role has up to three tiers. A `run --role` worker that hits `USAGE_LIMIT` continues on the next tier under the same session ID, and the exhausted harness goes on cooldown until the reset time it reported, or for `tiers.cooldownMinutes`. Detection covers codex, antigravity and opencode today. See [Role tiers and cooldowns](#role-tiers-and-cooldowns).
+- **A failure contract.** A failed run ends with `session.failed` carrying `failure { code, blame, retryable }`, and `run`/`wait` exit with `0` to `3`, so the caller branches on facts instead of parsing error text. A harness that dies without a terminal frame is reported as a failure, never as a silent `completed`. See [Agent contract](#agent-contract).
+- **One event stream.** Every harness's output is normalized to the same `AgentEvent` types, with the original payload kept as `raw`. See [Normalized events](#normalized-events).
+- **Recovery.** Harnesses run detached from the daemon, so a daemon restart reattaches to running sessions, and a reboot or logout leaves them `interrupted` with `code: SHUTDOWN`, ready to resume with `send`. See [Daemon restart resilience](#daemon-restart-resilience) and [Power loss and resume](#power-loss-and-resume).
+
+The [web console](#web-console) is the window a person uses to watch those runs and answer them. It is not where the work is driven.
+
+## Calling CodeDeck from another agent
+
+```bash
+set -o pipefail
+
+# start a worker on the harness bound to the role (bind it, with an effort, in
+# `codedeck setup` first), in its own worktree
+id=$(codedeck run "fix the failing tests" --role general --worktree --bg --json | jq -er .id) || exit $?
+
+# block until it ends; prints the final session as one JSON line
+codedeck wait "$id" --json
+case $? in
+  0) codedeck diff "$id" ;;                   # completed or stopped
+  1) echo "the work failed: change the task" ;;
+  2) codedeck send "$id" "continue" ;;        # harness crashed, retryable: resume, then wait again
+  3) echo "infra: no tier left, daemon, worktree or shutdown" ;;
+esac
+```
+
+A blocking `codedeck run --json` prints every event as NDJSON on stdout, one event per line, and exits with the same codes. `codedeck logs <id> --json` prints a session's events later as one JSON array. The wire protocol under the CLI is in [docs/protocol.md](docs/protocol.md).
+
+## Harnesses
+
+`codedeck run` drives these harnesses:
 
 - **Claude Code** (`claude -p --output-format stream-json`)
 - **Codex** (`codex exec --json` / app-server)
 - **OpenCode** (`opencode run --format json`)
 - **OMP** (`omp --mode rpc`)
+- **Antigravity** (`agy -p --output-format stream-json`)
 - **Grok** (`grok -p --output-format streaming-messages-json`)
 
-The `codedeck` CLI provides a single unified interface for all of them:
+The `codedeck` CLI gives all of them one interface:
 
 ```bash
 npx codedeck run "implement authentication" --agent claude --effort medium
@@ -31,13 +62,6 @@ npx codedeck stop a83f
 npx codedeck diff a83f
 npx codedeck doctor
 ```
-
-## Stack
-
-- TypeScript / Node.js
-- SQLite (`node:sqlite` — `DatabaseSync`)
-- Unix Domain Socket for IPC
-- Git worktrees for isolation
 
 ## Installation
 
@@ -60,24 +84,149 @@ npm link
 npx codedeck doctor
 ```
 
-## Architecture
+## Agent contract
 
-```
-codedeck CLI
-  │ IPC (Unix Socket, NDJSON)
-  ▼
-CodeDeck Daemon
-  ├── Session Store (SQLite)
-  ├── Event Store (SQLite)
-  ├── Process Manager
-  └── Driver Registry
-        ├── ClaudeDriver (stream-json)
-        ├── CodexDriver (exec --json)
-        ├── OpencodeDriver (run --format json)
-        └── OmpDriver (rpc)
+Codedeck is consumed by agents as a subprocess, so failures are machine-readable:
+
+- `session.failed` events carry a structured `failure` object:
+
+```json
+{
+  "type": "session.failed",
+  "error": "EPIPE: broken pipe, write",
+  "failure": { "code": "HARNESS_CRASH", "blame": "harness", "retryable": true, "reason": "unhandled_rejection" }
+}
 ```
 
-The daemon owns the sessions. The CLI only follows events — closing the terminal does not kill the agent.
+- `blame` separates a harness crash (`harness` → retry the session) from failed
+  work (`task` → fix the code) from a setup problem (`infra`).
+- Account usage limits emit `failure.code = "USAGE_LIMIT"` with `blame: "infra"`,
+  `retryable: true`, and an optional ISO 8601 `resetsAt` when the harness reports a
+  reset countdown. Usage-limit detection currently covers `codex`, `antigravity`,
+  and `opencode` only; `claude`, `grok`, and `omp` have no captured samples yet.
+- The same object is hydrated on the session row: `codedeck show <id> --json`
+  → `session.failure`.
+- A harness death without a terminal frame is reported as `session.failed`
+  (blame `harness`, retryable) — never as a silent `completed`.
+
+### Normalized events
+
+```ts
+AgentEvent =
+  | session.started | turn.started | text.delta | message
+  | tool.started | tool.completed | file.changed
+  | permission.requested | permission.resolved
+  | usage.updated | turn.completed
+  | session.completed | session.failed | session.fallback | error
+```
+
+Every event is persisted with its original `raw` payload intact for debugging and future compatibility.
+
+Tables:
+
+- `sessions` — per-session state
+- `events` — monotonic log `(session_id, sequence)`
+
+### Role tiers and cooldowns
+
+Each role binding accepts an ordered `fallbacks` list (`{ harness, model, effort? }`),
+capped at 3 tiers per role (the primary binding plus up to 2 fallbacks; extra entries
+are ignored in file order and reported by `codedeck doctor`). When a `run --role`
+worker fails with `USAGE_LIMIT`, the daemon keeps the same session ID, working
+directory, role, and name, records a `session.fallback` event (`from`, `to`,
+`reason: "USAGE_LIMIT" | "COOLDOWN"`, `tier`), rotates the previous tier's logs, and
+continues on the next tier.
+
+A harness that hits `USAGE_LIMIT` enters a persistent cooldown until `resetsAt`, or
+for `tiers.cooldownMinutes` (default `60`) when no reset time is reported. New role
+runs skip harnesses on cooldown and emit `session.fallback` with `reason: "COOLDOWN"`.
+
+```json
+{
+  "agents": {
+    "general": {
+      "harness": "claude",
+      "model": "claude-sonnet-4-6",
+      "fallbacks": [
+        { "harness": "codex", "model": "gpt-5", "effort": "high" },
+        { "harness": "opencode", "model": "deepseek/deepseek-r1" }
+      ]
+    }
+  },
+  "tiers": {
+    "cooldownMinutes": 60
+  }
+}
+```
+
+### Exit codes (`codedeck run`, `codedeck wait` and `codedeck logs --follow`)
+
+| Code | Meaning |
+|------|---------|
+| 0 | session completed or stopped |
+| 1 | task failed — the agent's work failed; retrying unchanged won't help |
+| 2 | harness crashed (EPIPE, signal, unhandled rejection) — retryable |
+| 3 | infra — `USAGE_LIMIT` (when no fallback remains), daemon, worktree, spawn, or usage errors; `interrupted` sessions after power loss |
+
+`run` blocks and follows events by default. `run --bg` starts the session,
+prints its session object or ID, and exits without waiting. `--detach` remains
+accepted as an alias for `--bg`.
+
+`wait <id>` blocks without printing the event stream, then prints one terminal
+result. `wait --json` prints the final session object as one JSON line. Closing
+the terminal or pressing `Ctrl+C` detaches the waiter; it does not stop the
+session.
+
+### Daemon restart resilience
+
+Harness processes run detached from the daemon and write stdout/stderr to
+per-session files under `~/.codedeck/logs/`. A daemon restart therefore does
+not close the harness output pipe, send `EPIPE`, or apply pipe backpressure.
+
+On startup the daemon checks each active session's persisted PID. If the
+process is still alive, it reattaches to the session log from the stored byte
+offset and keeps the session `working`; it does not mark the session
+`orphaned` or spawn a duplicate harness. If the process finished while the
+daemon was down, the new daemon drains the log, records any terminal event,
+and synthesizes a structured failure when the harness left no terminal frame.
+
+`codedeck stop <id>` also falls back to the persisted PID, so stopping a
+reattached session works even when no in-memory process handle exists.
+
+### Power loss and resume
+
+A `poweroff`, `reboot`, or logout sends the daemon `SIGTERM`/`SIGHUP`. The
+daemon drains running sessions best-effort (a few seconds, no root) and marks
+each active session `interrupted` with a `session.failed` event carrying
+`failure: { "code": "SHUTDOWN", "blame": "infra", "retryable": true }` —
+never a silent `completed`.
+
+- `codedeck ps` shows interrupted sessions with `⏻`; `codedeck show <id> --json`
+  exposes `session.failure.code = "SHUTDOWN"`.
+- `codedeck wait <id>` on an interrupted session returns immediately with exit 3.
+- Resume is explicit: `codedeck send <id> "continue"` reopens the turn with
+  `--resume <nativeId>` in the same `cwd`/`worktree`. Sessions without a
+  resumable harness id are rejected with `CAPABILITY_NOT_SUPPORTED`.
+- The drain runs on `SIGTERM` and fits the stop timeout systemd gives the
+  session before `SIGKILL`. The daemon holds no `systemd-inhibit` lock, so it
+  never delays poweroff or suspend. `codedeck doctor` reports the user unit
+  under `Power`. No setup step or privileged install is required or promised.
+
+### Session object
+
+```ts
+Session {
+  id: string          // e.g. a83f0123456789ab (CodeDeck)
+  nativeSessionId?    // internal harness id
+  agent: "claude" | "codex" | "opencode" | "omp" | "antigravity" | "grok"
+  status: "starting" | "working" | "needs_input" | "idle" | "completed" | "failed" | "stopped" | "orphaned" | "interrupted"
+  cwd, worktree, branch, repository, baseCommit
+  pid, usage, createdAt, updatedAt
+}
+```
+
+`nativeSessionId` is an internal detail. Users only see the CodeDeck ID.
+The CLI displays the first eight characters of a CodeDeck ID.
 
 ## Commands
 
@@ -97,21 +246,28 @@ The daemon owns the sessions. The CLI only follows events — closing the termin
 | `npx codedeck ui [--host <addr>] [--port <n>] [--no-open]` | Open the local web console |
 | `npx codedeck review [--port <n>] [--no-open]` | Open a local review of the current git changes |
 
-## Login service
+## Worktrees
 
-On Linux with systemd user services, `codedeck service install` writes and enables a user unit for the daemon. It starts at your next login. Run `codedeck service uninstall` to disable and remove it.
+```bash
+npx codedeck run "implement oauth" --worktree --effort medium
+# creates ~/.codedeck/worktrees/<repo-hash>/<session-id>
+# branch: ra/<slug>-<session-id>
+```
 
-The service daemon does not inherit your shell environment; only `PATH` is captured when you install it. To pass variables such as `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `CODEX_HOME` to harnesses, define them in `~/.config/environment.d/*.conf` so they enter the systemd user environment when its manager starts.
+The driver receives the worktree as `cwd`. Isolation is the responsibility of CodeDeck, not the harness.
 
-Auto-resume is off by default. Set this at `~/.config/codedeck/config.json` and the daemon, when it starts, sends one continue turn to each `run` session that a shutdown interrupted within the last `maxAgeHours`. The turn asks the agent to inspect `git status` and `git diff` first, since the interrupted turn may have left work half done:
+Global config: `~/.config/codedeck/config.json` or `~/.codedeck/` (fallback)
 
 ```json
 {
-  "autoResume": { "enabled": true, "maxAgeHours": 24 }
+  "defaultAgent": "claude",
+  "worktree": true
 }
 ```
 
 ## Web console
+
+The console supervises what the runtime is doing: it shows runs started by any caller, agent or person, and lets you answer or stop them. It adds nothing a caller needs; everything on it goes through the same daemon protocol the CLI uses.
 
 `codedeck ui` opens on **Now**, the list of what needs you: a worker that ended on a question, a run that finished with changes to review, a session that failed or was interrupted. Each item is handled on the page:
 
@@ -138,7 +294,51 @@ Warnings and alternate links use the bind address reported by the running child,
 
 For a specific bind address, the console accepts that address in the request `Host` with the exact console port, even when it is missing from the system's interface list. Other accepted hosts on non-loopback binds are current interface IPs, the exact `os.hostname()`, and Tailscale MagicDNS names in the form `<hostname>.<label>.ts.net`, with one or more labels allowed. Names such as `<hostname>.evil.com` are rejected. The default `127.0.0.1` bind continues to accept only `127.0.0.1` and `localhost`.
 
+## Architecture
+
+```
+codedeck CLI
+  │ IPC (Unix Socket, NDJSON)
+  ▼
+CodeDeck Daemon
+  ├── Session Store (SQLite)
+  ├── Event Store (SQLite)
+  ├── Process Manager
+  └── Driver Registry
+        ├── ClaudeDriver (stream-json)
+        ├── CodexDriver (exec --json)
+        ├── OpencodeDriver (run --format json)
+        ├── OmpDriver (rpc)
+        ├── AntigravityDriver (-p --output-format stream-json)
+        └── GrokDriver (-p --output-format streaming-messages-json)
+```
+
+The daemon owns the sessions. The CLI only follows events — closing the terminal does not kill the agent.
+
+## Stack
+
+- TypeScript / Node.js
+- SQLite (`node:sqlite` — `DatabaseSync`)
+- Unix Domain Socket for IPC
+- Git worktrees for isolation
+
+## Login service
+
+On Linux with systemd user services, `codedeck service install` writes and enables a user unit for the daemon. It starts at your next login. Run `codedeck service uninstall` to disable and remove it.
+
+The service daemon does not inherit your shell environment; only `PATH` is captured when you install it. To pass variables such as `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `CODEX_HOME` to harnesses, define them in `~/.config/environment.d/*.conf` so they enter the systemd user environment when its manager starts.
+
+Auto-resume is off by default. Set this at `~/.config/codedeck/config.json` and the daemon, when it starts, sends one continue turn to each `run` session that a shutdown interrupted within the last `maxAgeHours`. The turn asks the agent to inspect `git status` and `git diff` first, since the interrupted turn may have left work half done:
+
+```json
+{
+  "autoResume": { "enabled": true, "maxAgeHours": 24 }
+}
+```
+
 ## Open
+
+`open` is for a person working in a terminal, not for a calling agent: it starts an interactive harness session with a role contract loaded. Runs that another agent drives go through `codedeck run`.
 
 `codedeck open` launches a session on the harness bound to the role in `codedeck setup`: Claude Code with the CodeDeck plugin, an appended system prompt, Opus 4.8 at `xhigh` effort, and permissions bypassed; or the opencode TUI with the role contract injected, `--auto` on, and a stock look. Nothing is written to `~/.claude/` or `~/.config/opencode`; everything loads for that session only.
 
@@ -241,170 +441,6 @@ The catalog is cached for four hours. `codedeck setup --refresh` rediscovers it 
 `codedeck run --role reviewer "<prompt>"` uses `reviewer`'s binding for both the harness and model. Every harness except opencode also needs effort from the binding or `--effort`; the flag overrides a bound effort. Opencode has no effort channel. If you pass a conflicting `--agent` or `--model` with a bound role, CodeDeck ignores it and prints a warning. Use `codedeck setup` to change the pairing. Without a role binding, `--agent` and `--model` still choose the harness and model, whether you omit `--role` or use an unbound role.
 
 Without a role binding, explicit flags take precedence over the defaults. If `--agent` is omitted, the harness comes from `defaultAgent`, then claude. If `--model` is omitted, the model comes from `models[harness]`, then `defaultModel`, then whatever the driver picks for itself. An unbound role, including one skipped in setup, prints a warning and uses this selection path.
-
-## Session
-
-```ts
-Session {
-  id: string          // e.g. a83f0123456789ab (CodeDeck)
-  nativeSessionId?    // internal harness id
-  agent: "claude" | "codex" | "opencode" | "omp"
-  status: "starting" | "working" | "needs_input" | "idle" | "completed" | "failed" | "stopped" | "orphaned" | "interrupted"
-  cwd, worktree, branch, repository, baseCommit
-  pid, usage, createdAt, updatedAt
-}
-```
-
-`nativeSessionId` is an internal detail. Users only see the CodeDeck ID.
-The CLI displays the first eight characters of a CodeDeck ID.
-
-## Normalized Events
-
-```ts
-AgentEvent =
-  | session.started | turn.started | text.delta | message
-  | tool.started | tool.completed | file.changed
-  | permission.requested | permission.resolved
-  | usage.updated | turn.completed
-  | session.completed | session.failed | session.fallback | error
-```
-
-Every event is persisted with its original `raw` payload intact for debugging and future compatibility.
-
-Tables:
-
-- `sessions` — per-session state
-- `events` — monotonic log `(session_id, sequence)`
-
-## Agent contract
-
-Codedeck is consumed by agents as a subprocess, so failures are machine-readable:
-
-- `session.failed` events carry a structured `failure` object:
-
-```json
-{
-  "type": "session.failed",
-  "error": "EPIPE: broken pipe, write",
-  "failure": { "code": "HARNESS_CRASH", "blame": "harness", "retryable": true, "reason": "unhandled_rejection" }
-}
-```
-
-- `blame` separates a harness crash (`harness` → retry the session) from failed
-  work (`task` → fix the code) from a setup problem (`infra`).
-- Account usage limits emit `failure.code = "USAGE_LIMIT"` with `blame: "infra"`,
-  `retryable: true`, and an optional ISO 8601 `resetsAt` when the harness reports a
-  reset countdown. Usage-limit detection currently covers `codex`, `antigravity`,
-  and `opencode` only; `claude`, `grok`, and `omp` have no captured samples yet.
-- The same object is hydrated on the session row: `codedeck show <id> --json`
-  → `session.failure`.
-- A harness death without a terminal frame is reported as `session.failed`
-  (blame `harness`, retryable) — never as a silent `completed`.
-
-### Role tiers and cooldowns
-
-Each role binding accepts an ordered `fallbacks` list (`{ harness, model, effort? }`),
-capped at 3 tiers per role (the primary binding plus up to 2 fallbacks; extra entries
-are ignored in file order and reported by `codedeck doctor`). When a `run --role`
-worker fails with `USAGE_LIMIT`, the daemon keeps the same session ID, working
-directory, role, and name, records a `session.fallback` event (`from`, `to`,
-`reason: "USAGE_LIMIT" | "COOLDOWN"`, `tier`), rotates the previous tier's logs, and
-continues on the next tier.
-
-A harness that hits `USAGE_LIMIT` enters a persistent cooldown until `resetsAt`, or
-for `tiers.cooldownMinutes` (default `60`) when no reset time is reported. New role
-runs skip harnesses on cooldown and emit `session.fallback` with `reason: "COOLDOWN"`.
-
-```json
-{
-  "agents": {
-    "general": {
-      "harness": "claude",
-      "model": "claude-sonnet-4-6",
-      "fallbacks": [
-        { "harness": "codex", "model": "gpt-5", "effort": "high" },
-        { "harness": "opencode", "model": "deepseek/deepseek-r1" }
-      ]
-    }
-  },
-  "tiers": {
-    "cooldownMinutes": 60
-  }
-}
-```
-
-### Exit codes (`codedeck run`, `codedeck wait` and `codedeck logs --follow`)
-
-| Code | Meaning |
-|------|---------|
-| 0 | session completed or stopped |
-| 1 | task failed — the agent's work failed; retrying unchanged won't help |
-| 2 | harness crashed (EPIPE, signal, unhandled rejection) — retryable |
-| 3 | infra — `USAGE_LIMIT` (when no fallback remains), daemon, worktree, spawn, or usage errors; `interrupted` sessions after power loss |
-
-`run` blocks and follows events by default. `run --bg` starts the session,
-prints its session object or ID, and exits without waiting. `--detach` remains
-accepted as an alias for `--bg`.
-
-`wait <id>` blocks without printing the event stream, then prints one terminal
-result. `wait --json` prints the final session object as one JSON line. Closing
-the terminal or pressing `Ctrl+C` detaches the waiter; it does not stop the
-session.
-
-### Daemon restart resilience
-
-Harness processes run detached from the daemon and write stdout/stderr to
-per-session files under `~/.codedeck/logs/`. A daemon restart therefore does
-not close the harness output pipe, send `EPIPE`, or apply pipe backpressure.
-
-On startup the daemon checks each active session's persisted PID. If the
-process is still alive, it reattaches to the session log from the stored byte
-offset and keeps the session `working`; it does not mark the session
-`orphaned` or spawn a duplicate harness. If the process finished while the
-daemon was down, the new daemon drains the log, records any terminal event,
-and synthesizes a structured failure when the harness left no terminal frame.
-
-`codedeck stop <id>` also falls back to the persisted PID, so stopping a
-reattached session works even when no in-memory process handle exists.
-
-### Power loss and resume
-
-A `poweroff`, `reboot`, or logout sends the daemon `SIGTERM`/`SIGHUP`. The
-daemon drains running sessions best-effort (a few seconds, no root) and marks
-each active session `interrupted` with a `session.failed` event carrying
-`failure: { "code": "SHUTDOWN", "blame": "infra", "retryable": true }` —
-never a silent `completed`.
-
-- `codedeck ps` shows interrupted sessions with `⏻`; `codedeck show <id> --json`
-  exposes `session.failure.code = "SHUTDOWN"`.
-- `codedeck wait <id>` on an interrupted session returns immediately with exit 3.
-- Resume is explicit: `codedeck send <id> "continue"` reopens the turn with
-  `--resume <nativeId>` in the same `cwd`/`worktree`. Sessions without a
-  resumable harness id are rejected with `CAPABILITY_NOT_SUPPORTED`.
-- The drain runs on `SIGTERM` and fits the stop timeout systemd gives the
-  session before `SIGKILL`. The daemon holds no `systemd-inhibit` lock, so it
-  never delays poweroff or suspend. `codedeck doctor` reports the user unit
-  under `Power`. No setup step or privileged install is required or promised.
-
-
-## Worktrees
-
-```bash
-npx codedeck run "implement oauth" --worktree --effort medium
-# creates ~/.codedeck/worktrees/<repo-hash>/<session-id>
-# branch: ra/<slug>-<session-id>
-```
-
-The driver receives the worktree as `cwd`. Isolation is the responsibility of CodeDeck, not the harness.
-
-Global config: `~/.config/codedeck/config.json` or `~/.codedeck/` (fallback)
-
-```json
-{
-  "defaultAgent": "claude",
-  "worktree": true
-}
-```
 
 ## Spikes
 

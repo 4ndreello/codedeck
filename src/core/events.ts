@@ -1,23 +1,37 @@
 import type { AgentId } from "./session.js";
 import type { FailureInfo } from "./errors.js";
 
-export type AgentEventType =
-  | "session.started"
-  | "turn.started"
-  | "text.delta"
-  | "message"
-  | "message.queued"
-  | "tool.started"
-  | "tool.completed"
-  | "file.changed"
-  | "permission.requested"
-  | "permission.resolved"
-  | "usage.updated"
-  | "turn.completed"
-  | "session.completed"
-  | "session.failed"
-  | "session.fallback"
-  | "error";
+// ---- Event schema v1 -------------------------------------------------------
+// The normalized event format is a contract with the agents that call
+// codedeck: they read it from `run --json`, `logs --json` and the socket. v1 is
+// frozen. Adding an event type, a failure code or an optional field keeps v1,
+// and consumers must ignore what they do not know. Removing or renaming a type
+// or a field, making an optional field required, or changing what a value
+// means is a breaking change and needs EVENT_SCHEMA_VERSION 2.
+// tests/event-contract-v1.test.ts pins all of it; see docs/events.md.
+
+export const EVENT_SCHEMA_VERSION = 1;
+
+export const AGENT_EVENT_TYPES = [
+  "session.started",
+  "turn.started",
+  "text.delta",
+  "message",
+  "message.queued",
+  "tool.started",
+  "tool.completed",
+  "file.changed",
+  "permission.requested",
+  "permission.resolved",
+  "usage.updated",
+  "turn.completed",
+  "session.completed",
+  "session.failed",
+  "session.fallback",
+  "error",
+] as const;
+
+export type AgentEventType = (typeof AGENT_EVENT_TYPES)[number];
 
 export interface BaseAgentEvent {
   type: AgentEventType;
@@ -29,6 +43,9 @@ export interface BaseAgentEvent {
   // Stable origin for deduplication when a reattached runtime replays a raw
   // line whose events were already committed before a daemon restart.
   sourceKey?: string;
+  // Version of this format. Stamped when the event is persisted or streamed;
+  // events stored before versioning existed read back as 1.
+  schemaVersion?: number;
 }
 
 export interface SessionStartedEvent extends BaseAgentEvent {
@@ -183,4 +200,59 @@ export function createEvent<T extends AgentEvent>(
 
 export function isTerminalEvent(event: AgentEvent): boolean {
   return event.type === "session.completed" || event.type === "session.failed";
+}
+
+/**
+ * The fields each event type requires on top of `type`, `sessionId` and
+ * `timestamp`. Checked against the interfaces above at compile time, so a
+ * field cannot become required (or stop being required) without this list
+ * and the v1 contract test changing with it.
+ */
+export const EVENT_REQUIRED_FIELDS = {
+  "session.started": [],
+  "turn.started": [],
+  "text.delta": ["delta"],
+  message: ["role", "content"],
+  "message.queued": ["prompt", "pendingAt"],
+  "tool.started": ["tool"],
+  "tool.completed": ["tool"],
+  "file.changed": ["path", "change"],
+  "permission.requested": [],
+  "permission.resolved": ["approved"],
+  "usage.updated": ["usage"],
+  "turn.completed": [],
+  "session.completed": [],
+  "session.failed": ["error"],
+  "session.fallback": ["from", "to", "reason", "tier"],
+  error: ["error"],
+} as const satisfies Record<AgentEventType, readonly string[]>;
+
+export const BASE_EVENT_REQUIRED_FIELDS = ["type", "sessionId", "timestamp"] as const;
+
+type RequiredKeys<T> = { [K in keyof T]-?: {} extends Pick<T, K> ? never : K }[keyof T];
+type OwnRequiredKeys<T extends AgentEventType> = Exclude<
+  RequiredKeys<Extract<AgentEvent, { type: T }>>,
+  RequiredKeys<BaseAgentEvent>
+>;
+type SameKeys<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+type RequiredFieldsMatch = false extends {
+  [T in AgentEventType]: SameKeys<OwnRequiredKeys<T>, (typeof EVENT_REQUIRED_FIELDS)[T][number]>;
+}[AgentEventType]
+  ? false
+  : true;
+type BaseFieldsMatch = SameKeys<RequiredKeys<BaseAgentEvent>, (typeof BASE_EVENT_REQUIRED_FIELDS)[number]>;
+type AllEventsListed = SameKeys<AgentEvent["type"], AgentEventType>;
+// A compile error on one of these lines means the lists above no longer
+// describe the event interfaces.
+const requiredFieldsMatch: RequiredFieldsMatch = true;
+const baseFieldsMatch: BaseFieldsMatch = true;
+const allEventsListed: AllEventsListed = true;
+void requiredFieldsMatch;
+void baseFieldsMatch;
+void allEventsListed;
+
+/** Returns the event with `schemaVersion` set, keeping a version it already has. */
+export function withSchemaVersion<T extends AgentEvent>(event: T): T {
+  if (event.schemaVersion !== undefined) return event;
+  return { ...event, schemaVersion: EVENT_SCHEMA_VERSION };
 }

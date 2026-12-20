@@ -36,6 +36,12 @@ Para limite de conta, `failure.code` é `USAGE_LIMIT` (`blame: "infra"`,
 `resetsAt` em ISO 8601 quando o harness informa o tempo de reset. A detecção de
 `USAGE_LIMIT` cobre apenas `codex`, `antigravity` e `opencode`.
 
+Os eventos seguem o schema v1 ([events.md](events.md)): todo evento persistido
+ou enviado pelo socket traz `schemaVersion: 1`, inclusive os gravados antes do
+campo existir. O v1 está congelado: tipos de evento, códigos de falha e campos
+opcionais novos mantêm o v1, e o consumidor deve ignorar o que não conhece;
+remover, renomear ou mudar o sentido de algo exige o v2.
+
 ## Tiers de fallback e cooldown
 
 Cada role aceita `agents.<role>.fallbacks` no `config.json`, com teto de 3 tiers
@@ -121,9 +127,8 @@ Erros (todos no envelope `{ "error": { "code", "message" } }`):
 | `REVISION_NOT_FOUND` | `revision` que o card não tem |
 | `INVALID_REQUEST` | `author` vazio em qualquer escrita, ou `project` vazio em `board.add`/`board.list` |
 
-O console serve a página `/board` e as rotas `/api/board` e `/api/board/card`,
-que chamam `board.projects`, `board.list` e `board.get` por este protocolo. A
-página é read-only e atualiza a cada 2 s.
+O board não tem página no console: ele é lido por `codedeck board` e pelos
+métodos `board.*` deste protocolo.
 
 ## Console web (`web.ensure`)
 

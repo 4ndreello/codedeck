@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { AgentEvent, SessionFallbackEvent } from "../core/events.js";
+import { withSchemaVersion, type AgentEvent, type SessionFallbackEvent } from "../core/events.js";
 import type { AgentId } from "../core/session.js";
 
 export interface EventRow {
@@ -26,7 +26,7 @@ export class EventStore {
     // Get next sequence
     const row = this.db.prepare(`SELECT COALESCE(MAX(sequence), 0) as maxSeq FROM events WHERE session_id = ?`).get(sessionId) as { maxSeq: number };
     const nextSeq = (row?.maxSeq ?? 0) + 1;
-    const normalized = JSON.stringify(event);
+    const normalized = JSON.stringify(withSchemaVersion(event));
     const rawStr = raw !== undefined ? JSON.stringify(raw) : event.raw !== undefined ? JSON.stringify(event.raw) : null;
 
     const stmt = this.db.prepare(`
@@ -43,7 +43,7 @@ export class EventStore {
     const rows = this.db.prepare(
       `SELECT * FROM events WHERE session_id = ? ORDER BY sequence ASC LIMIT ? OFFSET ?`,
     ).all(sessionId, limit, offset) as unknown as EventRow[];
-    return rows.map((r) => JSON.parse(r.normalized_payload) as AgentEvent);
+    return rows.map((r) => parseStoredEvent(r.normalized_payload));
   }
 
   // The last `limit` events of every type, in sequence order. Unlike
@@ -60,14 +60,14 @@ export class EventStore {
     const rows = this.db.prepare(
       `SELECT * FROM events WHERE session_id = ? ORDER BY sequence ASC`,
     ).all(sessionId) as unknown as EventRow[];
-    return rows.map((r) => JSON.parse(r.normalized_payload) as AgentEvent);
+    return rows.map((r) => parseStoredEvent(r.normalized_payload));
   }
 
   listByType(sessionId: string, type: AgentEvent["type"]): AgentEvent[] {
     const rows = this.db.prepare(
       `SELECT * FROM events WHERE session_id = ? AND type = ? ORDER BY sequence ASC`,
     ).all(sessionId, type) as unknown as EventRow[];
-    return rows.map((r) => JSON.parse(r.normalized_payload) as AgentEvent);
+    return rows.map((r) => parseStoredEvent(r.normalized_payload));
   }
 
   listFirstFallbackBySession(
@@ -85,7 +85,7 @@ export class EventStore {
        ) WHERE rn = 1`,
     ).all(...sessionIds) as unknown as Array<{ session_id: string; normalized_payload: string }>;
     for (const row of rows) {
-      const event = JSON.parse(row.normalized_payload) as SessionFallbackEvent;
+      const event = parseStoredEvent(row.normalized_payload) as SessionFallbackEvent;
       result.set(row.session_id, { from: event.from });
     }
     return result;
@@ -99,7 +99,7 @@ export class EventStore {
       `SELECT * FROM events WHERE session_id = ? AND type NOT IN ('text.delta', 'usage.updated')
        ORDER BY sequence DESC LIMIT ?`,
     ).all(sessionId, limit) as unknown as EventRow[];
-    return rows.reverse().map((r) => JSON.parse(r.normalized_payload) as AgentEvent);
+    return rows.reverse().map((r) => parseStoredEvent(r.normalized_payload));
   }
 
   listRaw(sessionId: string): EventRow[] {
@@ -114,6 +114,12 @@ export class EventStore {
   last(sessionId: string): AgentEvent | null {
     const row = this.db.prepare(`SELECT * FROM events WHERE session_id = ? ORDER BY sequence DESC LIMIT 1`).get(sessionId) as EventRow | undefined;
     if (!row) return null;
-    return JSON.parse(row.normalized_payload) as AgentEvent;
+    return parseStoredEvent(row.normalized_payload);
   }
+}
+
+// Rows written before event schema versioning carry no schemaVersion; they are
+// v1 events, so they read back stamped like the ones written since.
+function parseStoredEvent(payload: string): AgentEvent {
+  return withSchemaVersion(JSON.parse(payload) as AgentEvent);
 }

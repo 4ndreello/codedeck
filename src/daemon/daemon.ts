@@ -23,7 +23,7 @@ import { createWorktree } from "../git/worktree.js";
 import { getDiff } from "../git/diff.js";
 import { killTree, pidIdentity, processAlive, processStartTime, sleep, type PidIdentity } from "../utils/process.js";
 import { readSessionProcessMetadata, rotateSessionLogs } from "../drivers/session-runtime.js";
-import type { AgentEvent, SessionFallbackEvent } from "../core/events.js";
+import { withSchemaVersion, type AgentEvent, type SessionFallbackEvent } from "../core/events.js";
 import { loadConfig, resolveCooldownMinutes, resolveDefaultSandbox, resolveRoleTiers } from "../config/config.js";
 import { buildAutoResumePrompt, isAutoResumeEligible } from "./auto-resume.js";
 import {
@@ -1859,7 +1859,7 @@ class Daemon {
   private broadcast(sessionId: string, event: AgentEvent): void {
     const subs = this.subscribers.get(sessionId);
     if (!subs) return;
-    const msg = JSON.stringify({ type: "event", event, id: sessionId }) + "\n";
+    const msg = JSON.stringify({ type: "event", event: withSchemaVersion(event), id: sessionId }) + "\n";
     for (const s of subs) {
       try { s.write(msg); } catch {}
     }
