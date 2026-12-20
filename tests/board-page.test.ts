@@ -142,6 +142,10 @@ describe("renderBoardDetail", () => {
     expect(html).toContain("revision 2");
     expect(html).toContain("session-a");
     expect(html).toContain("moved on");
+    expect(html).toContain(`<strong>revision 1</strong><span>human · ${T}</span>`);
+    expect(html).toContain(`<strong>revision 2</strong><span>session-a · ${T}</span>`);
+    expect(html).toContain(`<strong>created</strong><span>human · ${T}</span>`);
+    expect(html).toContain(`<strong>note</strong><span>session-a · ${T}</span>`);
   });
 
   it("shows what each log entry changed, escaped", () => {
@@ -479,4 +483,31 @@ describe("renderBoardPage", () => {
     const script = page.slice(page.indexOf("<script>") + 8, page.lastIndexOf("</script>"));
     expect(() => new Function(script)).not.toThrow();
   });
+});
+it.each(["board", "card"])("keeps the last render when the %s request returns HTTP 500", async (failedRequest) => {
+  const { elements, document } = fakeDocument([
+    "board-columns", "board-projects", "board-detail", "board-error",
+  ]);
+  let fail = false;
+  const fetch = vi.fn(async (url: string) => {
+    const isCard = url.startsWith("/api/board/card");
+    if (fail && (isCard ? failedRequest === "card" : failedRequest === "board")) {
+      return { ok: false, status: 500, json: async () => ({ error: "no daemon" }) };
+    }
+    return { ok: true, json: async () => isCard ? detail : snapshot };
+  });
+  const controller = startBoardPage({ fetch, setInterval: () => 0, document });
+  await controller.refresh();
+  controller.act({ target: {
+    closest: (selector: string) => selector === "[data-card]" ? { getAttribute: () => "2" } : null,
+  } });
+  await controller.refresh();
+  const rendered = ["board-columns", "board-projects", "board-detail"].map(id => elements[id].innerHTML);
+  expect(rendered[2]).toContain("Build search.");
+  expect(elements["board-error"].hidden).toBe(true);
+  fail = true;
+  await controller.refresh();
+  expect(["board-columns", "board-projects", "board-detail"].map(id => elements[id].innerHTML)).toEqual(rendered);
+  expect(elements["board-error"].hidden).toBe(false);
+  expect(elements["board-error"].textContent).toBe("Could not read the board: no daemon");
 });
