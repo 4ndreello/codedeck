@@ -154,6 +154,7 @@ Design reference: https://claude.ai/artifact/LNfWBtvv7AZF8sLbkh7tZD (artboards N
 7. WHILE the page at `/runs` is open the system SHALL refresh every 2 s and SHALL keep the selected run and worker selected when they are still present.
 8. IF the `run` in the query string matches no run THEN the system SHALL select the first run in the list and show "That run is no longer listed."
 9. WHEN "Show older" is pressed THEN the system SHALL add to the list the runs that finished before today.
+10. WHEN the user types in "Search runs" THEN the system SHALL list only the loaded runs whose title, folder or workers' name, role, harness, branch or id hold every typed word (case ignored), keep the query in `?q=` across refreshes, select the first match when the selected run stops matching, say when nothing matches, and say that only the last 24 hours are searched until "Show older" is pressed. Escape SHALL clear it.
 
 **Independent Test**: Open `/runs?run=<id>&session=<id>` for a stored run and see that worker selected with its events; pick another worker and see the URL change.
 
