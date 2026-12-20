@@ -514,11 +514,11 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] `rotateSessionLogs` move stdout/stderr/process.json para `.tier-<n>.*` ignorando `ENOENT`
-- [ ] Com `logGeneration > 0`, `event.sourceKey` usa `t${logGeneration}:${stream}:${offset}:${idx}` sem colidir com `generation === 0`
-- [ ] Com `logGeneration` ausente ou `0`, `sourceKey` mantém exatamente o formato atual
-- [ ] Casos adicionados em `tests/session-runtime.test.ts`
-- [ ] Gate passa: `npx vitest run tests/session-runtime.test.ts && npx tsc --noEmit -p .`
+- [x] `rotateSessionLogs` move stdout/stderr/process.json para `.tier-<n>.*` ignorando `ENOENT`
+- [x] Com `logGeneration > 0`, `event.sourceKey` usa `t${logGeneration}:${stream}:${offset}:${idx}` sem colidir com `generation === 0`
+- [x] Com `logGeneration` ausente ou `0`, `sourceKey` mantém exatamente o formato atual
+- [x] Casos adicionados em `tests/session-runtime.test.ts`
+- [x] Gate passa: `npx vitest run tests/session-runtime.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: unit
 **Gate**: full

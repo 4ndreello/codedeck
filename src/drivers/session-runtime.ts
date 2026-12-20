@@ -55,6 +55,22 @@ export function sessionLogPaths(sessionId: string): SessionLogPaths {
   };
 }
 
+export function rotateSessionLogs(sessionId: string, archiveIndex: number): void {
+  const { logsDir } = getPaths();
+  const entries: Array<[string, string]> = [
+    [path.join(logsDir, `${sessionId}.ndjson`), path.join(logsDir, `${sessionId}.tier-${archiveIndex}.ndjson`)],
+    [path.join(logsDir, `${sessionId}.stderr.log`), path.join(logsDir, `${sessionId}.tier-${archiveIndex}.stderr.log`)],
+    [path.join(logsDir, `${sessionId}.process.json`), path.join(logsDir, `${sessionId}.tier-${archiveIndex}.process.json`)],
+  ];
+  for (const [from, to] of entries) {
+    try {
+      fs.renameSync(from, to);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    }
+  }
+}
+
 export function readSessionProcessMetadata(sessionId: string): { pid: number; pidStartTime?: string } | undefined {
   try {
     const value = JSON.parse(fs.readFileSync(sessionLogPaths(sessionId).metadataPath, "utf8")) as {
@@ -120,6 +136,7 @@ export class SessionRuntime {
   private constructor(
     readonly sessionId: string,
     private readonly hooks: RuntimeHooks,
+    private readonly logGeneration = 0,
   ) {}
 
   static spawn(opts: {
@@ -130,10 +147,11 @@ export class SessionRuntime {
     // The harness-native session id a resume turn continues (from the
     // sessions table); discovered ids refine it as lines are parsed.
     nativeSessionId?: string;
+    logGeneration?: number;
     hooks: RuntimeHooks;
     env?: NodeJS.ProcessEnv;
   }): SessionRuntime {
-    const rt = new SessionRuntime(opts.sessionId, opts.hooks);
+    const rt = new SessionRuntime(opts.sessionId, opts.hooks, opts.logGeneration ?? 0);
     if (opts.nativeSessionId) rt.nativeSessionId = opts.nativeSessionId;
     const paths = sessionLogPaths(opts.sessionId);
     const { proc, stdoutOffset, stderrOffset } = spawnDetached({
@@ -191,9 +209,10 @@ export class SessionRuntime {
     nativeSessionId?: string;
     logOffset?: number;
     stderrOffset?: number;
+    logGeneration?: number;
     hooks: RuntimeHooks;
   }): SessionRuntime {
-    const rt = new SessionRuntime(opts.sessionId, opts.hooks);
+    const rt = new SessionRuntime(opts.sessionId, opts.hooks, opts.logGeneration ?? 0);
     rt.pid = opts.pid;
     rt.expectedStartTime = opts.pidStartTime;
     if (opts.nativeSessionId) rt.nativeSessionId = opts.nativeSessionId;
@@ -271,9 +290,10 @@ export class SessionRuntime {
       this.flushPendingOffsets();
       return;
     }
+    const prefix = this.logGeneration > 0 ? `t${this.logGeneration}:` : "";
     for (let index = before; index < this.buffer.length; index += 1) {
       const event = this.buffer[index]!;
-      event.sourceKey = `${stream}:${offset}:${index - before}`;
+      event.sourceKey = `${prefix}${stream}:${offset}:${index - before}`;
       this.eventBoundaries.set(event, { stream, offset, last: index === this.buffer.length - 1 });
     }
   }
