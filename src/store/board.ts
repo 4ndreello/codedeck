@@ -1,0 +1,226 @@
+import type { DatabaseSync } from "node:sqlite";
+import {
+  checkRef,
+  normalizeTitle,
+  parseStage,
+  type CardStage,
+} from "../core/board.js";
+import { CodedeckError } from "../core/errors.js";
+
+export interface Card {
+  id: number;
+  project: string;
+  title: string;
+  stage: CardStage;
+  ref: string | null;
+  revision: number;
+  archived: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type CardEventType =
+  | "created"
+  | "title_changed"
+  | "ref_changed"
+  | "stage_changed"
+  | "spec_revised"
+  | "note"
+  | "session_linked"
+  | "archived"
+  | "unarchived";
+
+export interface CardEvent {
+  seq: number;
+  cardId: number;
+  type: CardEventType;
+  author: string;
+  createdAt: string;
+  data: Record<string, unknown>;
+}
+
+interface CardRow {
+  id: number;
+  project: string;
+  title: string;
+  stage: string;
+  ref: string | null;
+  revision: number;
+  archived: number;
+  created_at: string;
+  updated_at: string;
+}
+
+interface CardEventRow {
+  id: number;
+  card_id: number;
+  type: string;
+  author: string;
+  created_at: string;
+  data: string;
+}
+
+export class CardNotFoundError extends CodedeckError {
+  constructor(cardId: number) {
+    super(`Card "${cardId}" not found`, "CARD_NOT_FOUND", { cardId });
+  }
+}
+
+export class InvalidEditError extends CodedeckError {
+  constructor() {
+    super("Edit requires a title or ref value", "INVALID_EDIT");
+  }
+}
+
+function rowToCard(row: CardRow): Card {
+  return {
+    id: Number(row.id),
+    project: row.project,
+    title: row.title,
+    stage: row.stage as CardStage,
+    ref: row.ref,
+    revision: Number(row.revision),
+    archived: row.archived === 1,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function rowToEvent(row: CardEventRow): CardEvent {
+  return {
+    seq: Number(row.id),
+    cardId: Number(row.card_id),
+    type: row.type as CardEventType,
+    author: row.author,
+    createdAt: row.created_at,
+    data: JSON.parse(row.data) as Record<string, unknown>,
+  };
+}
+
+export class BoardStore {
+  constructor(private db: DatabaseSync) {}
+
+  add(input: { project: string; title: string; ref?: string | null; author: string }): Card {
+    return this.withOperation(() => {
+      const title = normalizeTitle(input.title);
+      const ref = input.ref == null ? null : checkRef(input.ref);
+      const now = new Date().toISOString();
+      const result = this.db.prepare(`
+        INSERT INTO cards (project, title, stage, ref, revision, archived, created_at, updated_at)
+        VALUES (?, ?, 'backlog', ?, 0, 0, ?, ?)
+      `).run(input.project, title, ref, now, now);
+      const cardId = Number(result.lastInsertRowid);
+      this.appendEvent(cardId, "created", input.author, now, {});
+      return this.read(cardId);
+    });
+  }
+
+  get(cardId: number): Card {
+    return this.read(cardId);
+  }
+
+  list(project: string, opts: { archived?: boolean } = {}): Card[] {
+    const rows = opts.archived
+      ? this.db.prepare(`SELECT * FROM cards WHERE project = ? ORDER BY id`).all(project)
+      : this.db.prepare(`SELECT * FROM cards WHERE project = ? AND archived = 0 ORDER BY id`).all(project);
+    return (rows as unknown as CardRow[]).map(rowToCard);
+  }
+
+  projects(): Array<{ project: string; cards: number; updatedAt: string }> {
+    const rows = this.db.prepare(`
+      SELECT project, COUNT(*) AS cards, MAX(updated_at) AS updated_at
+      FROM cards
+      GROUP BY project
+      ORDER BY updated_at DESC, project ASC
+    `).all() as Array<{ project: string; cards: number; updated_at: string }>;
+    return rows.map((row) => ({
+      project: row.project,
+      cards: Number(row.cards),
+      updatedAt: row.updated_at,
+    }));
+  }
+
+  edit(
+    cardId: number,
+    patch: { title?: string; ref?: string | null },
+    author: string,
+  ): Card {
+    if (patch.title === undefined && patch.ref === undefined) throw new InvalidEditError();
+    return this.withOperation(() => {
+      const card = this.read(cardId);
+      const nextTitle = patch.title === undefined ? card.title : normalizeTitle(patch.title);
+      const nextRef = patch.ref === undefined ? card.ref : checkRef(patch.ref ?? "");
+      const changes: Array<{ type: CardEventType; data: Record<string, unknown> }> = [];
+      if (nextTitle !== card.title) {
+        changes.push({ type: "title_changed", data: { from: card.title, to: nextTitle } });
+      }
+      if (nextRef !== card.ref) {
+        changes.push({ type: "ref_changed", data: { from: card.ref, to: nextRef } });
+      }
+      if (changes.length === 0) return card;
+
+      const now = new Date().toISOString();
+      this.db.prepare(`UPDATE cards SET title = ?, ref = ?, updated_at = ? WHERE id = ?`)
+        .run(nextTitle, nextRef, now, cardId);
+      for (const change of changes) {
+        this.appendEvent(cardId, change.type, author, now, change.data);
+      }
+      return this.read(cardId);
+    });
+  }
+
+  move(cardId: number, stage: string, author: string): Card {
+    const nextStage = parseStage(stage);
+    return this.withOperation(() => {
+      const card = this.read(cardId);
+      if (card.stage === nextStage) return card;
+
+      const now = new Date().toISOString();
+      this.db.prepare(`UPDATE cards SET stage = ?, updated_at = ? WHERE id = ?`)
+        .run(nextStage, now, cardId);
+      this.appendEvent(cardId, "stage_changed", author, now, { from: card.stage, to: nextStage });
+      return this.read(cardId);
+    });
+  }
+
+  log(cardId: number): CardEvent[] {
+    this.read(cardId);
+    const rows = this.db.prepare(
+      `SELECT * FROM card_events WHERE card_id = ? ORDER BY id`,
+    ).all(cardId) as unknown as CardEventRow[];
+    return rows.map(rowToEvent);
+  }
+
+  private read(cardId: number): Card {
+    const row = this.db.prepare(`SELECT * FROM cards WHERE id = ?`).get(cardId) as
+      | CardRow
+      | undefined;
+    if (!row) throw new CardNotFoundError(cardId);
+    return rowToCard(row);
+  }
+
+  private appendEvent(
+    cardId: number,
+    type: CardEventType,
+    author: string,
+    createdAt: string,
+    data: Record<string, unknown>,
+  ): void {
+    this.db.prepare(`
+      INSERT INTO card_events (card_id, type, author, created_at, data)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(cardId, type, author, createdAt, JSON.stringify(data));
+  }
+
+  private withOperation<T>(operation: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = operation();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      try { this.db.exec("ROLLBACK"); } catch {}
+      throw error;
+    }
+  }
+}

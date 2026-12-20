@@ -186,14 +186,14 @@ T23 → T24 → T25 → T26
 
 **Done when**:
 
-- [ ] `add` stores stage `backlog`, the trimmed title and a `created` event
-- [ ] `move` and `edit` log old and new values; a move to the same stage and an edit to the same value log nothing
-- [ ] `edit` with no field throws `INVALID_EDIT`; an unknown id throws `CARD_NOT_FOUND`
-- [ ] `log` returns events in strictly increasing `seq`
-- [ ] Deleting a session row that authored events leaves the events readable with the same author
-- [ ] `list` returns only the given project's cards, ordered by id
-- [ ] Tests live in `tests/board-store.test.ts` and assert the outcomes the spec states for the requirements above
-- [ ] Gate check passes: `npx vitest run tests/board-store.test.ts`
+- [x] `add` stores stage `backlog`, the trimmed title and a `created` event
+- [x] `move` and `edit` log old and new values; a move to the same stage and an edit to the same value log nothing
+- [x] `edit` with no field throws `INVALID_EDIT`; an unknown id throws `CARD_NOT_FOUND`
+- [x] `log` returns events in strictly increasing `seq`
+- [x] Deleting a session row that authored events leaves the events readable with the same author
+- [x] `list` returns only the given project's cards, ordered by id
+- [x] Tests live in `tests/board-store.test.ts` and assert the outcomes the spec states for the requirements above
+- [x] Gate check passes: `npx vitest run tests/board-store.test.ts`
 
 **Tests**: unit
 **Gate**: quick

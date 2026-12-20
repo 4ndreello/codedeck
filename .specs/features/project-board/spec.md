@@ -240,20 +240,20 @@ CodeDeck records sessions, but nothing above a session. The unit a human cares a
 
 | Requirement ID | Story | Phase | Status |
 | -------------- | ----- | ----- | ------ |
-| BOARD-01 | P1: Cards per project | Design | In Tasks |
+| BOARD-01 | P1: Cards per project | Design | Implementing |
 | BOARD-02 | P1: Cards per project | Design | Implementing |
 | BOARD-03 | P1: Cards per project | Design | Implementing |
-| BOARD-04 | P1: Cards per project | Design | In Tasks |
+| BOARD-04 | P1: Cards per project | Design | Implementing |
 | BOARD-05 | P1: Cards per project | Design | In Tasks |
 | BOARD-06 | P1: Cards per project | Design | In Tasks |
 | BOARD-07 | P1: Cards per project | Design | Implementing |
 | BOARD-08 | P1: Cards per project | Design | Implementing |
-| BOARD-09 | P1: Cards per project | Design | In Tasks |
+| BOARD-09 | P1: Cards per project | Design | Implementing |
 | BOARD-10 | P1: Cards per project | Design | In Tasks |
-| BOARD-43 | P1: Cards per project | Design | In Tasks |
+| BOARD-43 | P1: Cards per project | Design | Implementing |
 | BOARD-44 | P1: Cards per project | Design | Implementing |
 | BOARD-52 | P1: Cards per project | Design | Implementing |
-| BOARD-57 | P1: Cards per project | Design | In Tasks |
+| BOARD-57 | P1: Cards per project | Design | Implementing |
 | BOARD-11 | P1: Spec on the card | Design | In Tasks |
 | BOARD-12 | P1: Spec on the card | Design | In Tasks |
 | BOARD-13 | P1: Spec on the card | Design | In Tasks |
@@ -265,12 +265,12 @@ CodeDeck records sessions, but nothing above a session. The unit a human cares a
 | BOARD-45 | P1: Spec on the card | Design | In Tasks |
 | BOARD-47 | P1: Spec on the card | Design | In Tasks |
 | BOARD-48 | P1: Spec on the card | Design | In Tasks |
-| BOARD-14 | P1: Audit log | Design | In Tasks |
-| BOARD-15 | P1: Audit log | Design | In Tasks |
+| BOARD-14 | P1: Audit log | Design | Implementing |
+| BOARD-15 | P1: Audit log | Design | Implementing |
 | BOARD-16 | P1: Audit log | Design | In Tasks |
 | BOARD-17 | P1: Audit log | Design | Implementing |
 | BOARD-24 | P1: Audit log | Design | In Tasks |
-| BOARD-30 | P1: Audit log | Design | In Tasks |
+| BOARD-30 | P1: Audit log | Design | Implementing |
 | BOARD-46 | P1: Audit log | Design | Implementing |
 | BOARD-22 | P1: Sessions linked to cards | Design | In Tasks |
 | BOARD-25 | P1: Sessions linked to cards | Design | In Tasks |
