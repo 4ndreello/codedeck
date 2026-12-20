@@ -15,6 +15,7 @@ import {
 } from "../../config/config.js";
 import { ROLES, type Role } from "../../core/roles.js";
 import type { AgentId } from "../../core/session.js";
+import type { HarnessCooldown } from "../../store/cooldowns.js";
 
 export interface PowerReadiness {
   serviceInstalled: boolean;
@@ -108,6 +109,15 @@ export function renderRolesSection(
   return lines.join("\n");
 }
 
+export function renderCooldownsSection(cooldowns: readonly HarnessCooldown[]): string {
+  const lines = ["Cooldowns"];
+  for (const cooldown of cooldowns) {
+    const detail = cooldown.reason ? `until ${cooldown.until} (${cooldown.reason})` : `until ${cooldown.until}`;
+    lines.push(`  ${check(cooldown.harness, false, detail)}`);
+  }
+  return lines.join("\n");
+}
+
 function check(label: string, ok: boolean, detail?: string): string {
   const icon = ok ? "✓" : "✗";
   const msg = detail ? `${label.padEnd(20)} ${icon} ${detail}` : `${label.padEnd(20)} ${icon}`;
@@ -136,12 +146,14 @@ export function registerDoctorCommand(program: Command): void {
 
       const loaded = loadConfig();
       const roles = resolveRoleReadiness(loaded);
+      const cooldowns: HarnessCooldown[] = Array.isArray(result.cooldowns) ? result.cooldowns : [];
 
       if (opts.json) {
         console.log(JSON.stringify({
           ...result,
           power: resolvePowerInfo(result),
           roles,
+          ...(cooldowns.length > 0 ? { cooldowns } : {}),
         }, null, 2));
         return;
       }
@@ -203,6 +215,11 @@ export function registerDoctorCommand(program: Command): void {
       );
       console.log(renderRolesSection(roles, installedAgents));
       console.log("");
+
+      if (cooldowns.length > 0) {
+        console.log(renderCooldownsSection(cooldowns));
+        console.log("");
+      }
 
       const paths = getPaths();
       console.log("Paths");

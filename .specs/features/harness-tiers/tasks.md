@@ -899,10 +899,10 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] Com cooldowns ativos, `doctor` exibe cada harness e seu horário `until`
-- [ ] Sem cooldowns ativos, saída humana não ganha seção vazia
-- [ ] Testes adicionados em `tests/doctor-roles.test.ts`
-- [ ] Gate passa: `npx vitest run tests/doctor-roles.test.ts && npx tsc --noEmit -p .`
+- [x] Com cooldowns ativos, `doctor` exibe cada harness e seu horário `until`
+- [x] Sem cooldowns ativos, saída humana não ganha seção vazia
+- [x] Testes adicionados em `tests/doctor-roles.test.ts`
+- [x] Gate passa: `npx vitest run tests/doctor-roles.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: unit
 **Gate**: full

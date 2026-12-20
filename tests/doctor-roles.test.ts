@@ -14,7 +14,12 @@ vi.mock("../src/daemon/ipc.js", () => ({
   isDaemonRunning: mocks.isDaemonRunning,
 }));
 
-import { registerDoctorCommand, renderRolesSection, resolveRoleReadiness } from "../src/cli/commands/doctor.js";
+import {
+  registerDoctorCommand,
+  renderCooldownsSection,
+  renderRolesSection,
+  resolveRoleReadiness,
+} from "../src/cli/commands/doctor.js";
 import { ROLES } from "../src/core/roles.js";
 
 const strip = (value: string) => value.replace(/\x1b\[[0-9;]*m/g, "");
@@ -308,5 +313,58 @@ describe("doctor roles section", () => {
     expect(capLine).toContain("antigravity / gemini-3");
     expect(capLine).toContain("grok / grok-4");
     expect(text.split("\n").some((line) => line.includes("reviewer") && line.includes("ignored"))).toBe(false);
+  });
+
+  it("renders active cooldowns with harness and until, and omits the section when empty", async () => {
+    const configDir = mkdtempSync(path.join(tmpdir(), "codedeck-doctor-cooldowns-"));
+    process.env.CODEDECK_CONFIG_DIR = configDir;
+    writeFileSync(path.join(configDir, "config.json"), JSON.stringify({}));
+
+    const cooldowns = [
+      { harness: "codex", until: "2026-12-20T01:00:00.000Z", reason: "USAGE_LIMIT", updatedAt: "2026-12-20T00:00:00.000Z" },
+      { harness: "antigravity", until: "2026-12-20T02:30:00.000Z", updatedAt: "2026-12-20T00:00:00.000Z" },
+    ];
+    const rendered = strip(renderCooldownsSection(cooldowns));
+    expect(rendered).toContain("Cooldowns");
+    expect(rendered).toContain("codex");
+    expect(rendered).toContain("2026-12-20T01:00:00.000Z");
+    expect(rendered).toContain("antigravity");
+    expect(rendered).toContain("2026-12-20T02:30:00.000Z");
+
+    const baseDoctor = {
+      node: { version: "v24" },
+      git: { installed: true, version: "git" },
+      agents: {},
+      daemon: { running: true, pid: 1, uptime: 1000 },
+      database: { path: "/tmp/db", exists: true },
+      power: { serviceInstalled: false },
+    };
+    mocks.isDaemonRunning.mockResolvedValue(true);
+    mocks.request.mockResolvedValue({ ...baseDoctor, cooldowns });
+
+    const output = vi.spyOn(console, "log").mockImplementation(() => {});
+    const jsonProgram = new Command();
+    registerDoctorCommand(jsonProgram);
+    await jsonProgram.parseAsync(["node", "codedeck", "doctor", "--json"]);
+    const payload = JSON.parse(String(output.mock.calls[0]?.[0]));
+    expect(payload.cooldowns).toEqual(cooldowns);
+
+    output.mockClear();
+    mocks.request.mockResolvedValue({ ...baseDoctor, cooldowns });
+    const textProgram = new Command();
+    registerDoctorCommand(textProgram);
+    await textProgram.parseAsync(["node", "codedeck", "doctor"]);
+    const text = strip(output.mock.calls.map((call) => String(call[0])).join("\n"));
+    expect(text).toContain("Cooldowns");
+    expect(text).toContain("codex");
+    expect(text).toContain("2026-12-20T01:00:00.000Z");
+
+    output.mockClear();
+    mocks.request.mockResolvedValue({ ...baseDoctor, cooldowns: [] });
+    const emptyProgram = new Command();
+    registerDoctorCommand(emptyProgram);
+    await emptyProgram.parseAsync(["node", "codedeck", "doctor"]);
+    const emptyText = strip(output.mock.calls.map((call) => String(call[0])).join("\n"));
+    expect(emptyText).not.toContain("Cooldowns");
   });
 });

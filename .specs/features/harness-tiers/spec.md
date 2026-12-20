@@ -213,9 +213,9 @@ O usuário quer declarar uma ordem por role (ex.: claude, depois deepseek via op
 | TIER-11 | P1: Worker desce de tier sozinho | Phase 1 (T4), Phase 3 (T13, T18, T21) | Done |
 | TIER-12 | P1: Worker desce de tier sozinho | Phase 3 (T13, T21) | Done |
 | TIER-13 | P1: Worker desce de tier sozinho | Phase 3 (T13, T15-T16, T21) | Done |
-| TIER-14 | P2: Cooldown do harness esgotado | Phase 4 (T22-T24), Phase 5 (T29) | Pending |
+| TIER-14 | P2: Cooldown do harness esgotado | Phase 4 (T22-T24), Phase 5 (T29) | Done |
 | TIER-15 | P2: Cooldown do harness esgotado | Phase 3 (T13), Phase 4 (T24-T25) | Done |
-| TIER-16 | P2: Cooldown do harness esgotado | Phase 4 (T22-T24), Phase 5 (T29) | Pending |
+| TIER-16 | P2: Cooldown do harness esgotado | Phase 4 (T22-T24), Phase 5 (T29) | Done |
 | TIER-17 | P2: Caminho dos tiers visível | Phase 5 (T26-T28) | Done |
 | TIER-18 | P2: Caminho dos tiers visível | Phase 5 (T26, T30-T32) | Pending |
 | TIER-19 | P2: Editar tiers no Setup | Phase 6 (T33-T34) | Pending |
