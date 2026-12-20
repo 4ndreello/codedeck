@@ -193,6 +193,7 @@ class Daemon {
   // separately from sessionLocks so session.stop can cancel an in-flight switch.
   private fallbackInFlight = new Set<string>();
   private cancellingFallback = new Set<string>();
+  private pendingDriverStarts = new Set<Promise<void>>();
   // Power-shutdown state. `shuttingDown` is set synchronously by the signal
   // handler so concurrent handleRequest calls are refused during the drain.
   private shuttingDown = false;
@@ -1842,10 +1843,9 @@ class Daemon {
   ): Promise<void> {
     const cancelled = () =>
       this.shuttingDown || (options?.isFallbackStart === true && this.cancellingFallback.has(sessionId));
-    if (cancelled()) return;
     const session = this.sessions.get(sessionId);
-    if (!session) throw new Error("Session not found for driver start");
     if (cancelled()) return;
+    if (!session) throw new Error("Session not found for driver start");
 
     const driver = this.registry.get(session.agent);
     if (cancelled()) return;
@@ -1860,55 +1860,63 @@ class Daemon {
     };
     this.emit(sessionId, turnEvent);
 
-    const drvSession = await driver.start({
-      sessionId,
-      prompt,
-      cwd: session.worktree || session.cwd,
-      runId: session.runId ?? undefined,
-      model: model || session.model,
-      // Read back from the session rather than the request so a follow-up turn
-      // from send() runs with the same effort/tier the session was started with.
-      effort: session.effort,
-      fast: session.fast,
-      sandbox: session.sandbox,
-      dangerouslyBypassApprovalsAndSandbox: session.dangerouslyBypassApprovalsAndSandbox,
-      ...(options?.logGeneration !== undefined ? { logGeneration: options.logGeneration } : {}),
-    });
-    if (cancelled()) {
-      try { await driver.stop(drvSession); } catch {}
-      return;
-    }
-
-    // Update pid and native id when available
-    if (drvSession.pid) this.sessions.update(sessionId, { pid: drvSession.pid, pidStartTime: processStartTime(drvSession.pid) });
-    // Poll native id shortly
-    for (let i = 0; i < 10; i++) {
-      await new Promise((r) => setTimeout(r, 200));
+    const pendingStart = Promise.withResolvers<void>();
+    this.pendingDriverStarts.add(pendingStart.promise);
+    let drvSession: DriverSession;
+    try {
+      drvSession = await driver.start({
+        sessionId,
+        prompt,
+        cwd: session.worktree || session.cwd,
+        runId: session.runId ?? undefined,
+        model: model || session.model,
+        // Read back from the session rather than the request so a follow-up turn
+        // from send() runs with the same effort/tier the session was started with.
+        effort: session.effort,
+        fast: session.fast,
+        sandbox: session.sandbox,
+        dangerouslyBypassApprovalsAndSandbox: session.dangerouslyBypassApprovalsAndSandbox,
+        ...(options?.logGeneration !== undefined ? { logGeneration: options.logGeneration } : {}),
+      });
       if (cancelled()) {
         try { await driver.stop(drvSession); } catch {}
         return;
       }
-      const handle = driver.getHandle?.(sessionId);
-      if (
-        handle &&
-        typeof handle === "object" &&
-        "nativeSessionId" in handle &&
-        typeof handle.nativeSessionId === "string" &&
-        handle.nativeSessionId !== session.nativeSessionId
-      ) {
-        this.sessions.update(sessionId, { nativeSessionId: handle.nativeSessionId });
-        session.nativeSessionId = handle.nativeSessionId;
-        break;
-      }
-      if (drvSession.nativeSessionId) {
-        this.sessions.update(sessionId, { nativeSessionId: drvSession.nativeSessionId });
-        break;
-      }
-    }
 
-    if (cancelled()) {
-      try { await driver.stop(drvSession); } catch {}
-      return;
+      // Update pid and native id when available
+      if (drvSession.pid) this.sessions.update(sessionId, { pid: drvSession.pid, pidStartTime: processStartTime(drvSession.pid) });
+      // Poll native id shortly
+      for (let i = 0; i < 10; i++) {
+        await new Promise((r) => setTimeout(r, 200));
+        if (cancelled()) {
+          try { await driver.stop(drvSession); } catch {}
+          return;
+        }
+        const handle = driver.getHandle?.(sessionId);
+        if (
+          handle &&
+          typeof handle === "object" &&
+          "nativeSessionId" in handle &&
+          typeof handle.nativeSessionId === "string" &&
+          handle.nativeSessionId !== session.nativeSessionId
+        ) {
+          this.sessions.update(sessionId, { nativeSessionId: handle.nativeSessionId });
+          session.nativeSessionId = handle.nativeSessionId;
+          break;
+        }
+        if (drvSession.nativeSessionId) {
+          this.sessions.update(sessionId, { nativeSessionId: drvSession.nativeSessionId });
+          break;
+        }
+      }
+
+      if (cancelled()) {
+        try { await driver.stop(drvSession); } catch {}
+        return;
+      }
+    } finally {
+      pendingStart.resolve();
+      this.pendingDriverStarts.delete(pendingStart.promise);
     }
     options?.onStarted?.();
     // Attach events
@@ -2479,6 +2487,10 @@ class Daemon {
     for (const s of actives) {
       await this.markInterrupted(s, reason);
     }
+
+    // A start may still be waiting for its process handle. Let its cancellation
+    // path stop that process before the daemon exits and loses the handle.
+    await Promise.all(this.pendingDriverStarts);
 
     // Bounded grace per session, in parallel so 5+ sessions fit the delay
     // budget. Identity-checked: a recycled PID is never signaled. A row with

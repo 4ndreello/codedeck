@@ -710,6 +710,30 @@ describe("Daemon harness tier fallback (TIER-07..TIER-13)", { timeout: 15000 }, 
     expect(statuses.filter((type) => type === "session.completed")).toHaveLength(1);
   });
 
+  it("stops a fallback while polling for its native session id", async () => {
+    daemon = env.startRole({ harness: "claude", model: "claude-opus-4", fallbacks: [{ harness: "opencode", model: "deepseek-r1" }] });
+    const tier1 = limitedDriver("claude");
+    const tier2 = completedDriver("opencode");
+    const start = tier2.driver.start;
+    const pid = 999999999;
+    tier2.driver.start = async (options) => {
+      const handle = await start(options);
+      tier2.handles.set(options.sessionId, { done: false });
+      return { ...handle, pid, nativeSessionId: undefined };
+    };
+    registerDrivers(tier1, tier2);
+    const sessionId = await createSessionViaIpc(daemon, standardSessionWithoutEffort());
+    await vi.waitFor(() => expect(seam(daemon!).sessions.get(sessionId)?.pid).toBe(pid));
+    expect(seam(daemon).sessions.get(sessionId)?.nativeSessionId).toBeUndefined();
+
+    const { socket } = fakeSocket();
+    await seam(daemon).handleRequest({ id: "stop-polling", method: "session.stop", params: { id: sessionId } }, socket);
+    await vi.waitFor(() => expect(tier2.stops).toContainEqual(expect.objectContaining({ id: sessionId, pid })));
+    await vi.waitFor(() => expect((daemon as unknown as { fallbackInFlight: Set<string> }).fallbackInFlight.size).toBe(0));
+    expect(seam(daemon).sessions.get(sessionId)?.status).toBe("stopped");
+    expect(tier2.handles.get(sessionId)?.done).toBe(true);
+  });
+
   // TIER-13: same window under SIGTERM. The row ends interrupted/SHUTDOWN and
   // the harness that spawned during the drain is stopped, not left running.
   it("interrupts with SHUTDOWN and stops the tier 2 harness when shutdown lands during driver.start", async () => {
@@ -723,9 +747,14 @@ describe("Daemon harness tier fallback (TIER-07..TIER-13)", { timeout: 15000 }, 
     await startEntered.promise;
 
     const shutdown = seam(daemon).handleShutdown("SIGTERM");
+    const drainState = await Promise.race([
+      shutdown.then(() => "finished"),
+      new Promise<string>((resolve) => setTimeout(() => resolve("pending"), 300)),
+    ]);
     releaseStart.resolve();
     await shutdown;
     await vi.waitFor(() => expect(tier2.stops).toHaveLength(1), { timeout: 5000 });
+    expect(drainState).toBe("pending");
 
     const { DatabaseSync } = await import("node:sqlite");
     const db = new DatabaseSync(path.join(codedeckDir, "codedeck.db"));
