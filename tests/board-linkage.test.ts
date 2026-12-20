@@ -204,4 +204,38 @@ describe("session.send on a linked session", () => {
     expect(seam(daemon).board.log(1)).toEqual(logBefore);
     expect(seam(daemon).board.get(1).stage).toBe(stageBefore);
   });
+
+  it("resumes a session linked to an archived card and leaves the card archived", async () => {
+    await addCardViaDaemon();
+    const linked = await create({ cardId: 1 });
+    seam(daemon).sessions.setStatus(linked.id, "completed");
+    const archived = await request("board.archive", { cardId: 1, archived: true, author: "human" });
+    expect(archived.error).toBeUndefined();
+    expect(seam(daemon).board.get(1).archived).toBe(true);
+    seed(daemon, "s-resume", "interrupted", { nativeSessionId: "n-1", cardId: 1, origin: "run" });
+    const logBefore = seam(daemon).board.log(1);
+    const stageBefore = seam(daemon).board.get(1).stage;
+    const send = vi.fn(async () => {});
+    seam(daemon).registry.register({
+      id: "claude",
+      capabilities: () => ({ ...defaultCapabilities(), resume: true }),
+      send,
+      getHandle: () => undefined,
+      events: async function* () {
+        await new Promise<void>(() => {});
+      },
+    });
+
+    const response = await request("session.send", { id: "s-resume", message: "continue" });
+
+    expect(response.error).toBeUndefined();
+    expect(send).toHaveBeenCalledOnce();
+    expect(seam(daemon).sessions.get("s-resume")?.status).toBe("working");
+    expect(seam(daemon).sessions.get("s-resume")?.cardId).toBe(1);
+    expect(seam(daemon).board.get(1).archived).toBe(true);
+    expect(seam(daemon).board.get(1).stage).toBe(stageBefore);
+    expect(seam(daemon).board.log(1)).toEqual(logBefore);
+    expect(seam(daemon).board.log(1).filter((event) => event.type === "session_linked")
+      .map((event) => event.data)).toEqual([{ sessionId: linked.id }]);
+  });
 });
