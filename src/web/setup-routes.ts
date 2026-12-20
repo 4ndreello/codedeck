@@ -409,7 +409,7 @@ function changedBindings(
     if (previous?.harness !== binding.harness || previous.model !== binding.model) {
       entries.push({ role, binding });
     }
-    const previousFallbacks = previous?.fallbacks ?? [];
+    const previousFallbacks = validFallbackTiers(previous);
     for (const fallback of binding.fallbacks ?? []) {
       const existed = previousFallbacks.some(
         (entry) => entry.harness === fallback.harness && entry.model === fallback.model,

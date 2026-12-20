@@ -1,4 +1,7 @@
 import http from "node:http";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BatchModelsOptions, BatchModelsResult, HarnessModels } from "../src/core/models.js";
@@ -743,6 +746,27 @@ describe("setup role fallbacks", () => {
       expect(response.status).toBe(400);
     }
     expect(saveConfig).not.toHaveBeenCalled();
+  });
+
+  it.each([{ fallbacks: [null] }, { fallbacks: "x" }])("replaces malformed saved fallbacks (%j) in dry-run and apply", async ({ fallbacks }) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "setup-fallbacks-"));
+    vi.stubEnv("CODEDECK_CONFIG_DIR", dir);
+    const file = path.join(dir, "config.json");
+    try {
+      fs.writeFileSync(file, JSON.stringify({ agents: { general: { harness: "claude", model: "sonnet", fallbacks } } }));
+      const handle = await makeServer({ getBatchModels: async () => multiHarnessCatalog() });
+      const replacement = [{ harness: "codex", model: "gpt-known" }];
+      const payload = { agents: { general: { harness: "claude", model: "sonnet", fallbacks: replacement } } };
+      const dryRun = await post(handle, "/api/setup/dry-run", payload);
+      expect(dryRun.status).toBe(200);
+      expect(JSON.parse(fs.readFileSync(file, "utf8")).agents.general.fallbacks).toEqual(fallbacks);
+      const apply = await post(handle, "/api/setup/apply", payload);
+      expect(apply.status).toBe(200);
+      expect(JSON.parse(fs.readFileSync(file, "utf8")).agents.general.fallbacks).toEqual(replacement);
+    } finally {
+      vi.unstubAllEnvs();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("skips catalog validation when reordering existing fallbacks and rejects unknown new fallbacks", async () => {
