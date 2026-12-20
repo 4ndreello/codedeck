@@ -14,6 +14,7 @@ import type {
 } from "../../daemon/protocol.js";
 import type { BoardCardView } from "../../daemon/protocol.js";
 import { resolveProjectArg } from "../../git/project.js";
+import { createErrorReporter, errorMessage } from "../command-errors.js";
 
 interface BoardCommandOptions {
   json?: boolean;
@@ -44,28 +45,7 @@ export function resolveAuthor(option: string | undefined, env: NodeJS.ProcessEnv
   return "human";
 }
 
-function errorCode(error: unknown): string {
-  if (error && typeof error === "object") {
-    const code = (error as { code?: unknown }).code;
-    if (typeof code === "string" && code) return code;
-  }
-  return "BOARD_ERROR";
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function reportError(error: unknown, json: boolean): void {
-  const code = errorCode(error);
-  const message = errorMessage(error);
-  if (json) {
-    console.error(JSON.stringify({ error: { code, message } }));
-  } else {
-    console.error(`Board error [${code}]: ${message}`);
-  }
-  process.exitCode = 1;
-}
+const reportError = createErrorReporter("Board", "BOARD_ERROR");
 
 function parseCardId(value: string): number {
   if (!/^\d+$/.test(value)) {

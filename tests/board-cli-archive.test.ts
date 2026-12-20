@@ -1,71 +1,7 @@
-import { Command } from "commander";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
+import { card, errors, logs, request, runProgram, useBoardCli } from "./helpers/board-cli.js";
 
-const ensureDaemonStarted = vi.fn(async () => {});
-const request = vi.fn();
-const { resolveProjectArg } = vi.hoisted(() => ({ resolveProjectArg: vi.fn() }));
-
-vi.mock("../src/daemon/ipc.js", () => ({
-  IpcClient: class {
-    ensureDaemonStarted = ensureDaemonStarted;
-    request = request;
-  },
-}));
-
-vi.mock("../src/git/project.js", () => ({ resolveProjectArg }));
-
-const { registerBoardCommand } = await import("../src/cli/commands/board.js");
-
-const card = {
-  id: 7,
-  project: "/project",
-  title: "Login flow",
-  stage: "backlog",
-  column: "backlog",
-  attention: false,
-  ref: null,
-  revision: 0,
-  archived: false,
-  createdAt: "2026-12-19T12:00:00.000Z",
-  updatedAt: "2026-12-19T12:00:00.000Z",
-  sessions: [],
-};
-
-function runProgram(argv: string[]) {
-  const program = new Command();
-  program.exitOverride();
-  registerBoardCommand(program);
-  return program.parseAsync(["node", "codedeck", "board", ...argv], { from: "node" });
-}
-
-let logs: string[];
-let errors: string[];
-const originalExitCode = process.exitCode;
-const originalSessionId = process.env.CODEDECK_SESSION_ID;
-
-beforeEach(() => {
-  process.exitCode = undefined;
-  delete process.env.CODEDECK_SESSION_ID;
-  logs = [];
-  errors = [];
-  ensureDaemonStarted.mockClear();
-  request.mockReset();
-  resolveProjectArg.mockReset();
-  resolveProjectArg.mockImplementation(async (target: string) => `resolved:${target}`);
-  vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
-    logs.push(args.join(" "));
-  });
-  vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
-    errors.push(args.join(" "));
-  });
-});
-
-afterEach(() => {
-  process.exitCode = originalExitCode;
-  if (originalSessionId === undefined) delete process.env.CODEDECK_SESSION_ID;
-  else process.env.CODEDECK_SESSION_ID = originalSessionId;
-  vi.restoreAllMocks();
-});
+useBoardCli();
 
 describe("board note", () => {
   it("sends the note with the author and prints one JSON object", async () => {

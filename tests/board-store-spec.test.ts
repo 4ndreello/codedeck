@@ -5,26 +5,7 @@ import { Worker } from "node:worker_threads";
 import { describe, expect, it } from "vitest";
 import { BoardStore } from "../src/store/board.js";
 import { Database } from "../src/store/database.js";
-
-function withStore(fn: (store: BoardStore) => void): void {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "board-store-spec-"));
-  const db = new Database(path.join(dir, "test.db"));
-  try {
-    fn(new BoardStore(db.getHandle()));
-  } finally {
-    db.close();
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-function expectCode(fn: () => unknown, code: string): void {
-  try {
-    fn();
-    throw new Error(`expected code ${code}, but nothing was thrown`);
-  } catch (error) {
-    expect((error as { code?: string }).code).toBe(code);
-  }
-}
+import { expectCode, withStore } from "./helpers/board-store.js";
 
 describe("BoardStore spec revisions", () => {
   it("numbers revisions from 1 with no gaps and logs each one with its number", () => {

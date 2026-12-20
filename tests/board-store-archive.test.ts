@@ -1,29 +1,6 @@
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { BoardStore } from "../src/store/board.js";
-import { Database } from "../src/store/database.js";
-
-function withStore(fn: (store: BoardStore) => void): void {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "board-store-archive-"));
-  const db = new Database(path.join(dir, "test.db"));
-  try {
-    fn(new BoardStore(db.getHandle()));
-  } finally {
-    db.close();
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-function expectCode(fn: () => unknown, code: string): void {
-  try {
-    fn();
-    throw new Error(`expected code ${code}, but nothing was thrown`);
-  } catch (error) {
-    expect((error as { code?: string }).code).toBe(code);
-  }
-}
+import { expectCode, withStore } from "./helpers/board-store.js";
 
 describe("BoardStore notes", () => {
   it("stores a note trimmed and logs it with its author", () => {
