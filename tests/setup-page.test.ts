@@ -7,6 +7,7 @@ import { AGENT_IDS } from "../src/core/session.js";
 import type { BatchModelsResult } from "../src/core/models.js";
 import { ORCHESTRATOR_PRESETS } from "../src/config/orchestrator-mode.js";
 import type { CodedeckConfig, RoleBinding } from "../src/config/config.js";
+import { buildSetupPlan } from "../src/config/setup.js";
 import { buildSetupState } from "../src/web/setup-routes.js";
 import {
   buildSetupSelection,
@@ -18,6 +19,7 @@ import {
   SETUP_SESSION_EXPIRED_MESSAGE,
   type SetupPageDocument,
   type SetupPageElement,
+  type SetupPageEvent,
   type SetupPageFetchInit,
   type SetupPageFormValues,
   type SetupPageResponse,
@@ -57,9 +59,14 @@ function fakeDocument(): {
   document: SetupPageDocument;
   elements: Map<string, FakeElement>;
   el(id: string): FakeElement;
+  click(attributes: Record<string, string>): void;
 } {
   const elements = new Map<string, FakeElement>();
+  let clickHandler: ((event?: SetupPageEvent) => void) | undefined;
   const document: SetupPageDocument = {
+    addEventListener(name, callback) {
+      if (name === "click") clickHandler = callback;
+    },
     getElementById(id) {
       let element = elements.get(id);
       if (!element) {
@@ -83,7 +90,12 @@ function fakeDocument(): {
       return element;
     },
   };
-  return { document, elements, el: (id) => document.getElementById(id) as FakeElement };
+  return {
+    document, elements, el: (id) => document.getElementById(id) as FakeElement,
+    click(attributes) {
+      clickHandler?.({ target: { closest: () => ({ getAttribute: (name: string) => attributes[name] ?? null }) } });
+    },
+  };
 }
 
 const CATALOG: BatchModelsResult = {
@@ -795,6 +807,87 @@ describe("setup page inline behavior", () => {
 });
 
 describe("setup page fallback tier editor", () => {
+  it("renders inherit, selects an effort and restores it on Undo", async () => {
+    const state: SetupPageTargetState = {
+      ...STATE,
+      bindings: {
+        ...STATE.bindings,
+        reviewer: { ...STATE.bindings.reviewer!, fallbacks: [{ harness: "codex", model: "gpt-known" }] },
+      },
+    };
+    const { controller, el, click } = await startedController({}, () => undefined, state);
+    const html = () => el("fallbacks-reviewer").innerHTML!;
+    expect(html()).toContain('role="radiogroup" aria-label="Reasoning effort for reviewer fallback 1"');
+    expect(html()).toContain('class="meter-label">inherit</span>');
+    expect(html().match(/role="radio" aria-checked="false"/g)).toHaveLength(REASONING_EFFORTS.length);
+    for (const effort of REASONING_EFFORTS) expect(html()).toContain(`aria-label="${effort}"`);
+    click({ "data-act": "fallback-effort", "data-role": "reviewer", "data-fallback-index": "0", "data-value": "high" });
+    expect(html()).toContain('class="meter-label">high</span>');
+    expect(controller.buildSelection().agents.reviewer?.fallbacks).toEqual([
+      { harness: "codex", model: "gpt-known", effort: "high" },
+    ]);
+    expect(controller.changeNames()).toEqual(["Reviewer"]);
+    expect(el("setup-review").disabled).toBe(false);
+    expect(el("role-state-reviewer").innerHTML).toContain("Undo");
+    controller.revertRole("reviewer");
+    expect(html()).toContain('class="meter-label">inherit</span>');
+    expect(controller.changeNames()).toEqual([]);
+    expect(el("setup-review").disabled).toBe(true);
+  });
+
+  it("loads saved effort, clears it on a second selection, and preserves other tiers", async () => {
+    const current: CodedeckConfig = {
+      agents: {
+        ...STATE.bindings,
+        reviewer: {
+          ...STATE.bindings.reviewer!,
+          fallbacks: [
+            { harness: "codex", model: "gpt-known", effort: "high" },
+            { harness: "opencode", model: "qwen", effort: "low" },
+          ],
+        },
+      },
+    };
+    const state = buildSetupState({
+      status: "ok", source: "canonical", path: "/tmp/codedeck-config.json",
+      config: current, raw: null, message: null,
+    });
+    const { controller, el, click } = await startedController({}, () => undefined, state);
+    const html = () => el("fallbacks-reviewer").innerHTML!;
+    expect(html()).toContain('role="radio" aria-checked="true" aria-label="high"');
+    click({ "data-act": "fallback-effort", "data-role": "reviewer", "data-fallback-index": "0", "data-value": "high" });
+    expect(html()).toContain('class="meter-label">inherit</span>');
+    expect(controller.changeNames()).toEqual(["Reviewer"]);
+    const proposed = buildSetupPlan(current, controller.buildSelection()).proposedConfig;
+    expect(proposed.agents?.reviewer?.fallbacks).toEqual([
+      { harness: "codex", model: "gpt-known" },
+      { harness: "opencode", model: "qwen", effort: "low" },
+    ]);
+    controller.revertRole("reviewer");
+    controller.moveFallback("reviewer", 0, 1);
+    expect(controller.buildSelection().agents.reviewer?.fallbacks).toEqual([
+      { harness: "opencode", model: "qwen", effort: "low" },
+      { harness: "codex", model: "gpt-known", effort: "high" },
+    ]);
+    controller.moveFallback("reviewer", 1, -1);
+    expect(controller.changeNames()).toEqual([]);
+    controller.removeFallback("reviewer", 0);
+    expect(controller.buildSelection().agents.reviewer?.fallbacks).toEqual([
+      { harness: "opencode", model: "qwen", effort: "low" },
+    ]);
+    for (const effort of ["", "keep"]) {
+      const selection = build(form({
+        roles: { reviewer: {
+          skip: false, binding: "claude:claude-sonnet-5", effort: "keep",
+          fallbacks: [{ binding: "codex:gpt-known", effort }],
+        } },
+      }), current.agents!);
+      expect(selection.agents.reviewer?.fallbacks).toEqual([
+        { harness: "codex", model: "gpt-known", effort: "high" },
+      ]);
+    }
+  });
+
   it("renders only the valid fallbacks of a hand-edited config", async () => {
     const state = buildSetupState({
       status: "ok",
@@ -978,7 +1071,7 @@ describe("setup page fallback tier editor", () => {
       },
     };
     const handler: Handler = (path) => (path === "/api/setup/catalog" ? response(catalog) : undefined);
-    const { controller } = await startedController({}, handler, state);
+    const { controller, el } = await startedController({}, handler, state);
 
     // opencode qwen lists levels, so the fallback row carries the effort like
     // any other harness. The old `harness === "opencode"` special case blanked it.
@@ -987,12 +1080,47 @@ describe("setup page fallback tier editor", () => {
       { harness: "opencode", model: "qwen", effort: "high" },
     ]);
 
+    const html = () => el("fallbacks-reviewer").innerHTML!;
+    expect(html()).toMatch(/aria-label="medium"[^>]* disabled>/);
+    expect(html()).not.toMatch(/aria-label="high"[^>]* disabled>/);
+    controller.setFallbackEffort("reviewer", 0, "medium");
+    expect(controller.changeNames()).toEqual([]);
+
     // A model that takes no effort drops it, the same rule primary rows use.
     controller.removeFallback("reviewer", 0);
     controller.addFallback("reviewer");
     controller.selectFallbackBinding("reviewer", 0, "opencode", "plain");
     expect(controller.draft.agents.reviewer?.fallbacks).toEqual([
       { harness: "opencode", model: "plain", effort: "" },
+    ]);
+    expect(html()).toContain('class="meter-label">no effort</span>');
+    for (const effort of REASONING_EFFORTS) {
+      expect(html()).toMatch(new RegExp(`aria-label="${effort}"[^>]* disabled>`));
+    }
+    controller.setFallbackEffort("reviewer", 0, "high");
+    expect(controller.buildSelection().agents.reviewer?.fallbacks).toEqual([
+      { harness: "opencode", model: "plain" },
+    ]);
+
+    const savedPlain: SetupPageTargetState = {
+      ...state,
+      bindings: {
+        ...state.bindings,
+        reviewer: {
+          ...state.bindings.reviewer!,
+          fallbacks: [{ harness: "opencode", model: "plain", effort: "high" }],
+        },
+      },
+    };
+    const stale = await startedController({}, handler, savedPlain);
+    expect(stale.el("fallbacks-reviewer").innerHTML).toContain('class="meter-label">no effort</span>');
+    stale.controller.selectFallbackBinding("reviewer", 0, "opencode", "plain");
+    expect(stale.controller.changeNames()).toEqual([]);
+    stale.controller.addFallback("reviewer");
+    stale.controller.selectFallbackBinding("reviewer", 1, "codex", "gpt-known");
+    expect(stale.controller.buildSelection().agents.reviewer?.fallbacks).toEqual([
+      { harness: "opencode", model: "plain" },
+      { harness: "codex", model: "gpt-known" },
     ]);
   });
 
