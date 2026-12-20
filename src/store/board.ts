@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import {
   checkRef,
+  checkSpecSize,
   normalizeTitle,
   parseStage,
   type CardStage,
@@ -39,6 +40,14 @@ export interface CardEvent {
   data: Record<string, unknown>;
 }
 
+export interface CardRevision {
+  cardId: number;
+  revision: number;
+  body: string;
+  author: string;
+  createdAt: string;
+}
+
 interface CardRow {
   id: number;
   project: string;
@@ -60,6 +69,14 @@ interface CardEventRow {
   data: string;
 }
 
+interface CardRevisionRow {
+  card_id: number;
+  revision: number;
+  body: string;
+  author: string;
+  created_at: string;
+}
+
 export class CardNotFoundError extends CodedeckError {
   constructor(cardId: number) {
     super(`Card "${cardId}" not found`, "CARD_NOT_FOUND", { cardId });
@@ -69,6 +86,15 @@ export class CardNotFoundError extends CodedeckError {
 export class InvalidEditError extends CodedeckError {
   constructor() {
     super("Edit requires a title or ref value", "INVALID_EDIT");
+  }
+}
+
+export class RevisionNotFoundError extends CodedeckError {
+  constructor(cardId: number, revision: number) {
+    super(`Card "${cardId}" has no revision ${revision}`, "REVISION_NOT_FOUND", {
+      cardId,
+      revision,
+    });
   }
 }
 
@@ -97,20 +123,35 @@ function rowToEvent(row: CardEventRow): CardEvent {
   };
 }
 
+function rowToRevision(row: CardRevisionRow): CardRevision {
+  return {
+    cardId: Number(row.card_id),
+    revision: Number(row.revision),
+    body: row.body,
+    author: row.author,
+    createdAt: row.created_at,
+  };
+}
+
 export class BoardStore {
   constructor(private db: DatabaseSync) {}
 
-  add(input: { project: string; title: string; ref?: string | null; author: string }): Card {
+  add(input: { project: string; title: string; ref?: string | null; spec?: string; author: string }): Card {
     return this.withOperation(() => {
       const title = normalizeTitle(input.title);
       const ref = input.ref == null ? null : checkRef(input.ref);
+      if (input.spec !== undefined) checkSpecSize(input.spec);
       const now = new Date().toISOString();
       const result = this.db.prepare(`
         INSERT INTO cards (project, title, stage, ref, revision, archived, created_at, updated_at)
-        VALUES (?, ?, 'backlog', ?, 0, 0, ?, ?)
-      `).run(input.project, title, ref, now, now);
+        VALUES (?, ?, 'backlog', ?, ?, 0, ?, ?)
+      `).run(input.project, title, ref, input.spec === undefined ? 0 : 1, now, now);
       const cardId = Number(result.lastInsertRowid);
       this.appendEvent(cardId, "created", input.author, now, {});
+      if (input.spec !== undefined) {
+        this.insertRevision(cardId, 1, input.spec, input.author, now);
+        this.appendEvent(cardId, "spec_revised", input.author, now, { revision: 1 });
+      }
       return this.read(cardId);
     });
   }
@@ -183,6 +224,55 @@ export class BoardStore {
     });
   }
 
+  writeSpec(
+    cardId: number,
+    body: string,
+    author: string,
+  ): { card: Card; revision: number; changed: boolean } {
+    checkSpecSize(body);
+    return this.withOperation(() => {
+      const card = this.read(cardId);
+      const current = card.revision === 0 ? null : this.readRevision(cardId, card.revision);
+      if (current && current.body === body) {
+        return { card, revision: card.revision, changed: false };
+      }
+
+      const revision = card.revision + 1;
+      const now = new Date().toISOString();
+      this.insertRevision(cardId, revision, body, author, now);
+      this.db.prepare(`UPDATE cards SET revision = ?, updated_at = ? WHERE id = ?`)
+        .run(revision, now, cardId);
+      this.appendEvent(cardId, "spec_revised", author, now, { revision });
+      return { card: this.read(cardId), revision, changed: true };
+    });
+  }
+
+  revision(cardId: number, n?: number): CardRevision | null {
+    const card = this.read(cardId);
+    const revision = n ?? card.revision;
+    if (revision === 0) {
+      if (n !== undefined) throw new RevisionNotFoundError(cardId, n);
+      return null;
+    }
+    const row = this.readRevision(cardId, revision);
+    if (!row) {
+      if (n === undefined) return null;
+      throw new RevisionNotFoundError(cardId, n);
+    }
+    return row;
+  }
+
+  revisions(cardId: number): Array<Omit<CardRevision, "body">> {
+    this.read(cardId);
+    const rows = this.db.prepare(
+      `SELECT * FROM card_revisions WHERE card_id = ? ORDER BY revision`,
+    ).all(cardId) as unknown as CardRevisionRow[];
+    return rows.map((row) => {
+      const { body: _body, ...rest } = rowToRevision(row);
+      return rest;
+    });
+  }
+
   log(cardId: number): CardEvent[] {
     this.read(cardId);
     const rows = this.db.prepare(
@@ -197,6 +287,26 @@ export class BoardStore {
       | undefined;
     if (!row) throw new CardNotFoundError(cardId);
     return rowToCard(row);
+  }
+
+  private readRevision(cardId: number, revision: number): CardRevision | null {
+    const row = this.db.prepare(
+      `SELECT * FROM card_revisions WHERE card_id = ? AND revision = ?`,
+    ).get(cardId, revision) as CardRevisionRow | undefined;
+    return row ? rowToRevision(row) : null;
+  }
+
+  private insertRevision(
+    cardId: number,
+    revision: number,
+    body: string,
+    author: string,
+    createdAt: string,
+  ): void {
+    this.db.prepare(`
+      INSERT INTO card_revisions (card_id, revision, body, author, created_at)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(cardId, revision, body, author, createdAt);
   }
 
   private appendEvent(

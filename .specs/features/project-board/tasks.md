@@ -327,14 +327,14 @@ T23 → T24 → T25 → T26
 
 **Done when**:
 
-- [ ] Revisions number from 1 with no gaps and each logs `spec_revised` with its number
-- [ ] A byte-identical write returns `changed: false`, keeps the number and logs nothing
-- [ ] Two writes from two connections to one file both survive as consecutive revisions
-- [ ] An unknown revision number throws `REVISION_NOT_FOUND`
-- [ ] `add` with a spec logs `created` and `spec_revised`
-- [ ] An empty spec is stored as a revision
-- [ ] Tests live in `tests/board-store-spec.test.ts` and assert the outcomes the spec states for the requirements above
-- [ ] Gate check passes: `npx vitest run tests/board-store-spec.test.ts`
+- [x] Revisions number from 1 with no gaps and each logs `spec_revised` with its number
+- [x] A byte-identical write returns `changed: false`, keeps the number and logs nothing
+- [x] Two writes from two connections to one file both survive as consecutive revisions
+- [x] An unknown revision number throws `REVISION_NOT_FOUND`
+- [x] `add` with a spec logs `created` and `spec_revised`
+- [x] An empty spec is stored as a revision
+- [x] Tests live in `tests/board-store-spec.test.ts` and assert the outcomes the spec states for the requirements above
+- [x] Gate check passes: `npx vitest run tests/board-store-spec.test.ts`
 
 **Tests**: unit
 **Gate**: quick
