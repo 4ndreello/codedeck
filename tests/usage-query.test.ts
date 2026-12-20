@@ -6,6 +6,16 @@ import { Database } from "../src/store/database.js";
 import { SessionStore, normalizeProjectName } from "../src/store/sessions.js";
 import { NativeLinkStore } from "../src/store/native-links.js";
 import type { Session } from "../src/core/session.js";
+import type { ProjectAlias } from "../src/core/usage-query.js";
+
+// The table that used to be hard-coded, now passed the way the daemon passes
+// the resolved `projectAliases` config.
+const ALIASES: ProjectAlias[] = [
+  { name: "codedeck", match: ["codedeck", "3189bd7a", "orchestrator-presets"] },
+  { name: "thoth-analytics", match: ["thoth-analytics", "b56732e7"] },
+  { name: "bank-classifier-mvp", match: ["bank-classifier"] },
+  { name: "toupeira", match: ["toupeira"] },
+];
 
 let tmpDir: string;
 let dbPath: string;
@@ -373,6 +383,17 @@ describe("SessionStore.queryUsage", () => {
     expect(result.byRepository[0].key).toBe("frontend");
   });
 
+  it("groups the by-repository breakdown with the aliases it is given", () => {
+    store.create(makeSession("s1", { repository: "/dev/bank-classifier" }));
+    store.create(makeSession("s2", { repository: "/dev/bank-classifier-v2" }));
+
+    const grouped = store.queryUsage({ period: "all" }, { projectAliases: ALIASES });
+    expect(grouped.byRepository.map((bucket) => [bucket.key, bucket.sessionCount])).toEqual([["bank-classifier-mvp", 2]]);
+
+    const plain = store.queryUsage({ period: "all" });
+    expect(plain.byRepository.map((bucket) => bucket.key).sort()).toEqual(["bank-classifier", "bank-classifier-v2"]);
+  });
+
   it("supports readOnly database instantiation without running migrations", () => {
     db.close();
     const readOnlyDb = new Database(dbPath, { readOnly: true });
@@ -388,35 +409,48 @@ describe("normalizeProjectName", () => {
 
   it("names a worktree session after its repository, not the worktree root", () => {
     const worktree = `${worktreeRoot}/a1b2c3d4/s-42`;
-    expect(normalizeProjectName({ repository: "/home/u/src/payments-api", cwd: worktree, worktree })).toBe("payments-api");
+    expect(normalizeProjectName({ repository: "/home/u/src/payments-api", cwd: worktree, worktree }, ALIASES)).toBe("payments-api");
   });
 
   it("handles Windows worktree paths the same way", () => {
     const worktree = "C:\\Users\\u\\.codedeck\\worktrees\\a1b2c3d4\\s-42";
-    expect(normalizeProjectName({ repository: "C:\\src\\payments-api", cwd: worktree, worktree })).toBe("payments-api");
+    expect(normalizeProjectName({ repository: "C:\\src\\payments-api", cwd: worktree, worktree }, ALIASES)).toBe("payments-api");
   });
 
   it("still maps the codedeck repository to codedeck, with or without a worktree", () => {
-    expect(normalizeProjectName({ repository: "/home/u/src/codedeck", cwd: "/home/u/src/codedeck" })).toBe("codedeck");
+    expect(normalizeProjectName({ repository: "/home/u/src/codedeck", cwd: "/home/u/src/codedeck" }, ALIASES)).toBe("codedeck");
     const worktree = `${worktreeRoot}/a1b2c3d4/s-7`;
-    expect(normalizeProjectName({ repository: "/home/u/src/codedeck", cwd: worktree, worktree })).toBe("codedeck");
+    expect(normalizeProjectName({ repository: "/home/u/src/codedeck", cwd: worktree, worktree }, ALIASES)).toBe("codedeck");
   });
 
   it("keeps repo-hash aliases that only appear in the worktree path", () => {
     const worktree = `${worktreeRoot}/b56732e7/s-9`;
-    expect(normalizeProjectName({ repository: null, cwd: worktree, worktree })).toBe("thoth-analytics");
+    expect(normalizeProjectName({ repository: null, cwd: worktree, worktree }, ALIASES)).toBe("thoth-analytics");
   });
 
   it("groups a run started inside another worktree by its repo hash", () => {
     const cwd = `${worktreeRoot}/a1b2c3d4/s-42`;
-    expect(normalizeProjectName({ repository: cwd, cwd })).toBe("a1b2c3d4");
+    expect(normalizeProjectName({ repository: cwd, cwd }, ALIASES)).toBe("a1b2c3d4");
   });
 
   it("leaves non-worktree names unchanged", () => {
-    expect(normalizeProjectName({ repository: "/dev/bank-classifier", cwd: "/dev/bank-classifier" })).toBe("bank-classifier-mvp");
-    expect(normalizeProjectName({ repository: "/dev/frontend/", cwd: "/dev/frontend" })).toBe("frontend");
-    expect(normalizeProjectName({ repository: null, cwd: "/dev/app.worktrees/feature" })).toBe("app");
-    expect(normalizeProjectName({ repository: null, cwd: "/dev/toupeira-wt/x" })).toBe("toupeira");
+    expect(normalizeProjectName({ repository: "/dev/bank-classifier", cwd: "/dev/bank-classifier" }, ALIASES)).toBe("bank-classifier-mvp");
+    expect(normalizeProjectName({ repository: "/dev/frontend/", cwd: "/dev/frontend" }, ALIASES)).toBe("frontend");
+    expect(normalizeProjectName({ repository: null, cwd: "/dev/app.worktrees/feature" }, ALIASES)).toBe("app");
+    expect(normalizeProjectName({ repository: null, cwd: "/dev/toupeira-wt/x" }, ALIASES)).toBe("toupeira");
+  });
+
+  it("falls back to the repository or cwd name with no aliases configured", () => {
+    expect(normalizeProjectName({ repository: "/dev/bank-classifier", cwd: "/dev/bank-classifier" })).toBe("bank-classifier");
+    expect(normalizeProjectName({ repository: "/x/orchestrator-presets", cwd: "/x/orchestrator-presets" })).toBe("orchestrator-presets");
+    expect(normalizeProjectName({ repository: null, cwd: `${worktreeRoot}/b56732e7/s-9`, worktree: `${worktreeRoot}/b56732e7/s-9` })).toBe("b56732e7");
+    expect(normalizeProjectName({ repository: "/home/u/src/payments-api", cwd: `${worktreeRoot}/3189bd7a/s-1` }, [])).toBe("payments-api");
+  });
+
+  it("takes the first matching alias in list order", () => {
+    const row = { repository: "/dev/codedeck-bank-classifier", cwd: "/dev/codedeck-bank-classifier" };
+    expect(normalizeProjectName(row, ALIASES)).toBe("codedeck");
+    expect(normalizeProjectName(row, [ALIASES[2], ALIASES[0]])).toBe("bank-classifier-mvp");
   });
 
   describe("with CODEDECK_DIR set", () => {
@@ -429,20 +463,20 @@ describe("normalizeProjectName", () => {
     it("drops the configured worktree root, whose path may itself say codedeck", () => {
       process.env.CODEDECK_DIR = "/srv/codedeck";
       const worktree = "/srv/codedeck/worktrees/a1b2c3d4/s-42";
-      expect(normalizeProjectName({ repository: "/src/payments-api", cwd: worktree, worktree })).toBe("payments-api");
+      expect(normalizeProjectName({ repository: "/src/payments-api", cwd: worktree, worktree }, ALIASES)).toBe("payments-api");
     });
 
     it("groups a worktree-only run under the configured root by its repo hash", () => {
       process.env.CODEDECK_DIR = "/data/cd";
       const cwd = "/data/cd/worktrees/a1b2c3d4/s-42";
-      expect(normalizeProjectName({ repository: cwd, cwd })).toBe("a1b2c3d4");
+      expect(normalizeProjectName({ repository: cwd, cwd }, ALIASES)).toBe("a1b2c3d4");
     });
 
     it("still recognises rows written under the default root", () => {
       process.env.CODEDECK_DIR = "/data/cd";
       const worktree = `${worktreeRoot}/a1b2c3d4/s-42`;
-      expect(normalizeProjectName({ repository: "/home/u/src/payments-api", cwd: worktree, worktree })).toBe("payments-api");
-      expect(normalizeProjectName({ repository: worktree, cwd: worktree })).toBe("a1b2c3d4");
+      expect(normalizeProjectName({ repository: "/home/u/src/payments-api", cwd: worktree, worktree }, ALIASES)).toBe("payments-api");
+      expect(normalizeProjectName({ repository: worktree, cwd: worktree }, ALIASES)).toBe("a1b2c3d4");
     });
   });
 });

@@ -193,6 +193,7 @@ describe("setup page and state route", () => {
     const config = {
       [pointerKey]: "x",
       agents: { general: { harness: "claude", model: "global" } },
+      projectAliases: [{ name: "web-app", match: ["web-app"] }],
       [savedSetsKey]: legacySets,
     } as CodedeckConfig;
     const saved: CodedeckConfig[] = [];
@@ -217,6 +218,7 @@ describe("setup page and state route", () => {
     });
     expect(written[pointerKey]).toBe("x");
     expect(written[savedSetsKey]).toEqual(legacySets);
+    expect(written.projectAliases).toEqual([{ name: "web-app", match: ["web-app"] }]);
   });
 });
 

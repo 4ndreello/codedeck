@@ -24,7 +24,13 @@ import { getDiff } from "../git/diff.js";
 import { killTree, pidIdentity, processAlive, processStartTime, sleep, type PidIdentity } from "../utils/process.js";
 import { readSessionProcessMetadata, rotateSessionLogs } from "../drivers/session-runtime.js";
 import { withSchemaVersion, type AgentEvent, type SessionFallbackEvent } from "../core/events.js";
-import { loadConfig, resolveCooldownMinutes, resolveDefaultSandbox, resolveRoleTiers } from "../config/config.js";
+import {
+  loadConfig,
+  resolveCooldownMinutes,
+  resolveDefaultSandbox,
+  resolveProjectAliases,
+  resolveRoleTiers,
+} from "../config/config.js";
 import { buildAutoResumePrompt, isAutoResumeEligible } from "./auto-resume.js";
 import {
   buildFallbackPrompt,
@@ -1831,7 +1837,8 @@ class Daemon {
       case "usage.query": {
         const p = (params || {}) as UsageQueryParams;
         try {
-          const result = this.sessions.queryUsage(p);
+          const projectAliases = resolveProjectAliases(loadConfig());
+          const result = this.sessions.queryUsage(p, { projectAliases });
           send({ result });
         } catch (error) {
           send({ error: { code: "USAGE_QUERY_ERROR", message: errorMessage(error) } });

@@ -270,6 +270,19 @@ Global config: `~/.config/codedeck/config.json` or `~/.codedeck/` (fallback)
 }
 ```
 
+`codedeck usage` and the Usage page break usage down by repository, named after the repository or working directory. `projectAliases` groups several of those under one name: a session whose repository, cwd or worktree path contains any `match` string is counted under `name`. Entries are tried in order and the first match wins; an entry that is not a `name` string with a list of non-empty `match` strings is ignored with a warning. Without the key, each repository keeps its own name.
+
+```json
+{
+  "projectAliases": [
+    { "name": "storefront", "match": ["storefront", "shop-web"] },
+    { "name": "billing", "match": ["billing-api"] }
+  ]
+}
+```
+
+A worktree session's path is matched without the `~/.codedeck/worktrees/` root, so its `<repo-hash>` segment can be a `match` string too.
+
 ## Web console
 
 The console supervises what the runtime is doing: it shows runs started by any caller, agent or person, and lets you answer or stop them. It adds nothing a caller needs; everything on it goes through the same daemon protocol the CLI uses.

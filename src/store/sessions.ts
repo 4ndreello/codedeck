@@ -5,6 +5,7 @@ import type { FailureInfo } from "../core/errors.js";
 import { cachedInInputFor, computeSessionCost, totalTokensFor } from "../core/pricing.js";
 import { getPaths } from "../config/paths.js";
 import type { UsageQueryParams, UsageQueryResult, UsageMetricBucket, UsageTotals } from "../daemon/protocol.js";
+import type { ProjectAlias } from "../core/usage-query.js";
 
 export interface SessionRow {
   id: string;
@@ -374,7 +375,15 @@ export class SessionStore {
     return rows.map(rowToSession);
   }
 
-  queryUsage(params: UsageQueryParams = {}): UsageQueryResult {
+  /**
+   * `projectAliases` groups the by-repository breakdown; the caller resolves
+   * it from config once per query, so the store never reads the config.
+   */
+  queryUsage(
+    params: UsageQueryParams = {},
+    options: { projectAliases?: readonly ProjectAlias[] } = {},
+  ): UsageQueryResult {
+    const projectAliases = options.projectAliases ?? [];
     const { since, until } = resolveUsageDateRange(params);
 
     const rows = this.db.prepare(`
@@ -569,7 +578,7 @@ export class SessionStore {
       const dayKey = String(d.getFullYear()) + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
       accumulate(byDayMap, dayKey, inputTokens, outputTokens, cachedTokens, totalTokens, cost);
       accumulate(byHourMap, dayKey + " " + String(d.getHours()).padStart(2, "0"), inputTokens, outputTokens, cachedTokens, totalTokens, cost);
-      accumulate(byRepoMap, normalizeProjectName(row), inputTokens, outputTokens, cachedTokens, totalTokens, cost);
+      accumulate(byRepoMap, normalizeProjectName(row, projectAliases), inputTokens, outputTokens, cachedTokens, totalTokens, cost);
       accumulate(byModelMap, row.model || "unknown", inputTokens, outputTokens, cachedTokens, totalTokens, cost);
       accumulate(byAgentMap, row.agent, inputTokens, outputTokens, cachedTokens, totalTokens, cost);
       if (row.runId) {
@@ -664,10 +673,10 @@ function stripTrailingSlashes(value: string): string {
 }
 
 // Worktrees live under <CODEDECK_DIR>/worktrees/<repo-hash>/<session>. That
-// root says nothing about the project, and its "codedeck" would match the
-// alias below for every worktree run, so drop it and keep the
-// <repo-hash>/<session> tail (a repo hash is itself an alias key). The default
-// root is matched too, for rows written before CODEDECK_DIR changed.
+// root says nothing about the project, and its "codedeck" would match a
+// configured "codedeck" alias for every worktree run, so drop it and keep the
+// <repo-hash>/<session> tail (a repo hash can itself be an alias pattern). The
+// default root is matched too, for rows written before CODEDECK_DIR changed.
 const DEFAULT_WORKTREE_ROOT = ".codedeck/worktrees/";
 
 function worktreeRoots(): string[] {
@@ -685,23 +694,23 @@ function worktreeTail(value: string, roots: string[]): string | null {
   return null;
 }
 
-export function normalizeProjectName(row: { repository?: string | null; cwd?: string | null; worktree?: string | null }): string {
+/**
+ * The project a usage row is counted under. `aliases` (config
+ * `projectAliases`) are tried first, in order: the first whose pattern occurs
+ * in the row's repository, cwd and worktree wins. With none matching, the name
+ * comes from the repository, then the cwd.
+ */
+export function normalizeProjectName(
+  row: { repository?: string | null; cwd?: string | null; worktree?: string | null },
+  aliases: readonly ProjectAlias[] = [],
+): string {
   const roots = worktreeRoots();
   const all = [row.repository, row.cwd, row.worktree]
     .filter((value): value is string => Boolean(value))
     .map((value) => worktreeTail(value, roots) ?? value)
     .join(" ");
-  if (all.includes("codedeck") || all.includes("3189bd7a") || all.includes("orchestrator-presets")) {
-    return "codedeck";
-  }
-  if (all.includes("thoth-analytics") || all.includes("b56732e7")) {
-    return "thoth-analytics";
-  }
-  if (all.includes("bank-classifier")) {
-    return "bank-classifier-mvp";
-  }
-  if (all.includes("toupeira")) {
-    return "toupeira";
+  for (const alias of aliases) {
+    if (alias.match.some((pattern) => all.includes(pattern))) return alias.name;
   }
 
   // Windows paths arrive with backslashes; the matching below speaks "/".

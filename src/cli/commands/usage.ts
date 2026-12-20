@@ -117,10 +117,12 @@ export async function fetchUsageQuery(params: UsageQueryParams): Promise<UsageQu
     }
 
     const { Database } = await import("../../store/database.js");
+    const { loadConfig, resolveProjectAliases } = await import("../../config/config.js");
+    const projectAliases = resolveProjectAliases(loadConfig());
     const db = new Database(paths.db, { readOnly: true });
     try {
       const store = new SessionStore(db.getHandle());
-      return store.queryUsage(params);
+      return store.queryUsage(params, { projectAliases });
     } finally {
       db.close();
     }
