@@ -661,7 +661,9 @@ class Daemon {
       const identityVerified = !alive || (recordedStart !== undefined && currentStart === recordedStart);
 
       if (typeof driver.attach === "function" && pid != null && hasDetachedLogs && identityVerified) {
-        const logGeneration = deriveTierProgress(this.events.listAll(s.id)).usageLimitFallbacks;
+        const logGeneration = deriveTierProgress(
+          this.events.listByType(s.id, "session.fallback"),
+        ).usageLimitFallbacks;
         try {
           await driver.attach({
             sessionId: s.id,
