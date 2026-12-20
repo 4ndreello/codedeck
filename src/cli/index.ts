@@ -117,9 +117,35 @@ function isCliEntryPoint(): boolean {
   }
 }
 
+function isCommanderError(err: unknown): err is Error & { code: string; exitCode: number } {
+  const code = (err as { code?: unknown } | null)?.code;
+  return err instanceof Error && typeof code === "string" && code.startsWith("commander.");
+}
+
+/**
+ * Exit code for an error that escaped the CLI. README "Exit codes": 1 is a
+ * failed task and 3 covers usage and infra errors, so a bad option, a missing
+ * argument, an unknown command or an unexpected throw is 3, never 1.
+ */
+export function exitCodeForCliError(err: unknown): number {
+  // Commander's own exitCode tells a help or version request (0) from help
+  // shown as an error on stderr (1: bare `codedeck`, `board` with no
+  // subcommand), which is a usage error like any other.
+  if (isCommanderError(err) && err.exitCode === 0) return 0;
+  return 3;
+}
+
+/** Make commander throw instead of exiting, on the program and every subcommand. */
+export function overrideCliExits(command: Command): Command {
+  command.exitOverride();
+  for (const sub of command.commands) overrideCliExits(sub);
+  return command;
+}
+
 if (isCliEntryPoint()) {
-  createCliProgram().parseAsync(process.argv).catch((err) => {
-    console.error(err instanceof Error ? err.message : String(err));
-    process.exit(1);
+  overrideCliExits(createCliProgram()).parseAsync(process.argv).catch((err) => {
+    // Commander has already printed its own message (or the help/version).
+    if (!isCommanderError(err)) console.error(err instanceof Error ? err.message : String(err));
+    process.exit(exitCodeForCliError(err));
   });
 }
