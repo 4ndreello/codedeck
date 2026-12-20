@@ -211,6 +211,15 @@ describe("board show", () => {
     ]);
   });
 
+  it("prints a spec with leading spaces and a trailing blank line intact", async () => {
+    const spec = "  Build search.\n\n";
+    request.mockResolvedValue({ card: { ...card, revision: 1 }, spec });
+
+    await runProgram(["show", "7"]);
+
+    expect(logs.at(-1)).toBe(spec);
+  });
+
   it("prints the card and null spec under --json", async () => {
     request.mockResolvedValue({ card, spec: null });
 

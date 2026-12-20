@@ -444,6 +444,17 @@ describe("renderBoardPage", () => {
       if (url === "/api/board/card?id=2&revision=1") {
         return { ok: true, json: async () => ({ ...detail, spec: "First search spec" }) };
       }
+      if (url === "/api/board/card?id=1" || url === "/api/board/card?id=1&revision=1") {
+        return { ok: true, json: async () => ({
+          card: card({ id: 1, title: "Login flow", revision: 2 }),
+          spec: url.endsWith("&revision=1") ? "First login spec" : "Current login spec",
+          revisions: [
+            { cardId: 1, revision: 1, author: "human", createdAt: T },
+            { cardId: 1, revision: 2, author: "human", createdAt: T },
+          ],
+          log: [],
+        }) };
+      }
       if (url === "/api/board/card?id=2") return { ok: true, json: async () => detail };
       return { ok: true, json: async () => snapshot };
     });
@@ -470,6 +481,13 @@ describe("renderBoardPage", () => {
     expect(fetch).toHaveBeenLastCalledWith("/api/board/card?id=2&revision=1");
     expect(controller.getState().revision).toBe(1);
     expect(elements["board-detail"].innerHTML).toContain("First search spec");
+
+    elements["board-columns"].dispatchClick({ target: target("data-card", "1") });
+    await controller.detailLoaded;
+    expect(fetch).toHaveBeenLastCalledWith("/api/board/card?id=1");
+    expect(controller.getState().revision).toBeNull();
+    expect(elements["board-detail"].innerHTML).toContain("Current login spec");
+    expect(elements["board-detail"].innerHTML).toContain("Spec · revision 2");
   });
 
   it("embeds a self-contained page script with a 2 s poll", () => {
