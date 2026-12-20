@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { Command } from "commander";
+import { enableCompileCache } from "node:module";
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -19,12 +20,27 @@ import { registerDiffCommand } from "./commands/diff.js";
 import { registerDoctorCommand } from "./commands/doctor.js";
 import { registerServiceCommand } from "./commands/service.js";
 import { registerModelsCommand } from "./commands/models.js";
-import { registerOpenCommand } from "./commands/open.js";
-import { registerSetupCommand } from "./commands/setup.js";
+import { registerOpenCommand } from "./definitions/open.js";
+import { registerSetupCommand } from "./definitions/setup.js";
 import { registerUsageCommand } from "./commands/usage.js";
-import { registerReviewCommand } from "./commands/review.js";
-import { registerUiCommand } from "./commands/ui.js";
+import { registerReviewCommand } from "./definitions/review.js";
+import { registerUiCommand } from "./definitions/ui.js";
 import { getCliInvocation, getCliName } from "./cli-name.js";
+import { getPaths } from "../config/paths.js";
+
+// Commands load their heavy modules on demand (src/cli/definitions/), and the
+// compile cache keeps those loads cheap on the next run. The static imports
+// above are compiled before this runs, so only on-demand loads benefit. The
+// cache lives under CodeDeck's own dir rather than Node's default in the
+// shared temp directory, where another local user could plant entries that
+// this CLI would then load.
+if (isCliEntryPoint()) {
+  try {
+    enableCompileCache?.(path.join(getPaths().cacheDir, "compile"));
+  } catch {
+    // A cache that cannot be enabled only costs speed.
+  }
+}
 
 function getVersion(): string {
   try {
@@ -117,9 +133,35 @@ function isCliEntryPoint(): boolean {
   }
 }
 
+function isCommanderError(err: unknown): err is Error & { code: string; exitCode: number } {
+  const code = (err as { code?: unknown } | null)?.code;
+  return err instanceof Error && typeof code === "string" && code.startsWith("commander.");
+}
+
+/**
+ * Exit code for an error that escaped the CLI. README "Exit codes": 1 is a
+ * failed task and 3 covers usage and infra errors, so a bad option, a missing
+ * argument, an unknown command or an unexpected throw is 3, never 1.
+ */
+export function exitCodeForCliError(err: unknown): number {
+  // Commander's own exitCode tells a help or version request (0) from help
+  // shown as an error on stderr (1: bare `codedeck`, `board` with no
+  // subcommand), which is a usage error like any other.
+  if (isCommanderError(err) && err.exitCode === 0) return 0;
+  return 3;
+}
+
+/** Make commander throw instead of exiting, on the program and every subcommand. */
+export function overrideCliExits(command: Command): Command {
+  command.exitOverride();
+  for (const sub of command.commands) overrideCliExits(sub);
+  return command;
+}
+
 if (isCliEntryPoint()) {
-  createCliProgram().parseAsync(process.argv).catch((err) => {
-    console.error(err instanceof Error ? err.message : String(err));
-    process.exit(1);
+  overrideCliExits(createCliProgram()).parseAsync(process.argv).catch((err) => {
+    // Commander has already printed its own message (or the help/version).
+    if (!isCommanderError(err)) console.error(err instanceof Error ? err.message : String(err));
+    process.exit(exitCodeForCliError(err));
   });
 }

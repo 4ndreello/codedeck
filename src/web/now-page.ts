@@ -273,8 +273,7 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     });
   }
 
-  load();
-  setInterval(load, 2000);
+  poll(load, 2000, window);
 })();
 `;
 

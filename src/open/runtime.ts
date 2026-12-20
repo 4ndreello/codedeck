@@ -6,11 +6,14 @@ import os, { constants } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getPaths } from "../config/paths.js";
+import { SESSION_ID_PATTERN } from "./session-id.js";
 import { getCliName } from "../cli/cli-name.js";
 import { INDENT, LOGO, renderFarewell, renderLogo } from "../cli/ui.js";
 import type { Role } from "../core/roles.js";
 import { spawnTarget } from "../utils/command.js";
 import { ptyUnavailableReason, startPtySession, type PtyLaunch, type PtySession } from "./pty.js";
+
+export { SESSION_ID_PATTERN };
 
 /**
  * "replace" drops Claude Code's own hundred-odd verbs instead of adding to
@@ -273,13 +276,6 @@ export function withCodedeckOnPath(
  * A SessionStart hook is the one thing that sees it, and it can only leave it
  * in a file for afterwards.
  */
-/**
- * Session ids CodeDeck prints back as resume hints: Claude UUIDs and
- * opencode `ses_` ids (probe-session-id-2026-09-07). One check so the
- * farewell and the sidecar cleanup agree on what counts as an id.
- */
-export const SESSION_ID_PATTERN = /^(?:[0-9a-fA-F-]{8,}|ses_[A-Za-z0-9]{16,})$/;
-
 export function resumeHint(role: Role, id: string | undefined): string | undefined {
   if (id === undefined || !SESSION_ID_PATTERN.test(id)) return undefined;
   return `${INDENT}resume: ${getCliName()} open ${role} --resume ${id}\n`;

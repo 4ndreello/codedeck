@@ -370,6 +370,14 @@ describe("usage web options", () => {
     });
   });
 
+  it("leaves the interval to the page when --interval is not given", async () => {
+    const launch = vi.fn(async () => 0);
+
+    await runProgramWithDependencies(["--web", "--today"], { launch });
+
+    expect(launch).toHaveBeenCalledWith(expect.objectContaining({ query: { period: "today" } }));
+  });
+
   it("rejects an invalid --port without launching", async () => {
     const launch = vi.fn(async () => 0);
 
@@ -390,8 +398,8 @@ describe("usage web options", () => {
       port: 4200,
       open: false,
     }));
-    expect(normalizeUsageInterval("0")).toBe(2);
-    expect(normalizeUsageInterval("not-a-number")).toBe(2);
+    expect(normalizeUsageInterval("0")).toBe(30);
+    expect(normalizeUsageInterval("not-a-number")).toBe(30);
     expect(normalizeUsageInterval("-0.5")).toBe(1);
     expect(normalizeUsageInterval("0.5")).toBe(1);
     expect(normalizeUsageInterval("3")).toBe(3);

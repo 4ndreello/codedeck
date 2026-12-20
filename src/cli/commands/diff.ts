@@ -7,7 +7,7 @@ export function registerDiffCommand(program: Command): void {
     .description("Show git diff for a session against its base commit (harness-independent)")
     .argument("<id>", "session id (prefix allowed, e.g. a83f)")
     .option("--stat", "show diff --stat and file list only")
-    .option("--json", "output JSON { base, diff, stat, files }")
+    .option("--json", "output JSON { base, diff, stat, files, truncated }")
     .action(async (id: string, opts: any) => {
       const client = new IpcClient();
       try { await client.ensureDaemonStarted(); } catch {}
@@ -22,6 +22,12 @@ export function registerDiffCommand(program: Command): void {
       if (opts.json) {
         console.log(JSON.stringify(result, null, 2));
         return;
+      }
+
+      // The patch ends with a note saying why, but --stat prints no patch and
+      // a long patch scrolls the note away. stderr keeps stdout a clean patch.
+      if (result.truncated) {
+        console.error("warning: the diff was truncated (too large, or git timed out)");
       }
 
       if (opts.stat) {

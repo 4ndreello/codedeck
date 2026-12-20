@@ -114,16 +114,19 @@ function sessionPidIdentity(s: Session): PidIdentity {
 // A driver start that rejects before any harness output is a spawn failure:
 // the binary is missing, not executable, or not found on the path. Without
 // this the generic classifier reports UNKNOWN/harness, and an agent retries
-// the prompt instead of fixing the environment.
-const SPAWN_ERROR_CODES = new Set(["ENOENT", "EACCES", "EPERM", "ENOTDIR", "ENOEXEC"]);
+// the prompt instead of fixing the environment. E2BIG is the kernel refusing
+// the argv (Linux caps one argument at 128 KiB, and prompts travel as argv):
+// spawn throws it synchronously, and the same prompt fails the same way again.
+const SPAWN_ERROR_CODES = new Set(["ENOENT", "EACCES", "EPERM", "ENOTDIR", "ENOEXEC", "E2BIG"]);
+const NON_RETRYABLE_SPAWN_CODES = new Set(["ENOENT", "E2BIG"]);
 
-function classifyStartFailure(error: unknown): FailureInfo {
+export function classifyStartFailure(error: unknown): FailureInfo {
   const code = (error as NodeJS.ErrnoException)?.code;
   if (code !== undefined && SPAWN_ERROR_CODES.has(code)) {
     return {
       code: "SPAWN_FAILED",
       blame: "infra",
-      retryable: code !== "ENOENT",
+      retryable: !NON_RETRYABLE_SPAWN_CODES.has(code),
       detail: errorMessage(error).slice(0, 300),
     };
   }
@@ -1657,7 +1660,13 @@ class Daemon {
         const p = params as any;
         const s = this.sessions.get(p.id);
         if (!s) { sendSessionNotFound(p.id); return; }
-        const diff = await getDiff({ cwd: s.cwd, worktree: s.worktree, baseCommit: s.baseCommit, repository: s.repository });
+        const diff = await getDiff({
+          cwd: s.cwd,
+          worktree: s.worktree,
+          baseCommit: s.baseCommit,
+          repository: s.repository,
+          filesOnly: p.filesOnly === true,
+        });
         send({ result: diff });
         break;
       }
@@ -2417,6 +2426,9 @@ class Daemon {
       }
     }
     this.finishHeal(sessionId);
+    // Every event of the turn is persisted: keep only what later lifecycle
+    // checks read, not the runtime's process handle, tailers and emitter.
+    try { driver.release?.(sessionId); } catch {}
     // A message queued while the turn ran starts now as the next turn.
     // tryDispatch rechecks resumability under the lifecycle lock; a stale
     // or unresumable slot stays put for a manual send.

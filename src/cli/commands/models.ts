@@ -1,6 +1,5 @@
 import type { Command } from "commander";
 import { IpcClient, isDaemonRunning } from "../../daemon/ipc.js";
-import { getRegistry } from "../../drivers/registry.js";
 import {
   getCachedOrDiscoverModels,
   type HarnessModels,
@@ -181,6 +180,7 @@ export function registerModelsCommand(program: Command): void {
           harnesses = res.agents || [];
         } else {
           // Direct standalone discovery
+          const { getRegistry } = await import("../../drivers/registry.js");
           const registry = getRegistry();
           harnesses = await getCachedOrDiscoverModels(registry, {
             agent,

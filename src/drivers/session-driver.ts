@@ -64,12 +64,37 @@ export function createRuntimeHooks(options: SessionDriverHookOptions): RuntimeHo
   };
 }
 
+// What the daemon still reads from a turn's runtime once the turn ended and
+// every event was persisted: exit facts, the native id and the final offsets.
+// It stands in for the SessionRuntime so the process handle, tailers and
+// emitter can be collected, and answers like a finished, drained runtime.
+export class ReleasedRuntime {
+  readonly done = true;
+  readonly drained = true;
+
+  constructor(
+    readonly sessionId: string,
+    readonly pid: number,
+    readonly exitCode: number | null,
+    readonly nativeSessionId: string | undefined,
+    readonly offsets: { log: number; stderr: number },
+  ) {}
+
+  async stop(): Promise<void> {}
+
+  prepareForShutdown(): void {}
+
+  async drainForShutdown(): Promise<void> {}
+
+  async *events(): AsyncGenerator<AgentEvent> {}
+}
+
 export abstract class SessionDriver implements AgentDriver {
   abstract readonly id: AgentId;
   protected abstract readonly hooks: RuntimeHooks;
   protected abstract readonly resumeError: string;
 
-  private readonly handles = new Map<string, SessionRuntime>();
+  private readonly handles = new Map<string, SessionRuntime | ReleasedRuntime>();
 
   protected abstract buildArgs(options: StartOptions): string[];
 
@@ -172,8 +197,20 @@ export abstract class SessionDriver implements AgentDriver {
     yield* runtime.events();
   }
 
-  getHandle(sessionId: string): SessionRuntime | undefined {
+  getHandle(sessionId: string): SessionRuntime | ReleasedRuntime | undefined {
     return this.handles.get(sessionId);
+  }
+
+  // Swap a finished runtime whose events were all consumed for a
+  // ReleasedRuntime. A runtime still running or still holding unconsumed
+  // events (a newer turn, for instance) is left alone.
+  release(sessionId: string): void {
+    const runtime = this.handles.get(sessionId);
+    if (!(runtime instanceof SessionRuntime) || !runtime.drained) return;
+    this.handles.set(
+      sessionId,
+      new ReleasedRuntime(runtime.sessionId, runtime.pid, runtime.exitCode, runtime.nativeSessionId, runtime.offsets),
+    );
   }
 
   getOffsets(sessionId: string): { log: number; stderr: number } | undefined {
