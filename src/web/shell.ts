@@ -5,7 +5,6 @@ import { renderHarnessSprite } from "./setup-icons.js";
 export const SHELL_DESTINATIONS = [
   { label: "Now", path: "/", icon: "inbox", count: "needsYou" },
   { label: "Runs", path: "/runs", icon: "layers", count: "runningRuns" },
-  { label: "Board", path: "/board", icon: "flow", count: null },
   { label: "Review", path: "/review", icon: "review", count: null },
   { label: "Usage", path: "/usage", icon: "chart", count: null },
   { label: "Setup", path: "/setup", icon: "sliders", count: null },
@@ -161,6 +160,16 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--link); outline-
 .row .sub.command, .lines .arg.command { font-family: var(--font-mono); font-size: 12px; }
 .row .sub.command::before, .lines .arg.command::before { content: "$ "; color: var(--text-dim); }
 .section-label { margin: 32px 0 8px; color: var(--text-dim); font-size: 13px; font-weight: 500; }
+/* A heading that folds its section: the chevron points down while it is open. */
+.fold { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 24px; margin: 0; padding: 0; border: 0; border-radius: var(--radius-control); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: color 140ms ease; }
+.fold:hover { color: var(--text); }
+.fold .icon { color: var(--text-dim); }
+.fold .icon svg { transition: transform 160ms ease; }
+.fold[aria-expanded="true"] .icon svg { transform: rotate(90deg); }
+.fold .fold-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fold .fold-count { color: var(--text-dim); font-weight: 400; font-variant-numeric: tabular-nums; }
+.group-label .fold { display: flex; width: 100%; }
+.group-label .fold .fold-label { flex: 1; }
 .lines { margin: 0; padding: 0; list-style: none; }
 .lines li { display: flex; align-items: center; gap: 12px; min-height: 36px; margin: 0 -10px; padding: 0 10px; border-radius: var(--radius-control); font-size: 13px; transition: background-color 140ms ease; }
 .lines li + li { box-shadow: 0 -1px 0 var(--hairline); }

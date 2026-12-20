@@ -33,13 +33,14 @@ function snapshot(needsYou: NeedItem[], running: SessionRun[] = [], more = 0): N
 
 interface Posted { url: string; body: any }
 
-function open(initial: NowSnapshot | Error, options: { post?: (posted: Posted) => FakeResponse | Promise<FakeResponse>; confirm?: (message: string) => boolean; events?: Record<string, { time: string; kind: string; argument: string }[]>; holdEvents?: (id: string) => Promise<FakeResponse> | undefined } = {}) {
+function open(initial: NowSnapshot | Error, options: { post?: (posted: Posted) => FakeResponse | Promise<FakeResponse>; confirm?: (message: string) => boolean; events?: Record<string, { time: string; kind: string; argument: string }[]>; holdEvents?: (id: string) => Promise<FakeResponse> | undefined; storage?: Map<string, string> } = {}) {
   const posts: Posted[] = [];
   const gets: string[] = [];
   const page = { now: initial as NowSnapshot | Error };
   const run = runPageScript(NOW_PAGE_SCRIPT, {
     selectors: ["#now-list", "#now-detail", "#now-sub"],
     confirm: options.confirm,
+    storage: options.storage,
     fetch: async (url, init) => {
       if (init?.method === "POST") {
         const posted = { url, body: JSON.parse(init.body ?? "{}") };
@@ -64,6 +65,7 @@ function open(initial: NowSnapshot | Error, options: { post?: (posted: Posted) =
     selectedKey: () => list.find((element) => element.getAttribute("aria-selected") === "true")?.getAttribute("data-key"),
     button: (label: string) => detail.find((element) => element.tagName === "button" && element.text.includes(label)),
     field: () => detail.find((element) => element.tagName === "textarea"),
+    fold: (key: string) => [list, detail].map((pane) => pane.find((element) => element.getAttribute("data-fold") === key)).find(Boolean),
     poll: async () => { run.timers[0].fn(); await run.settle(); },
   };
 }
@@ -397,5 +399,65 @@ describe("Now page script", () => {
     await page.settle();
     expect(page.list.text).toContain("+7 more");
     expect(page.sub.textContent).toBe("8 waiting, 0 running");
+  });
+
+  it("folds a group under its heading and keeps it folded across a poll and the next visit", async () => {
+    const storage = new Map<string, string>();
+    const data = snapshot([need({ id: "q", kind: "question" })], [run([node({ id: "w" })])]);
+    const page = open(data, { storage });
+    await page.settle();
+    const head = page.fold("now:running")!;
+    expect(head.getAttribute("aria-expanded")).toBe("true");
+    expect(head.text).toContain("Running");
+    expect(head.text).toContain("1");
+    expect(page.rows().map((row) => row.getAttribute("data-key"))).toEqual(["need:q", "run:run-9"]);
+
+    head.click();
+    expect(page.fold("now:running")!.getAttribute("aria-expanded")).toBe("false");
+    expect(page.rows().map((row) => row.getAttribute("data-key"))).toEqual(["need:q"]);
+    expect(JSON.parse(storage.get("codedeck.folded")!)).toEqual({ "now:running": 1 });
+    await page.poll();
+    expect(page.rows().map((row) => row.getAttribute("data-key"))).toEqual(["need:q"]);
+
+    const again = open(data, { storage });
+    await again.settle();
+    expect(again.fold("now:running")!.getAttribute("aria-expanded")).toBe("false");
+    expect(again.rows().map((row) => row.getAttribute("data-key"))).toEqual(["need:q"]);
+    again.fold("now:running")!.click();
+    expect(again.rows().map((row) => row.getAttribute("data-key"))).toEqual(["need:q", "run:run-9"]);
+    expect(JSON.parse(storage.get("codedeck.folded")!)).toEqual({});
+  });
+
+  it("folds the last events of the detail", async () => {
+    const page = open(snapshot([need({ id: "q", kind: "question" })]), { events: { q: [{ time: NOW, kind: "Read", argument: "a.ts" }] } });
+    await page.settle();
+    expect(page.detail.text).toContain("a.ts");
+    page.fold("now:events")!.click();
+    expect(page.detail.text).toContain("Last events");
+    expect(page.detail.text).not.toContain("a.ts");
+  });
+
+  it("still folds when the browser keeps no storage", async () => {
+    const page = open(snapshot([need({ id: "q", kind: "question" })]));
+    await page.settle();
+    page.fold("now:needs")!.click();
+    expect(page.rows()).toHaveLength(0);
+    expect(page.fold("now:needs")!.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("selects the first item of an open group when Needs you is folded", async () => {
+    const storage = new Map([["codedeck.folded", JSON.stringify({ "now:needs": 1 })]]);
+    const page = open(snapshot([need({ id: "q", kind: "question" })], [run([node({ id: "w" })])]), { storage });
+    await page.settle();
+    expect(page.selectedKey()).toBe("run:run-9");
+  });
+
+  it("keeps a fold made in another tab when it folds here", async () => {
+    const storage = new Map<string, string>();
+    const page = open(snapshot([need({ id: "q", kind: "question" })], [run([node({ id: "w" })])]), { storage });
+    await page.settle();
+    storage.set("codedeck.folded", JSON.stringify({ "runs:today": 1 }));
+    page.fold("now:running")!.click();
+    expect(JSON.parse(storage.get("codedeck.folded")!)).toEqual({ "runs:today": 1, "now:running": 1 });
   });
 });
