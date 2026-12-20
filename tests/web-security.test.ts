@@ -4,7 +4,7 @@ import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { webBaseUrl } from "../src/config/web-host.js";
 import { createWebServer, startWebServer, type WebRoute, type WebServerHandle } from "../src/web/server.js";
-import { createWebSecurity, type WebSecurity } from "../src/web/security.js";
+import { createWebSecurity, tokenEquals, type WebSecurity } from "../src/web/security.js";
 
 interface ResponseValue {
   status: number;
@@ -360,6 +360,61 @@ describe("web request security", () => {
     expect(calls).toEqual(["action"]);
   });
 
+  it("refuses every page method but GET and HEAD, and gates HEAD on the cookie like GET", async () => {
+    const { handle, calls } = await makeServer();
+    const host = `127.0.0.1:${handle.port}`;
+    const validCookie = `codedeck_ui_token_${handle.port}=${handle.security.token}`;
+    const origin = `http://${host}`;
+
+    for (const method of ["PUT", "DELETE", "PATCH", "OPTIONS", "TRACE"]) {
+      for (const cookie of [undefined, validCookie]) {
+        const response = await request(handle, { method, path: "/page", host, cookie, origin });
+        expect(response.status, `${method} ${cookie ? "with" : "without"} cookie`).toBe(405);
+        expect(response.headers.allow).toBe("GET, HEAD");
+        expect(response.body).toBe("method not allowed");
+      }
+    }
+    // A same-origin POST with the cookie passes the action check but is still no page read.
+    const post = await request(handle, { method: "POST", path: "/page", host, cookie: validCookie, origin });
+    expect(post.status).toBe(405);
+    expect(calls).toEqual([]);
+
+    for (const cookie of [undefined, `codedeck_ui_token_${handle.port}=stale`]) {
+      const head = await request(handle, { method: "HEAD", path: "/page", host, cookie });
+      expect(head.status).toBe(403);
+      expect(head.headers["set-cookie"]).toBeUndefined();
+    }
+    expect(calls).toEqual([]);
+
+    const head = await request(handle, { method: "HEAD", path: "/page", host, cookie: validCookie });
+    expect(head.status).toBe(200);
+    expect(head.body).toBe("");
+    expect(calls).toEqual(["page"]);
+  });
+
+  it("sets nosniff and no-referrer on every answer and no-store on API answers only", async () => {
+    const { handle } = await makeServer();
+    const host = `127.0.0.1:${handle.port}`;
+    const cookie = `codedeck_ui_token_${handle.port}=${handle.security.token}`;
+
+    const api = await request(handle, { path: "/action", host, cookie });
+    const apiForbidden = await request(handle, { path: "/action", host });
+    const page = await request(handle, { path: "/page", host, cookie });
+    const pageForbidden = await request(handle, { path: "/page", host });
+    const missing = await request(handle, { path: "/nope", host });
+
+    for (const response of [api, apiForbidden, page, pageForbidden, missing]) {
+      expect(response.headers["x-content-type-options"]).toBe("nosniff");
+      expect(response.headers["referrer-policy"]).toBe("no-referrer");
+    }
+    expect(api.status).toBe(200);
+    expect(api.headers["cache-control"]).toBe("no-store");
+    expect(apiForbidden.headers["cache-control"]).toBe("no-store");
+    expect(page.status).toBe(200);
+    expect(page.headers["cache-control"]).toBeUndefined();
+    expect(page.headers["content-security-policy"]).toBe("frame-ancestors 'none'");
+  });
+
   it("allows current interface addresses, the machine hostname, and its MagicDNS suffix", async () => {
     const networkInterfaces = vi.fn(() => makeInterfaces([
       { address: "100.101.102.103", family: "IPv4" },
@@ -515,5 +570,19 @@ describe("web request security", () => {
     expect(sameOriginPost.status).toBe(200);
     expect(JSON.parse(sameOriginPost.body)).toEqual({ saved: true });
     expect(calls).toEqual(["action", "action"]);
+  });
+});
+
+describe("tokenEquals", () => {
+  it("matches only identical tokens, including on a length mismatch", () => {
+    const token = "a".repeat(64);
+    expect(tokenEquals(token, token)).toBe(true);
+    expect(tokenEquals(token, `${"a".repeat(63)}b`)).toBe(false);
+    expect(tokenEquals(token, token.slice(1))).toBe(false);
+    expect(tokenEquals(token, `${token}a`)).toBe(false);
+    expect(tokenEquals("", token)).toBe(false);
+    expect(tokenEquals("", "")).toBe(true);
+    // Same UTF-16 length, different byte lengths: must not throw.
+    expect(tokenEquals("é", "e")).toBe(false);
   });
 });
