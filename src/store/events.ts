@@ -46,6 +46,16 @@ export class EventStore {
     return rows.map((r) => parseStoredEvent(r.normalized_payload));
   }
 
+  // The last `limit` events of every type, in sequence order. Unlike
+  // listRecent it keeps text deltas and usage ticks, so it suits a log view
+  // that must end at the newest event (and its terminal frame).
+  listTail(sessionId: string, limit: number): AgentEvent[] {
+    const rows = this.db.prepare(
+      `SELECT * FROM events WHERE session_id = ? ORDER BY sequence DESC LIMIT ?`,
+    ).all(sessionId, limit) as unknown as EventRow[];
+    return rows.reverse().map((r) => JSON.parse(r.normalized_payload) as AgentEvent);
+  }
+
   listAll(sessionId: string): AgentEvent[] {
     const rows = this.db.prepare(
       `SELECT * FROM events WHERE session_id = ? ORDER BY sequence ASC`,
