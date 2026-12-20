@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { AgentId } from "./session.js";
-import type { AgentDriver, DriverRegistry, ReasoningEffort } from "./driver.js";
+import { REASONING_EFFORTS } from "./driver.js";
+import type { AgentDriver, AgentInstallation, DriverRegistry, ReasoningEffort } from "./driver.js";
 import { getPaths } from "../config/paths.js";
 
 export interface ModelCost {
@@ -41,6 +42,9 @@ export interface HarnessModels {
 export interface ListModelsOptions {
   refresh?: boolean;
   signal?: AbortSignal;     // Enables cancellation on CLI Ctrl+C or IPC timeout
+  // A detection the caller already ran. Each detect() spawns the harness for
+  // its version, so listModels reuses this one instead of probing again.
+  install?: AgentInstallation;
 }
 
 export const CACHE_TTL_MS = 4 * 60 * 60 * 1000; // 4 hours
@@ -82,7 +86,7 @@ export async function discoverHarnessModels(
   driver: AgentDriver,
   options?: ListModelsOptions,
 ): Promise<HarnessModels> {
-  let install: { installed: boolean; error?: string };
+  let install: AgentInstallation;
   try {
     install = await driver.detect();
   } catch (e) {
@@ -115,7 +119,7 @@ export async function discoverHarnessModels(
   }
 
   try {
-    const providers = await driver.listModels(options);
+    const providers = await driver.listModels({ ...options, install });
     return {
       agent: driver.id,
       available: true,
@@ -218,6 +222,9 @@ export interface BatchModelsResult {
   source: "cache" | "network" | "stale-cache" | "none";
   ageMs: number | null;
   discoveryError?: string;
+  // Harnesses whose discovery failed while others succeeded. Their entry in
+  // `models`, when there is one, comes from the cache and may be out of date.
+  stale?: AgentId[];
   cacheWriteFailed: boolean;
 }
 
@@ -233,24 +240,14 @@ function cacheAge(cachedAt: string | undefined, now: number): CacheAge {
   return { ageMs: age, fresh: age < CACHE_TTL_MS };
 }
 
-function uniqueHarnesses(models: HarnessModels[], agents: readonly AgentId[]): HarnessModels[] {
-  const byAgent = new Map<AgentId, HarnessModels>();
-  for (const model of models) {
-    if (agents.includes(model.agent) && !byAgent.has(model.agent)) byAgent.set(model.agent, model);
-  }
-  return agents.flatMap((agent) => {
-    const model = byAgent.get(agent);
-    return model === undefined ? [] : [model];
-  });
-}
-
 function maxAge(entries: Array<{ age: CacheAge }>): number | null {
   if (entries.length === 0) return null;
   return Math.max(...entries.map((entry) => entry.age.ageMs));
 }
 
-// Covers the slowest driver budget: omp spends up to 10 s on `models refresh`
-// and 12 s on `models --json`. Discovery returns as soon as every harness answers.
+// Per harness. Covers the slowest driver budget: omp spends up to 10 s on
+// `models refresh` and 12 s on `models --json`. Discovery returns as soon as
+// every harness answers.
 export const CATALOG_DISCOVERY_TIMEOUT_MS = 25_000;
 
 async function discoverWithTimeout(
@@ -275,7 +272,7 @@ async function discoverWithTimeout(
 
 /**
  * Batch-only catalog access. It never writes the cache unless discovery was
- * explicitly allowed and returned a complete result for the requested agents.
+ * explicitly allowed, and then only the harnesses that answered are written.
  */
 export async function getBatchModels(
   registry: DriverRegistry,
@@ -322,7 +319,6 @@ export async function getBatchModels(
         };
   }
 
-  const controller = new AbortController();
   const timeoutMs = options.timeoutMs ?? CATALOG_DISCOVERY_TIMEOUT_MS;
   const discover = options.discover ?? ((selected: DriverRegistry, request: BatchDiscoveryRequest) =>
     discoverAllModels(selected, {
@@ -330,64 +326,83 @@ export async function getBatchModels(
       refresh: request.refresh,
       signal: request.signal,
     }));
-  let discovered: HarnessModels[] | undefined;
-  let discoveryError: string | undefined;
-  try {
-    options.onDiscoveryStart?.();
-    discovered = await discoverWithTimeout(
-      registry,
-      { agents: requested, refresh: true, signal: controller.signal, timeoutMs },
-      discover,
-    );
-    const unique = uniqueHarnesses(discovered, requested);
-    const hasMissing = unique.length !== requested.length;
-    const hasFailedCatalog = unique.some((model) => model.available && model.error);
-    if (hasMissing || hasFailedCatalog) {
-      discoveryError = hasMissing
-        ? "model discovery returned an incomplete catalog"
-        : unique.find((model) => model.available && model.error)?.error ?? "model discovery failed";
-    } else {
-      const merged = (disk ?? [])
-        .filter((model) => !requested.includes(model.agent))
-        .concat(unique);
-      let cacheWriteFailed = false;
+  options.onDiscoveryStart?.();
+
+  // One discovery and one timeout per harness, so a harness that fails or
+  // hangs costs only its own entry and the others still reach the cache.
+  const outcomes = await Promise.all(
+    requested.map(async (agent): Promise<{ agent: AgentId; model?: HarnessModels; error?: string }> => {
+      const controller = new AbortController();
       try {
-        const saved = (options.saveCache ?? saveDiskModelsCache)(merged);
-        cacheWriteFailed = saved === false;
-      } catch {
-        cacheWriteFailed = true;
+        const found = await discoverWithTimeout(
+          registry,
+          { agents: [agent], refresh: true, signal: controller.signal, timeoutMs },
+          discover,
+        );
+        const model = found.find((candidate) => candidate.agent === agent);
+        if (model === undefined) return { agent, error: "model discovery returned an incomplete catalog" };
+        if (model.available && model.error) return { agent, error: model.error };
+        return { agent, model };
+      } catch (error) {
+        return { agent, error: error instanceof Error ? error.message : String(error) };
+      } finally {
+        controller.abort();
       }
-      return {
-        models: unique,
-        status: "fresh",
-        source: "network",
-        ageMs: 0,
-        cacheWriteFailed,
-      };
+    }),
+  );
+
+  const discovered = outcomes.flatMap((outcome) => (outcome.model === undefined ? [] : [outcome.model]));
+  const failed = outcomes.filter((outcome) => outcome.model === undefined);
+  const discoveryError = failed.length === 0
+    ? undefined
+    : failed.length === requested.length && new Set(failed.map((outcome) => outcome.error)).size === 1
+      ? failed[0]!.error
+      : failed.map((outcome) => `${outcome.agent}: ${outcome.error}`).join("; ");
+
+  let cacheWriteFailed = false;
+  if (discovered.length > 0) {
+    const refreshed = new Set(discovered.map((model) => model.agent));
+    const merged = (disk ?? []).filter((model) => !refreshed.has(model.agent)).concat(discovered);
+    try {
+      cacheWriteFailed = (options.saveCache ?? saveDiskModelsCache)(merged) === false;
+    } catch {
+      cacheWriteFailed = true;
     }
-  } catch (error) {
-    controller.abort();
-    discoveryError = error instanceof Error ? error.message : String(error);
   }
 
-  controller.abort();
-  const fallback = cached.filter((entry) => !refresh || !entry.age.fresh);
-  if (fallback.length === requested.length) {
+  if (failed.length === 0) {
+    return { models: discovered, status: "fresh", source: "network", ageMs: 0, cacheWriteFailed };
+  }
+
+  // A harness whose discovery failed keeps its cached entry. After an explicit
+  // refresh an entry still inside the TTL is dropped rather than passed off as
+  // the answer to that refresh.
+  const fallback = cached.filter(
+    (entry) => failed.some((outcome) => outcome.agent === entry.model.agent) && (!refresh || !entry.age.fresh),
+  );
+
+  if (discovered.length > 0) {
+    const byAgent = new Map<AgentId, HarnessModels>(
+      [...discovered, ...fallback.map((entry) => entry.model)].map((model) => [model.agent, model]),
+    );
     return {
-      models: fallback.map((entry) => entry.model),
-      status: "offline",
-      source: "stale-cache",
-      ageMs: maxAge(fallback),
-      ...(discoveryError === undefined ? {} : { discoveryError }),
-      cacheWriteFailed: false,
+      models: requested.flatMap((agent) => byAgent.get(agent) ?? []),
+      status: "fresh",
+      source: "network",
+      ageMs: 0,
+      stale: failed.map((outcome) => outcome.agent),
+      discoveryError,
+      cacheWriteFailed,
     };
   }
+
+  const complete = fallback.length === requested.length;
   return {
     models: fallback.map((entry) => entry.model),
-    status: "unavailable",
-    source: "none",
-    ageMs: null,
-    ...(discoveryError === undefined ? {} : { discoveryError }),
+    status: complete ? "offline" : "unavailable",
+    source: complete ? "stale-cache" : "none",
+    ageMs: complete ? maxAge(fallback) : null,
+    discoveryError,
     cacheWriteFailed: false,
   };
 }
@@ -427,6 +442,92 @@ export function levenshtein(a: string, b: string): number {
  */
 export function flattenModels(harness: HarnessModels): ModelInfo[] {
   return harness.providers.flatMap((provider) => provider.models);
+}
+
+/**
+ * A model id that ends in an effort level: antigravity lists one row per level
+ * (`gemini-4-neon-medium`) for a base id it accepts with `--effort`. The
+ * catalog parser, the resolver and the antigravity args builder all split on
+ * this one pattern so they cannot disagree.
+ */
+export const EFFORT_SUFFIX = /-(low|medium|high|xhigh|max)$/;
+
+/**
+ * Fit a requested level to the levels a model lists: the highest listed level
+ * at or below the request, or the lowest listed level when none is lower.
+ * `levels` must be non-empty.
+ */
+export function clampEffort(
+  levels: readonly (ReasoningEffort | string)[],
+  requested: ReasoningEffort,
+): ReasoningEffort {
+  const rank = (level: string) => (REASONING_EFFORTS as readonly string[]).indexOf(level);
+  const known = levels.filter((level) => rank(level) >= 0).sort((a, b) => rank(a) - rank(b)) as ReasoningEffort[];
+  if (known.length === 0) return requested;
+  const atOrBelow = known.filter((level) => rank(level) <= rank(requested));
+  return atOrBelow.length > 0 ? atOrBelow[atOrBelow.length - 1] : known[0];
+}
+
+/** The catalog entry a harness lists for `model`, matched by id or alias. */
+export function findCatalogModel(
+  catalog: readonly HarnessModels[] | null | undefined,
+  harness: AgentId,
+  model: string,
+): ModelInfo | undefined {
+  const entry = catalog?.find((item) => item.agent === harness);
+  if (!entry) return undefined;
+  return flattenModels(entry).find((candidate) => candidate.id === model || candidate.aliases?.includes(model));
+}
+
+export interface ModelEffortResolution {
+  /** The base id when `model` was an effort alias, otherwise `model` as given. */
+  model: string;
+  /** Undefined: the harness gets no effort. */
+  effort?: ReasoningEffort;
+  /** One line for stderr when the effort was changed or dropped. */
+  warning?: string;
+}
+
+/**
+ * Fit a (model, effort) pair to what the catalog says the model takes, before a
+ * session exists, so the session row stores the level that is applied.
+ * `reasoningEfforts: []` means the model takes no effort; an absent field means
+ * the catalog does not say, and the effort passes as given.
+ */
+export function resolveModelEffort(
+  entry: ModelInfo | undefined,
+  model: string,
+  effort: ReasoningEffort | undefined,
+): ModelEffortResolution {
+  const pass = (m: string, e: ReasoningEffort | undefined): ModelEffortResolution =>
+    e === undefined ? { model: m } : { model: m, effort: e };
+  if (!entry) return pass(model, effort);
+
+  let resolvedModel = model;
+  let resolvedEffort = effort;
+  const suffix = model.match(EFFORT_SUFFIX);
+  if (suffix && model !== entry.id && entry.aliases?.includes(model) && model.slice(0, suffix.index) === entry.id) {
+    resolvedModel = entry.id;
+    resolvedEffort ??= suffix[1] as ReasoningEffort;
+  }
+
+  const levels = entry.reasoningEfforts;
+  if (levels === undefined || resolvedEffort === undefined) return pass(resolvedModel, resolvedEffort);
+  if (levels.length === 0) {
+    return {
+      model: resolvedModel,
+      ...(effort === undefined
+        ? {}
+        : { warning: `Warning: model "${resolvedModel}" takes no effort; ignoring effort "${effort}".` }),
+    };
+  }
+  const applied = clampEffort(levels, resolvedEffort);
+  if (applied === resolvedEffort) return pass(resolvedModel, applied);
+  return {
+    model: resolvedModel,
+    effort: applied,
+    warning: `Warning: model "${resolvedModel}" has no "${resolvedEffort}" effort (levels: ${levels.join(", ")}); using "${applied}".`,
+  };
 }
 
 /** Every string a user could reasonably type to mean one of these models. */

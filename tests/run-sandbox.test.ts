@@ -227,7 +227,7 @@ describe("codedeck run effort resolution", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it("drops effort for opencode with a warning instead of persisting a lie", async () => {
+  it("EFF-11: forwards a bound opencode effort instead of dropping it", async () => {
     writeConfig({
       defaultAgent: "opencode",
       agents: { reviewer: { harness: "opencode", model: "prov/m", effort: "max" } },
@@ -235,7 +235,7 @@ describe("codedeck run effort resolution", () => {
 
     const params = await createdRaw(["do the thing", "--agent", "opencode", "--role", "reviewer"]);
 
-    expect(params.effort).toBeUndefined();
-    expect(errors.join("\n")).toContain('effort "max" has no effect on opencode');
+    expect(params.effort).toBe("max");
+    expect(errors.join("\n")).not.toContain("has no effect on opencode");
   });
 });
