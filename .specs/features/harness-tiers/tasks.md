@@ -211,10 +211,10 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] `turn.completed` com erro/status `failed` e `turn.failed`/`thread.failed` emitem `session.failed` com `failure` estruturado
-- [ ] Fixture `tests/fixtures/codex/error-turn-failed.jsonl` produz um evento `error` não terminal e um único `session.failed` com `failure.code === "USAGE_LIMIT"` e `blame === "infra"`
-- [ ] Casos adicionados em `tests/codex-parser-errors.test.ts`
-- [ ] Gate passa: `npx vitest run tests/codex-parser-errors.test.ts && npx tsc --noEmit -p .`
+- [x] `turn.completed` com erro/status `failed` e `turn.failed`/`thread.failed` emitem `session.failed` com `failure` estruturado
+- [x] Fixture `tests/fixtures/codex/error-turn-failed.jsonl` produz um evento `error` não terminal e um único `session.failed` com `failure.code === "USAGE_LIMIT"` e `blame === "infra"`
+- [x] Casos adicionados em `tests/codex-parser-errors.test.ts`
+- [x] Gate passa: `npx vitest run tests/codex-parser-errors.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: unit
 **Gate**: full

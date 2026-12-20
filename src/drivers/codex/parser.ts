@@ -1,4 +1,5 @@
 import type { AgentEvent } from "../../core/events.js";
+import { classifyFailure } from "../../core/errors.js";
 
 function errorText(value: unknown): string {
   if (typeof value === "string") return value;
@@ -144,19 +145,23 @@ export function parseCodexLine(line: string, sessionId: string): AgentEvent[] {
       } as AgentEvent);
     }
     if (obj.error) {
+      const error = typeof obj.error === "string" ? obj.error : JSON.stringify(obj.error);
       events.push({
         type: "session.failed",
         sessionId,
         timestamp: ts,
-        error: typeof obj.error === "string" ? obj.error : JSON.stringify(obj.error),
+        error,
+        failure: classifyFailure(error, undefined, undefined, { now: new Date(ts) }),
         raw,
       } as AgentEvent);
     } else if (obj.status === "failed") {
+      const error = obj.error || "Codex turn failed";
       events.push({
         type: "session.failed",
         sessionId,
         timestamp: ts,
-        error: obj.error || "Codex turn failed",
+        error,
+        failure: classifyFailure(error, undefined, undefined, { now: new Date(ts) }),
         raw,
       } as AgentEvent);
     }
@@ -183,11 +188,13 @@ export function parseCodexLine(line: string, sessionId: string): AgentEvent[] {
   }
 
   if (obj.type === "turn.failed" || obj.type === "thread.failed") {
+    const error = errorText(obj.error || obj.message || obj);
     events.push({
       type: "session.failed",
       sessionId,
       timestamp: ts,
-      error: errorText(obj.error || obj.message || obj),
+      error,
+      failure: classifyFailure(error, undefined, undefined, { now: new Date(ts) }),
       raw,
     } as AgentEvent);
     return events;
