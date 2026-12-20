@@ -244,7 +244,7 @@ CodeDeck records sessions, but nothing above a session. The unit a human cares a
 | BOARD-02 | P1: Cards per project | Design | Implementing |
 | BOARD-03 | P1: Cards per project | Design | Implementing |
 | BOARD-04 | P1: Cards per project | Design | Implementing |
-| BOARD-05 | P1: Cards per project | Design | In Tasks |
+| BOARD-05 | P1: Cards per project | Design | Implementing |
 | BOARD-06 | P1: Cards per project | Design | Implementing |
 | BOARD-07 | P1: Cards per project | Design | Implementing |
 | BOARD-08 | P1: Cards per project | Design | Implementing |
@@ -264,10 +264,10 @@ CodeDeck records sessions, but nothing above a session. The unit a human cares a
 | BOARD-23 | P1: Spec on the card | Design | In Tasks |
 | BOARD-45 | P1: Spec on the card | Design | In Tasks |
 | BOARD-47 | P1: Spec on the card | Design | In Tasks |
-| BOARD-48 | P1: Spec on the card | Design | In Tasks |
+| BOARD-48 | P1: Spec on the card | Design | Implementing |
 | BOARD-14 | P1: Audit log | Design | Implementing |
 | BOARD-15 | P1: Audit log | Design | Implementing |
-| BOARD-16 | P1: Audit log | Design | In Tasks |
+| BOARD-16 | P1: Audit log | Design | Implementing |
 | BOARD-17 | P1: Audit log | Design | Implementing |
 | BOARD-24 | P1: Audit log | Design | In Tasks |
 | BOARD-30 | P1: Audit log | Design | Implementing |

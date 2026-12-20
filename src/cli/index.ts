@@ -7,6 +7,7 @@ import path from "node:path";
 import { registerRunCommand } from "./commands/run.js";
 import { registerPsCommand } from "./commands/ps.js";
 import { registerClaimsCommand } from "./commands/claims.js";
+import { registerBoardCommand } from "./commands/board.js";
 import { registerShowCommand } from "./commands/show.js";
 import { registerRenameCommand } from "./commands/rename.js";
 import { registerLogsCommand } from "./commands/logs.js";
@@ -83,6 +84,7 @@ Docs: https://github.com/4ndreello/codedeck
   registerRunCommand(program);
   registerPsCommand(program);
   registerClaimsCommand(program);
+  registerBoardCommand(program);
   registerShowCommand(program);
   registerRenameCommand(program);
   registerLogsCommand(program);

@@ -298,12 +298,12 @@ T23 → T24 → T25 → T26
 
 **Done when**:
 
-- [ ] With `--json` a success prints one object and a failure prints `{ "error": { "code", "message" } }` on stderr with a non-zero exit; without it the failure line contains the code
-- [ ] The author is the first non-empty of `--session`, `CODEDECK_SESSION_ID`, `human`
-- [ ] A daemon that cannot be started yields `DAEMON_UNAVAILABLE`
-- [ ] `show` prints revision `0` for a card with no spec
-- [ ] Tests live in `tests/board-cli.test.ts` and assert the outcomes the spec states for the requirements above
-- [ ] Gate check passes: `npx vitest run tests/board-`
+- [x] With `--json` a success prints one object and a failure prints `{ "error": { "code", "message" } }` on stderr with a non-zero exit; without it the failure line contains the code
+- [x] The author is the first non-empty of `--session`, `CODEDECK_SESSION_ID`, `human`
+- [x] A daemon that cannot be started yields `DAEMON_UNAVAILABLE`
+- [x] `show` prints revision `0` for a card with no spec
+- [x] Tests live in `tests/board-cli.test.ts` and assert the outcomes the spec states for the requirements above
+- [x] Gate check passes: `npx vitest run tests/board-`
 
 **Tests**: integration
 **Gate**: full
