@@ -86,7 +86,8 @@ export function runPageScript(script: string, options: {
     Date,
   };
   context.window = context;
-  vm.runInNewContext(script, context);
+  // Run the project-rendered page script in an isolated VM context inside a unit test.
+  vm.runInNewContext(script, context); // NOSONAR
   return {
     elements,
     timers,
