@@ -32,17 +32,24 @@ export function errorMessage(e: unknown): string {
 // failed" (fix the code) from "setup/infra broke" (fix the environment) —
 // the distinction a human draws in seconds from a screenshot, serialized.
 
-export type FailureBlame = "harness" | "task" | "infra";
+// Part of event schema v1 (core/events.ts EVENT_SCHEMA_VERSION): adding a
+// code keeps v1; removing or renaming one, or changing a blame, does not.
+export const FAILURE_BLAMES = ["harness", "task", "infra"] as const;
 
-export type FailureCode =
-  | "HARNESS_CRASH" // harness process died (EPIPE, unhandled rejection, fatal signal)
-  | "TASK_ERROR" // the agent's work failed; retrying unchanged is unlikely to help
-  | "SPAWN_FAILED" // could not start the harness binary
-  | "TIMEOUT"
-  | "SHUTDOWN" // daemon shut down gracefully; session left interrupted
-  | "STORE_BUSY" // the daemon's SQLite store was locked; the harness may still run
-  | "USAGE_LIMIT" // the harness account hit its usage or quota limit
-  | "UNKNOWN";
+export type FailureBlame = (typeof FAILURE_BLAMES)[number];
+
+export const FAILURE_CODES = [
+  "HARNESS_CRASH", // harness process died (EPIPE, unhandled rejection, fatal signal)
+  "TASK_ERROR", // the agent's work failed; retrying unchanged is unlikely to help
+  "SPAWN_FAILED", // could not start the harness binary
+  "TIMEOUT",
+  "SHUTDOWN", // daemon shut down gracefully; session left interrupted
+  "STORE_BUSY", // the daemon's SQLite store was locked; the harness may still run
+  "USAGE_LIMIT", // the harness account hit its usage or quota limit
+  "UNKNOWN",
+] as const;
+
+export type FailureCode = (typeof FAILURE_CODES)[number];
 
 export interface FailureInfo {
   code: FailureCode;
@@ -158,22 +165,29 @@ export function classifyFailure(
   return { code: "UNKNOWN", blame: "harness", retryable: true, detail };
 }
 
-// CLI exit codes for `codedeck run` (non-detach), documented in README:
-// 0 completed/stopped · 1 task failed · 2 harness crashed (retryable) · 3 infra
+// CLI exit codes for `codedeck run` (non-detach) and `codedeck wait`,
+// documented in README and frozen with event schema v1.
+export const EXIT_CODES = {
+  ok: 0, // completed, stopped, or interrupted without an infra failure
+  task: 1, // the agent's work failed; retrying unchanged won't help
+  harness: 2, // the harness crashed; retryable
+  infra: 3, // usage limit with no tier left, daemon, worktree, spawn, shutdown
+} as const;
+
 export function exitCodeForOutcome(outcome: {
   status?: string | null;
   failure?: FailureInfo | null;
 }): number {
   const status = outcome.status || "";
   if (status === "interrupted") {
-    if (outcome.failure?.blame === "infra") return 3;
-    return 0;
+    if (outcome.failure?.blame === "infra") return EXIT_CODES.infra;
+    return EXIT_CODES.ok;
   }
   if (status === "failed" || status === "orphaned") {
     const blame = outcome.failure?.blame;
-    if (blame === "harness") return 2;
-    if (blame === "infra") return 3;
-    return 1;
+    if (blame === "harness") return EXIT_CODES.harness;
+    if (blame === "infra") return EXIT_CODES.infra;
+    return EXIT_CODES.task;
   }
-  return 0;
+  return EXIT_CODES.ok;
 }

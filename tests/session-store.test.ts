@@ -62,7 +62,7 @@ describe("SessionStore restart metadata", () => {
     const nextTierEvent: AgentEvent = { ...event, sourceKey: "t1:log:42:0", content: "next tier" };
     expect(events.append(session.id, nextTierEvent)).toBe(2);
     expect(events.append(session.id, nextTierEvent)).toBe(0);
-    expect(events.listAll(session.id)).toEqual([event, nextTierEvent]);
+    expect(events.listAll(session.id)).toEqual([event, nextTierEvent].map((e) => ({ ...e, schemaVersion: 1 })));
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
