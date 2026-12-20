@@ -1,11 +1,77 @@
+import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 import { SHELL_CSS, SHELL_SCRIPT, renderShell } from "../src/web/shell.js";
-import { jsonResponse, runPageScript } from "./helpers/page-script.js";
+import { FakeElement, jsonResponse, runPageScript, type FakeFetch } from "./helpers/page-script.js";
 
 const SELECTORS = ['[data-count="needsYou"]', '[data-count="runningRuns"]', "[data-daemon]"];
 
 function sidebar(html: string): string {
   return html.slice(html.indexOf("<aside"), html.indexOf("</aside>"));
+}
+
+class QuotaElement extends FakeElement {
+  declare children: QuotaElement[];
+  parent?: QuotaElement;
+  style = { left: "", top: "" };
+  rect = { left: 20, right: 48, top: 720, bottom: 748 };
+  offsetWidth = 320;
+  offsetHeight = 150;
+
+  getBoundingClientRect() { return this.rect; }
+  insertBefore(child: QuotaElement, next: QuotaElement | null) {
+    child.remove();
+    this.children.splice(next ? this.children.indexOf(next) : this.children.length, 0, child);
+    child.parent = this;
+  }
+  remove() {
+    if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1);
+    this.parent = undefined;
+  }
+  contains(target: unknown): boolean {
+    return target === this || this.children.some((child) => child.contains(target));
+  }
+  fire(type: string, event: unknown = { target: this }) {
+    for (const listener of this.listeners.get(type) ?? []) listener(event);
+  }
+}
+
+function runQuotaScript(fetch: FakeFetch) {
+  const quota = new QuotaElement();
+  const pop = new QuotaElement();
+  pop.hidden = true;
+  const side = new QuotaElement();
+  side.rect.right = 224;
+  const elements = new Map([["[data-quota]", quota], ["#quota-popover", pop], [".sidebar", side]]);
+  const doc = Object.assign(new QuotaElement(), {
+    querySelector: (selector: string) => elements.get(selector) ?? null,
+    createElement: (tag: string) => new QuotaElement(tag),
+    documentElement: { clientWidth: 1200, clientHeight: 800 },
+    activeElement: null as QuotaElement | null,
+  });
+  const win = new QuotaElement();
+  let refresh!: () => void;
+  let nextTimer = 0;
+  const timeouts = new Map<number, { fn: () => void; ms: number }>();
+  vm.runInNewContext(SHELL_SCRIPT, {
+    document: doc, window: win, fetch, Date,
+    setInterval: (fn: () => void) => { refresh = fn; },
+    setTimeout: (fn: () => void, ms: number) => {
+      timeouts.set(++nextTimer, { fn, ms });
+      return nextTimer;
+    },
+    clearTimeout: (id: number) => timeouts.delete(id),
+  });
+  return {
+    quota, pop, side, doc, win, timeouts,
+    refresh: () => refresh(),
+    settle: async () => { await new Promise((resolve) => setImmediate(resolve)); },
+    flushTimeouts() {
+      for (const [id, timer] of timeouts) {
+        timeouts.delete(id);
+        timer.fn();
+      }
+    },
+  };
 }
 
 describe("sidebar script", () => {
@@ -52,6 +118,13 @@ describe("renderShell", () => {
     expect(daemon).toBeGreaterThan(quota);
     expect(html).toContain('id="hi-claude"');
     expect(html).toContain('id="hi-codex"');
+  });
+
+  it("mounts a hidden fixed quota card outside the shell columns", () => {
+    const html = renderShell({ active: "/", title: "Now", detail: "" });
+    expect(html).toContain('</main></div>\n<div id="quota-popover" class="quota-pop" role="region" aria-labelledby="quota-title" hidden></div>');
+    expect(sidebar(html)).not.toContain('id="quota-popover"');
+    expect(SHELL_CSS).toMatch(/\.quota-pop \{ position: fixed;/);
   });
 
   it("renders the list column only when a list is given", () => {
@@ -107,79 +180,84 @@ describe("shell script", () => {
     const now = Date.now();
     const fiveResets = Math.floor((now + ((4 * 3600 + 12 * 60 + 5) * 1000)) / 1000);
     const weekResets = Math.floor((now + ((3 * 86400 + 13 * 3600 + 5) * 1000)) / 1000);
-    const page = runPageScript(SHELL_SCRIPT, {
-      selectors: [...SELECTORS, "[data-quota]"],
-      fetch: async () => jsonResponse({
-        needsYou: 0,
-        runningRuns: 0,
-        harnesses: { detected: 2, total: 6 },
-        quota: [
-          {
-            harness: "codex",
-            windows: {
-              fiveHour: { usedPercent: 67, resetsAt: fiveResets },
-              weekly: { usedPercent: 26, resetsAt: weekResets },
-            },
-            capturedAt: new Date(now - 120_000).toISOString(),
+    const page = runQuotaScript(async () => jsonResponse({
+      needsYou: 0,
+      runningRuns: 0,
+      harnesses: { detected: 2, total: 6 },
+      quota: [
+        {
+          harness: "codex",
+          windows: {
+            fiveHour: { usedPercent: 67, resetsAt: fiveResets },
+            weekly: { usedPercent: 26, resetsAt: weekResets },
           },
-          {
-            harness: "claude",
-            windows: { fiveHour: { usedPercent: 95, resetsAt: fiveResets } },
-            capturedAt: new Date(now - 5_000).toISOString(),
+          capturedAt: new Date(now - 120_000).toISOString(),
+        },
+        {
+          harness: "claude",
+          windows: {
+            fiveHour: { usedPercent: 95, resetsAt: fiveResets },
+            weekly: { usedPercent: 80, resetsAt: weekResets },
           },
-          {
-            harness: "opencode",
-            windows: {},
-            cooldown: {
-              until: new Date(now + ((1 * 3600 + 12 * 60 + 5) * 1000)).toISOString(),
-              reason: "USAGE_LIMIT",
-            },
+          capturedAt: new Date(now - 5_000).toISOString(),
+        },
+        {
+          harness: "opencode",
+          windows: {},
+          cooldown: {
+            until: new Date(now + ((1 * 3600 + 12 * 60 + 5) * 1000)).toISOString(),
+            reason: "USAGE_LIMIT",
           },
-          {
-            harness: "grok",
-            windows: { fiveHour: { usedPercent: 90, resetsAt: Math.floor((now - 60_000) / 1000) } },
-            capturedAt: new Date(now - 5_000).toISOString(),
-          },
-        ],
-      }),
-    });
+        },
+        {
+          harness: "grok",
+          windows: { fiveHour: { usedPercent: 90, resetsAt: Math.floor((now - 60_000) / 1000) } },
+          capturedAt: new Date(now - 5_000).toISOString(),
+        },
+      ],
+    }));
     await page.settle();
-    const html = page.elements.get("[data-quota]")!.innerHTML;
+    const [codex, claude, opencode, grok] = page.quota.children;
+    expect(codex.getAttribute("data-harness")).toBe("codex");
+    expect(codex.className).toBe("quota-icon tone-green");
+    expect(codex.innerHTML).toContain('stroke-dasharray="33 100"');
+    expect(codex.innerHTML).toContain('href="#hi-codex"');
+    codex.click();
+    expect(page.pop.innerHTML).toContain('<strong id="quota-title">Codex</strong>');
+    expect(page.pop.innerHTML).toContain(
+      '<div class="quota-row"><span class="quota-label">5-hour</span>'
+      + '<div class="quota-bar"><i class="tone-green" style="width:33%"></i></div>'
+      + '<span class="quota-left tone-green">33% left</span><div class="quota-reset">4h 12m</div></div>',
+    );
+    expect(page.pop.innerHTML).toContain("Weekly");
+    expect(page.pop.innerHTML).toContain("74% left");
+    expect(page.pop.innerHTML).toContain("3d 13h");
+    expect(page.pop.innerHTML).toContain("updated 2m ago");
 
-    expect(html).toContain('data-harness="codex"');
-    expect(html).toContain('class="quota-icon tone-green"');
-    expect(html).toContain('stroke-dasharray="33 100"');
-    expect(html).toContain("5-hour");
-    expect(html).toContain("Weekly");
-    expect(html).toContain("33% left");
-    expect(html).toContain("74% left");
-    expect(html).toContain("4h 12m");
-    expect(html).toContain("3d 13h");
-    expect(html).toContain("updated 2m ago");
-    expect(html).toContain('href="#hi-codex"');
+    expect(claude.getAttribute("data-harness")).toBe("claude");
+    expect(claude.className).toBe("quota-icon tone-red");
+    claude.click();
+    expect(page.pop.innerHTML).toContain('class="quota-left tone-red">5% left');
+    expect(page.pop.innerHTML).toContain('class="quota-left tone-amber">20% left');
 
-    expect(html).toContain('data-harness="claude"');
-    expect(html).toContain('class="quota-icon tone-red"');
-    expect(html).toContain("5% left");
+    expect(opencode.getAttribute("data-harness")).toBe("opencode");
+    expect(opencode.getAttribute("aria-label")).toBe("OpenCode quota, usage limit");
+    expect(opencode.className).toBe("quota-icon tone-red");
+    opencode.click();
+    expect(page.pop.innerHTML).toContain("Usage limit");
+    expect(page.pop.innerHTML).toContain("back in 1h 12m");
+    expect(page.pop.innerHTML).toContain("USAGE_LIMIT");
 
-    expect(html).toContain('data-harness="opencode"');
-    expect(html).toContain("Usage limit");
-    expect(html).toContain("back in 1h 12m");
-    expect(html).toContain("USAGE_LIMIT");
-    expect(html).toContain('aria-label="OpenCode quota, usage limit"');
-    expect(html).not.toContain("OpenCode quota, 100% left");
-
-    expect(html).toContain('data-harness="grok"');
-    expect(html).toContain("100% left");
+    expect(grok.getAttribute("data-harness")).toBe("grok");
+    grok.click();
+    expect(page.pop.innerHTML).toContain("100% left");
   });
 
   it("renders no quota markup when the list is empty", async () => {
-    const page = runPageScript(SHELL_SCRIPT, {
-      selectors: [...SELECTORS, "[data-quota]"],
-      fetch: async () => jsonResponse({ needsYou: 0, runningRuns: 0, harnesses: { detected: 2, total: 6 }, quota: [] }),
-    });
+    const page = runQuotaScript(async () => jsonResponse({ needsYou: 0, runningRuns: 0, harnesses: { detected: 2, total: 6 }, quota: [] }));
     await page.settle();
-    expect(page.elements.get("[data-quota]")!.innerHTML).toBe("");
+    expect(page.quota.children).toEqual([]);
+    expect(page.pop.hidden).toBe(true);
   });
 
   it("keeps a clicked popover open across the 10 s refresh and ignores popover clicks", async () => {
@@ -189,39 +267,72 @@ describe("shell script", () => {
       windows: { fiveHour: { usedPercent: 67, resetsAt: Math.floor((now + 3_600_000) / 1000) } },
       capturedAt: new Date(now).toISOString(),
     }];
-    const page = runPageScript(SHELL_SCRIPT, {
-      selectors: [...SELECTORS, "[data-quota]"],
-      fetch: async () => jsonResponse({ needsYou: 0, runningRuns: 0, harnesses: { detected: 1, total: 6 }, quota }),
-    });
+    const page = runQuotaScript(async () => jsonResponse({ needsYou: 0, runningRuns: 0, harnesses: { detected: 1, total: 6 }, quota }));
     await page.settle();
-    const quotaEl = page.elements.get("[data-quota]")!;
-    expect(quotaEl.innerHTML).toContain('data-open="false"');
-    const item = {
-      open: "false",
-      getAttribute(name: string) {
-        if (name === "data-quota-item") return "";
-        if (name === "data-harness") return "codex";
-        if (name === "data-open") return this.open;
-        return null;
-      },
-      setAttribute(name: string, value: string) {
-        if (name === "data-open") this.open = value;
-      },
-    };
-    const trigger = {
-      className: "quota-icon",
-      getAttribute: () => null,
-      parentNode: item,
-    };
-    const click = quotaEl.listeners.get("click")![0]!;
-    // A click inside the popover is not a trigger.
-    click({ target: { className: "quota-pop", getAttribute: () => null, parentNode: item } });
-    expect(item.open).toBe("false");
-    click({ target: trigger });
-    expect(item.open).toBe("true");
-    page.timers[0]!.fn();
+    const trigger = page.quota.children[0];
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    trigger.click();
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(page.pop.hidden).toBe(false);
+    page.doc.fire("click", { target: page.pop });
+    expect(page.pop.hidden).toBe(false);
+    quota[0].windows.fiveHour.usedPercent = 80;
+    page.refresh();
     await page.settle();
-    expect(quotaEl.innerHTML).toContain('data-harness="codex" data-open="true"');
+    expect(page.quota.children[0]).toBe(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(trigger.className).toBe("quota-icon tone-amber");
+    expect(page.pop.hidden).toBe(false);
+    expect(page.pop.innerHTML).toContain("20% left");
+    quota.length = 0;
+    page.refresh();
+    await page.settle();
+    expect(page.quota.children).toEqual([]);
+    expect(page.pop.hidden).toBe(true);
+  });
+
+  it("opens on delayed hover and focus, supports dismissal, and positions outside the sidebar", async () => {
+    const quota = [{ harness: "codex", windows: { fiveHour: { usedPercent: 67, resetsAt: Math.floor(Date.now() / 1000) + 3600 } } }];
+    const page = runQuotaScript(async () => jsonResponse({ harnesses: { detected: 1, total: 6 }, quota }));
+    await page.settle();
+    const trigger = page.quota.children[0];
+    trigger.fire("pointerenter");
+    expect(page.pop.hidden).toBe(true);
+    expect([...page.timeouts.values()].map((timer) => timer.ms)).toEqual([140]);
+    trigger.fire("pointerleave");
+    page.flushTimeouts();
+    expect(page.pop.hidden).toBe(true);
+    trigger.fire("pointerenter");
+    page.flushTimeouts();
+    expect(page.pop.hidden).toBe(false);
+    expect(page.pop.style).toEqual({ left: "234px", top: "598px" });
+    trigger.fire("pointerleave");
+    page.pop.fire("pointerenter");
+    page.flushTimeouts();
+    expect(page.pop.hidden).toBe(false);
+    page.pop.fire("pointerleave");
+    page.flushTimeouts();
+    expect(page.pop.hidden).toBe(true);
+    page.doc.activeElement = trigger;
+    trigger.fire("focus");
+    expect(page.pop.hidden).toBe(false);
+    expect(trigger.getAttribute("aria-controls")).toBe("quota-popover");
+    trigger.rect = { left: 20, right: 48, top: 672, bottom: 700 };
+    page.doc.fire("scroll");
+    expect(page.pop.style.top).toBe("550px");
+    page.doc.documentElement.clientWidth = 350;
+    page.doc.documentElement.clientHeight = 640;
+    page.side.rect.right = 350;
+    trigger.rect = { left: 50, right: 78, top: 672, bottom: 700 };
+    page.win.fire("resize");
+    expect(page.pop.style).toEqual({ left: "22px", top: "482px" });
+    page.doc.fire("keydown", { key: "Escape" });
+    expect(page.pop.hidden).toBe(true);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    trigger.click();
+    expect(page.pop.hidden).toBe(false);
+    page.doc.fire("click", { target: page.side });
+    expect(page.pop.hidden).toBe(true);
   });
 
   it("refreshes every 10 s", async () => {
