@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { Worker } from "node:worker_threads";
 import { describe, expect, it } from "vitest";
 import { BoardStore } from "../src/store/board.js";
 import { Database } from "../src/store/database.js";
@@ -83,6 +84,71 @@ describe("BoardStore spec revisions", () => {
     }
   });
 
+  it("waits for an overlapping writer and lands as the next revision", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "board-store-spec-"));
+    const dbPath = path.join(dir, "shared.db");
+    const setup = new Database(dbPath);
+    let cardId: number;
+    try {
+      const store = new BoardStore(setup.getHandle());
+      const card = store.add({ project: "/repo", title: "Login flow", author: "human" });
+      store.writeSpec(card.id, "First", "session-a");
+      cardId = card.id;
+    } finally {
+      setup.close();
+    }
+
+    // The first writer holds BEGIN IMMEDIATE while its revision 2 is
+    // uncommitted; the second writer's writeSpec starts against the same file.
+    const holder = new Worker(`
+      const { parentPort, workerData } = require("node:worker_threads");
+      const { DatabaseSync } = require("node:sqlite");
+      const db = new DatabaseSync(workerData.dbPath);
+      db.exec("PRAGMA busy_timeout = 5000");
+      const now = new Date().toISOString();
+      db.exec("BEGIN IMMEDIATE");
+      db.prepare("INSERT INTO card_revisions (card_id, revision, body, author, created_at) VALUES (?, 2, ?, ?, ?)")
+        .run(workerData.cardId, "Written by the holder", "session-a", now);
+      db.prepare("UPDATE cards SET revision = 2, updated_at = ? WHERE id = ?")
+        .run(now, workerData.cardId);
+      parentPort.postMessage("locked");
+      setTimeout(() => {
+        db.exec("COMMIT");
+        db.close();
+        parentPort.postMessage("committed");
+      }, 250);
+    `, { eval: true, workerData: { dbPath, cardId } });
+
+    const second = new Database(dbPath);
+    try {
+      const secondStore = new BoardStore(second.getHandle());
+      await new Promise<void>((resolve, reject) => {
+        holder.once("message", (message) => {
+          if (message === "locked") resolve();
+          else reject(new Error(`unexpected holder message ${String(message)}`));
+        });
+        holder.once("error", reject);
+      });
+
+      const written = secondStore.writeSpec(cardId, "Written by the contender", "session-b");
+
+      expect(written).toMatchObject({ revision: 3, changed: true });
+      await new Promise<void>((resolve, reject) => {
+        holder.once("exit", (code) => code === 0 ? resolve() : reject(new Error(`holder exited ${code}`)));
+        holder.once("error", reject);
+      });
+      expect(secondStore.revisions(cardId).map((revision) => revision.revision)).toEqual([1, 2, 3]);
+      expect(secondStore.revision(cardId, 1)?.body).toBe("First");
+      expect(secondStore.revision(cardId, 2)?.body).toBe("Written by the holder");
+      expect(secondStore.revision(cardId, 3)?.body).toBe("Written by the contender");
+      expect(secondStore.revision(cardId)?.revision).toBe(3);
+    } finally {
+      await holder.terminate().catch(() => {});
+      second.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("throws REVISION_NOT_FOUND for a revision number the card does not have", () => {
     withStore((store) => {
       const card = store.add({ project: "/repo", title: "Login flow", author: "human" });
@@ -142,6 +208,20 @@ describe("BoardStore spec revisions", () => {
       const log = store.log(card.id);
       expect(log.map((event) => event.type)).toEqual(["created", "spec_revised"]);
       expect(log[1]).toMatchObject({ author: "session-a", data: { revision: 1 } });
+    });
+  });
+
+  it("rejects an initial spec over 262144 bytes with SPEC_TOO_LARGE and creates no card", () => {
+    withStore((store) => {
+      const body = "é".repeat(131073); // 262146 bytes
+
+      expectCode(
+        () => store.add({ project: "/repo", title: "Login flow", spec: body, author: "human" }),
+        "SPEC_TOO_LARGE",
+      );
+
+      expect(store.list("/repo", { archived: true })).toEqual([]);
+      expect(store.projects()).toEqual([]);
     });
   });
 

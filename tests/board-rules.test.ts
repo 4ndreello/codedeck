@@ -43,6 +43,12 @@ describe("normalizeTitle", () => {
     expect(normalizeTitle(title)).toBe(title);
   });
 
+  it("counts the bound in Unicode code points, not UTF-16 units", () => {
+    const title = "🚀".repeat(200);
+    expect(normalizeTitle(title)).toBe(title);
+    expectCode(() => normalizeTitle("🚀".repeat(201)), "INVALID_TITLE");
+  });
+
   it("rejects an empty or over-200-character title with INVALID_TITLE", () => {
     expectCode(() => normalizeTitle(""), "INVALID_TITLE");
     expectCode(() => normalizeTitle("   \n\t"), "INVALID_TITLE");

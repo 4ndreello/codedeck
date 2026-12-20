@@ -295,6 +295,7 @@ export class BoardStore {
       const card = this.read(cardId);
       if (card.archived) throw new CardArchivedError(cardId);
       const now = new Date().toISOString();
+      this.db.prepare(`UPDATE cards SET updated_at = ? WHERE id = ?`).run(now, cardId);
       return this.appendEvent(cardId, "note", author, now, { text: note });
     });
   }
@@ -328,10 +329,10 @@ export class BoardStore {
       const card = this.read(cardId);
       const now = new Date().toISOString();
       this.db.prepare(`UPDATE sessions SET card_id = ? WHERE id = ?`).run(cardId, sessionId);
+      this.db.prepare(`UPDATE cards SET updated_at = ? WHERE id = ?`).run(now, cardId);
       this.appendEvent(cardId, "session_linked", "system", now, { sessionId });
       if (card.stage === "backlog") {
-        this.db.prepare(`UPDATE cards SET stage = 'doing', updated_at = ? WHERE id = ?`)
-          .run(now, cardId);
+        this.db.prepare(`UPDATE cards SET stage = 'doing' WHERE id = ?`).run(cardId);
         this.appendEvent(cardId, "stage_changed", "system", now, { from: "backlog", to: "doing" });
       }
       return this.read(cardId);

@@ -49,7 +49,9 @@ export function parseStage(value: string): CardStage {
 
 export function normalizeTitle(raw: string): string {
   const title = raw.trim();
-  if (title.length === 0 || title.length > MAX_TITLE_LENGTH) {
+  // Count Unicode code points, not UTF-16 units, so an emoji is one character.
+  const length = Array.from(title).length;
+  if (length === 0 || length > MAX_TITLE_LENGTH) {
     throw new InvalidTitleError();
   }
   return title;

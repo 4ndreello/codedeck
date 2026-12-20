@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BoardStore } from "../src/store/board.js";
 import { Database } from "../src/store/database.js";
 import { SessionStore } from "../src/store/sessions.js";
@@ -80,35 +80,52 @@ describe("BoardStore linkSession", () => {
 describe("BoardStore linkSession stage move", () => {
   it("moves a backlog card to doing with a stage_changed event by system", () => {
     withStore((store, sessions) => {
-      const card = store.add({ project: "/repo", title: "Login flow", author: "human" });
-      sessions.create(makeSession("session-a"));
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date("2026-12-19T10:00:00.000Z"));
+        const card = store.add({ project: "/repo", title: "Login flow", author: "human" });
+        vi.setSystemTime(new Date("2026-12-19T10:00:01.000Z"));
+        sessions.create(makeSession("session-a"));
 
-      const linked = store.linkSession(card.id, "session-a");
+        const linked = store.linkSession(card.id, "session-a");
 
-      expect(linked.stage).toBe("doing");
-      const moved = store.log(card.id).at(-1)!;
-      expect(moved).toMatchObject({
-        type: "stage_changed",
-        author: "system",
-        data: { from: "backlog", to: "doing" },
-      });
+        expect(linked.stage).toBe("doing");
+        expect(linked.updatedAt).toBe("2026-12-19T10:00:01.000Z");
+        const moved = store.log(card.id).at(-1)!;
+        expect(moved).toMatchObject({
+          type: "stage_changed",
+          author: "system",
+          data: { from: "backlog", to: "doing" },
+        });
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 
   it("does not move a card in any other stage", () => {
     withStore((store, sessions) => {
-      const card = store.add({ project: "/repo", title: "Login flow", author: "human" });
-      store.move(card.id, "review", "human");
-      sessions.create(makeSession("session-a"));
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date("2026-12-19T10:00:00.000Z"));
+        const card = store.add({ project: "/repo", title: "Login flow", author: "human" });
+        store.move(card.id, "review", "human");
+        vi.setSystemTime(new Date("2026-12-19T10:00:01.000Z"));
+        sessions.create(makeSession("session-a"));
 
-      const linked = store.linkSession(card.id, "session-a");
+        const linked = store.linkSession(card.id, "session-a");
 
-      expect(linked.stage).toBe("review");
-      expect(store.log(card.id).map((event) => event.type)).toEqual([
-        "created",
-        "stage_changed",
-        "session_linked",
-      ]);
+        expect(linked.stage).toBe("review");
+        expect(linked.updatedAt).toBe("2026-12-19T10:00:01.000Z");
+        expect(store.log(card.id).map((event) => event.type)).toEqual([
+          "created",
+          "stage_changed",
+          "session_linked",
+        ]);
+        expect(store.log(card.id).at(-1)?.createdAt).toBe("2026-12-19T10:00:01.000Z");
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 

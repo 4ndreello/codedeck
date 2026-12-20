@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BoardStore } from "../src/store/board.js";
 import { Database } from "../src/store/database.js";
 import { SessionStore } from "../src/store/sessions.js";
@@ -87,6 +87,32 @@ describe("BoardStore cards", () => {
         expect(project.updatedAt).toBe(new Date(project.updatedAt).toISOString());
       }
     });
+  });
+
+  it("orders projects by the most recent card change, notes included", () => {
+    vi.useFakeTimers();
+    try {
+      withStore((store) => {
+        vi.setSystemTime(new Date("2026-12-19T10:00:00.000Z"));
+        store.add({ project: "/a", title: "A1", author: "human" });
+        vi.setSystemTime(new Date("2026-12-19T10:00:01.000Z"));
+        store.add({ project: "/b", title: "B1", author: "human" });
+        expect(store.projects().map((project) => project.project)).toEqual(["/b", "/a"]);
+
+        vi.setSystemTime(new Date("2026-12-19T10:00:02.000Z"));
+        const cardA = store.list("/a")[0]!;
+        const event = store.note(cardA.id, "Progress", "human");
+
+        expect(event.createdAt).toBe("2026-12-19T10:00:02.000Z");
+        expect(store.get(cardA.id).updatedAt).toBe("2026-12-19T10:00:02.000Z");
+        expect(store.projects()).toEqual([
+          { project: "/a", cards: 1, updatedAt: "2026-12-19T10:00:02.000Z" },
+          { project: "/b", cards: 1, updatedAt: "2026-12-19T10:00:01.000Z" },
+        ]);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -183,6 +209,51 @@ describe("BoardStore edit", () => {
   });
 });
 
+describe("BoardStore title validation", () => {
+  it("rejects an empty or over-200-character title through add and creates no card", () => {
+    withStore((store) => {
+      expectCode(
+        () => store.add({ project: "/repo", title: "   ", author: "human" }),
+        "INVALID_TITLE",
+      );
+      expectCode(
+        () => store.add({ project: "/repo", title: "x".repeat(201), author: "human" }),
+        "INVALID_TITLE",
+      );
+
+      expect(store.list("/repo", { archived: true })).toEqual([]);
+      expect(store.projects()).toEqual([]);
+    });
+  });
+
+  it("accepts a 200-emoji title as 200 code points through add", () => {
+    withStore((store) => {
+      const title = "🚀".repeat(200);
+
+      const card = store.add({ project: "/repo", title, author: "human" });
+
+      expect(card.title).toBe(title);
+      expectCode(
+        () => store.add({ project: "/repo", title: "🚀".repeat(201), author: "human" }),
+        "INVALID_TITLE",
+      );
+      expect(store.list("/repo").map((entry) => entry.title)).toEqual([title]);
+    });
+  });
+
+  it("rejects an empty or over-200-character title through edit and keeps the stored one", () => {
+    withStore((store) => {
+      const card = store.add({ project: "/repo", title: "Login flow", author: "human" });
+
+      expectCode(() => store.edit(card.id, { title: "" }, "human"), "INVALID_TITLE");
+      expectCode(() => store.edit(card.id, { title: "x".repeat(201) }, "human"), "INVALID_TITLE");
+
+      expect(store.get(card.id).title).toBe("Login flow");
+      expect(store.log(card.id)).toHaveLength(1);
+    });
+  });
+});
+
 describe("BoardStore unknown cards", () => {
   it("rejects an unknown id with CARD_NOT_FOUND on every read and write", () => {
     withStore((store) => {
@@ -195,6 +266,60 @@ describe("BoardStore unknown cards", () => {
 });
 
 describe("BoardStore audit history", () => {
+  it("stamps every log entry type with an ISO 8601 UTC time", () => {
+    vi.useFakeTimers();
+    try {
+      withStore((store, sessions) => {
+        vi.setSystemTime(new Date("2026-12-19T12:00:00.000Z"));
+        const card = store.add({ project: "/repo", title: "Login flow", author: "human" });
+        vi.setSystemTime(new Date("2026-12-19T12:00:01.000Z"));
+        store.edit(card.id, { title: "Login v2", ref: "LINEAR-1" }, "human");
+        vi.setSystemTime(new Date("2026-12-19T12:00:02.000Z"));
+        store.move(card.id, "review", "human");
+        vi.setSystemTime(new Date("2026-12-19T12:00:03.000Z"));
+        store.writeSpec(card.id, "Spec text", "human");
+        vi.setSystemTime(new Date("2026-12-19T12:00:04.000Z"));
+        store.note(card.id, "A note", "human");
+        vi.setSystemTime(new Date("2026-12-19T12:00:05.000Z"));
+        sessions.create(makeSession("session-a"));
+        store.linkSession(card.id, "session-a");
+        vi.setSystemTime(new Date("2026-12-19T12:00:06.000Z"));
+        store.setArchived(card.id, true, "human", false);
+        vi.setSystemTime(new Date("2026-12-19T12:00:07.000Z"));
+        store.setArchived(card.id, false, "human", false);
+
+        const log = store.log(card.id);
+        expect(log.map((event) => event.type)).toEqual([
+          "created",
+          "title_changed",
+          "ref_changed",
+          "stage_changed",
+          "spec_revised",
+          "note",
+          "session_linked",
+          "archived",
+          "unarchived",
+        ]);
+        expect(log.map((event) => event.createdAt)).toEqual([
+          "2026-12-19T12:00:00.000Z",
+          "2026-12-19T12:00:01.000Z",
+          "2026-12-19T12:00:01.000Z",
+          "2026-12-19T12:00:02.000Z",
+          "2026-12-19T12:00:03.000Z",
+          "2026-12-19T12:00:04.000Z",
+          "2026-12-19T12:00:05.000Z",
+          "2026-12-19T12:00:06.000Z",
+          "2026-12-19T12:00:07.000Z",
+        ]);
+        for (const event of log) {
+          expect(event.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+        }
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps events readable after their authoring session is deleted", () => {
     withStore((store, sessions) => {
       sessions.create(makeSession("session-a"));
