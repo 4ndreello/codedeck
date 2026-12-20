@@ -398,8 +398,8 @@ describe("usage web options", () => {
       port: 4200,
       open: false,
     }));
-    expect(normalizeUsageInterval("0")).toBe(2);
-    expect(normalizeUsageInterval("not-a-number")).toBe(2);
+    expect(normalizeUsageInterval("0")).toBe(30);
+    expect(normalizeUsageInterval("not-a-number")).toBe(30);
     expect(normalizeUsageInterval("-0.5")).toBe(1);
     expect(normalizeUsageInterval("0.5")).toBe(1);
     expect(normalizeUsageInterval("3")).toBe(3);

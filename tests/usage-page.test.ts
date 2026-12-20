@@ -274,8 +274,8 @@ describe("usage page behavior", () => {
   });
 
   it.each([
-    ["0", 2],
-    ["not-a-number", 2],
+    ["0", 30],
+    ["not-a-number", 30],
     ["-1", 1],
     ["0.5", 1],
     ["2", 2],
@@ -526,6 +526,18 @@ describe("usage page formatting and chart helpers", () => {
     expect(USAGE_DEFAULT_INTERVAL_SECONDS).toBe(30);
     expect(normalizeUsageInterval(options(renderUsagePage()).interval)).toBe(30);
     expect(normalizeUsageInterval(options(renderUsagePage({ interval: "5" })).interval)).toBe(5);
+  });
+
+  it("falls back to 30 s in the shipped script when the interval is invalid", () => {
+    // The page normalizes in the browser, so the fallback must hold in the
+    // serialized script too, not only in this module.
+    for (const interval of ["0", "not-a-number"]) {
+      const script = [...renderUsagePage({ interval }).matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)?.[1];
+      if (!script) throw new Error("usage page inline script is missing");
+      const context = vm.createContext({ document: { getElementById: () => null } });
+      vm.runInContext(script.replace(/^startUsagePage\(.*$/m, ""), context);
+      expect(vm.runInContext(`normalizeUsageInterval(${JSON.stringify(interval)})`, context)).toBe(USAGE_DEFAULT_INTERVAL_SECONDS);
+    }
   });
 
   it("filters dashboard rows before applying the top ten limit", async () => {

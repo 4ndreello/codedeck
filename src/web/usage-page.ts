@@ -78,9 +78,10 @@ interface UsagePageDocument {
 }
 interface UsagePageEvent { target?: UsagePageElement | null; key?: string; clientX?: number; clientY?: number; preventDefault?(): void; }
 
-export function normalizeUsageInterval(value: unknown): number { return Math.max(1, Number(value) || 2); }
 /** Seconds between refreshes when no interval was asked for: each one runs two aggregations. */
 export const USAGE_DEFAULT_INTERVAL_SECONDS = 30;
+/** An interval that is not a number falls back to the page default, not `usage --watch`'s 2 s. Ships in the page script. */
+export function normalizeUsageInterval(value: unknown): number { return Math.max(1, Number(value) || USAGE_DEFAULT_INTERVAL_SECONDS); }
 
 export function buildUsageApiUrl(filters: UsagePageFilters): string {
   const params: string[] = [];
@@ -649,6 +650,7 @@ export function renderUsagePage(options: UsagePageOptions = {}): string {
     + `<div data-loading role="status" hidden></div><div data-error class="error" role="alert" hidden><span></span><button class="btn" data-dismiss-error>Dismiss</button></div><div data-dashboard class="dashboard"></div></div>`;
   const script = `
 const USAGE_ICONS=${JSON.stringify(USAGE_ICONS)};
+const USAGE_DEFAULT_INTERVAL_SECONDS=${USAGE_DEFAULT_INTERVAL_SECONDS};
 ${behaviorSource}
 const usageScript=document.currentScript;
 const usageEnvironment={fetch:(...args)=>globalThis.fetch(...args),poll:(run,ms)=>poll(run,ms,globalThis,true),setTimeout:(...args)=>globalThis.setTimeout(...args),clearTimeout:(...args)=>globalThis.clearTimeout(...args),document:globalThis.document,location:globalThis.location,window:globalThis,replaceUrl:(search)=>globalThis.history.replaceState(null,"",globalThis.location.pathname+search),copyToClipboard:(text)=>globalThis.navigator.clipboard.writeText(text)};
