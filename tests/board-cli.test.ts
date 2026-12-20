@@ -115,7 +115,30 @@ describe("board list", () => {
 
     expect(resolveProjectArg).toHaveBeenCalledWith("/repo", "read");
     expect(request).toHaveBeenCalledWith("board.list", { project: "resolved:/repo" });
-    expect(logs).toEqual(["#7 backlog Login flow"]);
+    expect(logs).toEqual([
+      "#7 Login flow stage=backlog column=backlog attention=no ref=- sessions=0",
+    ]);
+  });
+
+  it("prints the ref, attention and linked-session count of each card", async () => {
+    request.mockResolvedValue({
+      cards: [{
+        ...card,
+        column: "attention",
+        attention: true,
+        ref: "LINEAR-2",
+        sessions: [
+          { id: "session-a", role: "general", agent: "claude", status: "failed", createdAt: card.createdAt },
+          { id: "session-b", role: null, agent: "codex", status: "working", createdAt: card.createdAt },
+        ],
+      }],
+    });
+
+    await runProgram(["list"]);
+
+    expect(logs).toEqual([
+      "#7 Login flow stage=backlog column=attention attention=yes ref=LINEAR-2 sessions=2",
+    ]);
   });
 
   it("succeeds with an empty list", async () => {
@@ -135,11 +158,57 @@ describe("board show", () => {
     await runProgram(["show", "7"]);
 
     expect(request).toHaveBeenCalledWith("board.get", { cardId: 7 });
+    expect(logs).toContain("#7 Login flow");
     expect(logs).toContain("stage: backlog");
     expect(logs).toContain("column: backlog");
     expect(logs).toContain("attention: no");
+    expect(logs).toContain("ref: -");
+    expect(logs).toContain("sessions: 0");
     expect(logs).toContain("revision: 0");
     expect(logs.join("\n")).not.toContain("spec");
+  });
+
+  it("prints the card, each linked session and the spec text", async () => {
+    const linked = {
+      ...card,
+      stage: "review",
+      column: "attention",
+      attention: true,
+      ref: "LINEAR-4",
+      revision: 2,
+      sessions: [
+        {
+          id: "session-a",
+          role: "general",
+          agent: "claude",
+          status: "failed",
+          createdAt: "2026-12-19T12:00:00.000Z",
+        },
+        {
+          id: "session-b",
+          role: null,
+          agent: "codex",
+          status: "working",
+          createdAt: "2026-12-19T12:01:00.000Z",
+        },
+      ],
+    };
+    request.mockResolvedValue({ card: linked, spec: "Build search." });
+
+    await runProgram(["show", "7"]);
+
+    expect(logs).toEqual([
+      "#7 Login flow",
+      "stage: review",
+      "column: attention",
+      "attention: yes",
+      "ref: LINEAR-4",
+      "sessions: 2",
+      "session: session-a role=general agent=claude status=failed",
+      "session: session-b role=- agent=codex status=working",
+      "revision: 2",
+      "Build search.",
+    ]);
   });
 
   it("prints the card and null spec under --json", async () => {

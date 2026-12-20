@@ -195,7 +195,10 @@ describe("board list --archived", () => {
       project: `resolved:${process.cwd()}`,
       archived: true,
     });
-    expect(logs).toEqual(["#7 backlog Login flow", "#8 backlog Old flow [archived]"]);
+    expect(logs).toEqual([
+      "#7 Login flow stage=backlog column=backlog attention=no ref=- sessions=0",
+      "#8 Old flow stage=backlog column=backlog attention=no ref=- sessions=0 [archived]",
+    ]);
   });
 
   it("sends archived false by default", async () => {

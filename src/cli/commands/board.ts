@@ -142,6 +142,10 @@ async function projectFor(options: BoardCommandOptions, mode: "read" | "write"):
   return resolveProjectArg(options.project ?? process.cwd(), mode);
 }
 
+function formatSession(session: BoardCardView["sessions"][number]): string {
+  return `session: ${session.id} role=${session.role ?? "-"} agent=${session.agent} status=${session.status}`;
+}
+
 function printCard(card: BoardCardView, revision = card.revision): void {
   console.log(`#${card.id} ${card.title}`);
   console.log(`stage: ${card.stage}`);
@@ -149,6 +153,9 @@ function printCard(card: BoardCardView, revision = card.revision): void {
   console.log(`attention: ${card.attention ? "yes" : "no"}`);
   console.log(`ref: ${card.ref ?? "-"}`);
   console.log(`sessions: ${card.sessions.length}`);
+  for (const session of card.sessions) {
+    console.log(formatSession(session));
+  }
   console.log(`revision: ${revision}`);
 }
 
@@ -208,7 +215,11 @@ export function registerBoardCommand(program: Command): void {
         }
         for (const card of result.cards) {
           const marker = card.archived ? " [archived]" : "";
-          console.log(`#${card.id} ${card.column} ${card.title}${marker}`);
+          console.log(
+            `#${card.id} ${card.title} stage=${card.stage} column=${card.column} `
+            + `attention=${card.attention ? "yes" : "no"} ref=${card.ref ?? "-"} `
+            + `sessions=${card.sessions.length}${marker}`,
+          );
         }
       } catch (error) {
         reportError(error, options.json === true);
