@@ -1637,7 +1637,13 @@ class Daemon {
         const p = params as any;
         const s = this.sessions.get(p.id);
         if (!s) { sendSessionNotFound(p.id); return; }
-        const diff = await getDiff({ cwd: s.cwd, worktree: s.worktree, baseCommit: s.baseCommit, repository: s.repository });
+        const diff = await getDiff({
+          cwd: s.cwd,
+          worktree: s.worktree,
+          baseCommit: s.baseCommit,
+          repository: s.repository,
+          filesOnly: p.filesOnly === true,
+        });
         send({ result: diff });
         break;
       }
