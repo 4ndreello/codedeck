@@ -183,11 +183,11 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] Fixture `tests/fixtures/opencode/usage-limit.jsonl` contém a amostra real `"OpenCode Go weekly usage limit reached..."`
-- [ ] `src/drivers/opencode/parser.ts` (linha 30) repassa `{ now: new Date(ts) }` para `classifyFailure`
-- [ ] Saída `text` contendo o texto de limite não emite `session.failed`
-- [ ] Caso de teste adicionado em `tests/opencode-parser.test.ts` validando `USAGE_LIMIT` sem `resetsAt` a partir da fixture
-- [ ] Gate passa: `npx vitest run tests/opencode-parser.test.ts && npx tsc --noEmit -p .`
+- [x] Fixture `tests/fixtures/opencode/usage-limit.jsonl` contém a amostra real `"OpenCode Go weekly usage limit reached..."`
+- [x] `src/drivers/opencode/parser.ts` (linha 30) repassa `{ now: new Date(ts) }` para `classifyFailure`
+- [x] Saída `text` contendo o texto de limite não emite `session.failed`
+- [x] Caso de teste adicionado em `tests/opencode-parser.test.ts` validando `USAGE_LIMIT` sem `resetsAt` a partir da fixture
+- [x] Gate passa: `npx vitest run tests/opencode-parser.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: unit
 **Gate**: full
