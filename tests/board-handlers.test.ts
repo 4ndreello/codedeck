@@ -491,3 +491,28 @@ describe("handleBoardRequest errors", () => {
     });
   });
 });
+
+it("distinguishes omitted edit values from clearing a ref", () => {
+  request("board.add", { project: "/repo", title: "Original", ref: "R-1", author: "human" });
+  const before = store.get(1);
+  const log = store.log(1);
+  expect(request("board.edit", { cardId: 1, author: "human" }).error).toMatchObject({
+    code: "INVALID_EDIT", message: "Edit requires a title or ref value",
+  });
+  expect(store.get(1)).toEqual(before);
+  expect(store.log(1)).toEqual(log);
+  expect(request("board.edit", { cardId: 1, title: "New", author: "human" }).result.card.ref).toBe("R-1");
+  expect(store.log(1).map(event => event.type)).toEqual(["created", "title_changed"]);
+  expect(request("board.edit", { cardId: 1, ref: "", author: "human" }).result.card.ref).toBeNull();
+  expect(store.log(1).at(-1)).toMatchObject({ type: "ref_changed", data: { from: "R-1", to: null } });
+});
+
+it("repeats archive even with a live linked session", () => {
+  request("board.add", { project: "/repo", title: "Card", author: "human" });
+  request("board.archive", { cardId: 1, archived: true, author: "human" });
+  const linked = { ...deps, sessions: { listByCards: () => [makeSession("session-a", "working")] } };
+  const before = request("board.get", { cardId: 1 }, linked).result.card;
+  const log = store.log(1);
+  expect(request("board.archive", { cardId: 1, archived: true, author: "human" }, linked).result.card).toEqual(before);
+  expect(store.log(1)).toEqual(log);
+});

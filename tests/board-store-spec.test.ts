@@ -153,8 +153,10 @@ describe("BoardStore spec revisions", () => {
     withStore((store) => {
       const card = store.add({ project: "/repo", title: "Login flow", author: "human" });
 
+      expectCode(() => store.revision(card.id, 0), "REVISION_NOT_FOUND");
       expectCode(() => store.revision(card.id, 1), "REVISION_NOT_FOUND");
       store.writeSpec(card.id, "First spec", "human");
+      expectCode(() => store.revision(card.id, 0), "REVISION_NOT_FOUND");
       expectCode(() => store.revision(card.id, 2), "REVISION_NOT_FOUND");
       expect(store.revision(card.id, 1)?.body).toBe("First spec");
     });

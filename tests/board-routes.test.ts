@@ -1,3 +1,6 @@
+import { BoardStore } from "../src/store/board.js";
+import { handleBoardRequest } from "../src/daemon/board-handlers.js";
+import { Database } from "../src/store/database.js";
 import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BoardCardView } from "../src/daemon/protocol.js";
@@ -167,4 +170,24 @@ describe("GET /api/board/card", () => {
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({ error: "no daemon" });
   });
+});
+it("answers 404 for revision zero through the real board handler", async () => {
+  const db = new Database(":memory:");
+  try {
+    const board = new BoardStore(db.getHandle());
+    const card = board.add({ project: "/repo", title: "Card", spec: "Spec", author: "human" });
+    const { handle } = await start((method, params) => new Promise((resolve, reject) => {
+      handleBoardRequest(method, params as Record<string, unknown>, {
+        board, sessions: { listByCards: () => [] }, liveStatus: session => session.status,
+      }, response => {
+        if (response.error) reject(Object.assign(new Error(response.error.message), response.error));
+        else resolve(response.result);
+      });
+    }));
+    const response = await sessionFetch(handle)(`${handle.baseUrl}/api/board/card?id=${card.id}&revision=0`);
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: `Card "${card.id}" has no revision 0` });
+  } finally {
+    db.close();
+  }
 });

@@ -202,7 +202,6 @@ export class BoardStore {
     if (patch.title === undefined && patch.ref === undefined) throw new InvalidEditError();
     return this.withOperation(() => {
       const card = this.read(cardId);
-      if (card.archived) throw new CardArchivedError(cardId);
       const nextTitle = patch.title === undefined ? card.title : normalizeTitle(patch.title);
       const nextRef = patch.ref === undefined ? card.ref : checkRef(patch.ref ?? "");
       const changes: Array<{ type: CardEventType; data: Record<string, unknown> }> = [];
@@ -213,6 +212,7 @@ export class BoardStore {
         changes.push({ type: "ref_changed", data: { from: card.ref, to: nextRef } });
       }
       if (changes.length === 0) return card;
+      if (card.archived) throw new CardArchivedError(cardId);
 
       const now = new Date().toISOString();
       this.db.prepare(`UPDATE cards SET title = ?, ref = ?, updated_at = ? WHERE id = ?`)
@@ -228,8 +228,8 @@ export class BoardStore {
     const nextStage = parseStage(stage);
     return this.withOperation(() => {
       const card = this.read(cardId);
-      if (card.archived) throw new CardArchivedError(cardId);
       if (card.stage === nextStage) return card;
+      if (card.archived) throw new CardArchivedError(cardId);
 
       const now = new Date().toISOString();
       this.db.prepare(`UPDATE cards SET stage = ?, updated_at = ? WHERE id = ?`)
@@ -247,11 +247,11 @@ export class BoardStore {
     checkSpecSize(body);
     return this.withOperation(() => {
       const card = this.read(cardId);
-      if (card.archived) throw new CardArchivedError(cardId);
       const current = card.revision === 0 ? null : this.readRevision(cardId, card.revision);
       if (current && current.body === body) {
         return { card, revision: card.revision, changed: false };
       }
+      if (card.archived) throw new CardArchivedError(cardId);
 
       const revision = card.revision + 1;
       const now = new Date().toISOString();

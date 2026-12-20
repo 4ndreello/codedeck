@@ -167,3 +167,18 @@ describe("BoardStore ref", () => {
     });
   });
 });
+
+it("allows unchanged move, edit and spec on an archived card", () => {
+  withStore((store) => {
+    const card = store.add({ project: "/repo", title: "Card", ref: "R-1", spec: "Spec", author: "human" });
+    const archived = store.setArchived(card.id, true, "human", false);
+    const log = store.log(card.id);
+    const revisions = store.revisions(card.id);
+    expect(store.move(card.id, "backlog", "other")).toEqual(archived);
+    expect(store.edit(card.id, { title: "Card", ref: "R-1" }, "other")).toEqual(archived);
+    expect(store.writeSpec(card.id, "Spec", "other")).toEqual({ card: archived, revision: 1, changed: false });
+    expect(store.get(card.id)).toEqual(archived);
+    expect(store.log(card.id)).toEqual(log);
+    expect(store.revisions(card.id)).toEqual(revisions);
+  });
+});
