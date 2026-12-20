@@ -31,6 +31,26 @@ afterEach(() => {
   else process.env.CODEDECK_CONFIG_DIR = originalConfigDir;
 });
 
+function mockDoctor(agents: Record<string, { installed: boolean }>) {
+  const result = {
+    node: { version: "v24" },
+    git: { installed: true, version: "git" },
+    agents,
+    daemon: { running: true, pid: 1, uptime: 1000 },
+    database: { path: "/tmp/db", exists: true },
+    power: { serviceInstalled: false },
+  };
+  mocks.isDaemonRunning.mockResolvedValue(true);
+  mocks.request.mockResolvedValue(result);
+  return result;
+}
+
+async function runDoctor(...args: string[]) {
+  const program = new Command();
+  registerDoctorCommand(program);
+  await program.parseAsync(["node", "codedeck", "doctor", ...args]);
+}
+
 describe("doctor roles section", () => {
   it("reports every role, bound or not", () => {
     const rows = resolveRoleReadiness({
@@ -103,21 +123,10 @@ describe("doctor roles section", () => {
       [pointerKey]: "x",
       [savedSetsKey]: { x: { agents: { reviewer: { harness: "omp", model: "legacy" } } } },
     }));
-    const doctorResult = {
-      node: { version: "v24" },
-      git: { installed: true, version: "git" },
-      agents: {},
-      daemon: { running: true, pid: 1, uptime: 1000 },
-      database: { path: "/tmp/db", exists: true },
-      power: { serviceInstalled: false },
-    };
-    mocks.isDaemonRunning.mockResolvedValue(true);
-    mocks.request.mockResolvedValue(doctorResult);
+    const doctorResult = mockDoctor({});
 
     const output = vi.spyOn(console, "log").mockImplementation(() => {});
-    const jsonProgram = new Command();
-    registerDoctorCommand(jsonProgram);
-    await jsonProgram.parseAsync(["node", "codedeck", "doctor", "--json"]);
+    await runDoctor("--json");
     const payload = JSON.parse(String(output.mock.calls[0]?.[0]));
     const errorKey = pointerKey + "Error";
 
@@ -130,9 +139,7 @@ describe("doctor roles section", () => {
 
     output.mockClear();
     mocks.request.mockResolvedValue(doctorResult);
-    const textProgram = new Command();
-    registerDoctorCommand(textProgram);
-    await textProgram.parseAsync(["node", "codedeck", "doctor"]);
+    await runDoctor();
     const text = output.mock.calls.map((call) => String(call[0])).join("\n");
 
     expect(text).toContain("Roles");
@@ -206,24 +213,13 @@ describe("doctor roles section", () => {
         },
       },
     }));
-    const doctorResult = {
-      node: { version: "v24" },
-      git: { installed: true, version: "git" },
-      agents: {
-        claude: { installed: true },
-        opencode: { installed: false },
-      },
-      daemon: { running: true, pid: 1, uptime: 1000 },
-      database: { path: "/tmp/db", exists: true },
-      power: { serviceInstalled: false },
-    };
-    mocks.isDaemonRunning.mockResolvedValue(true);
-    mocks.request.mockResolvedValue(doctorResult);
+    const doctorResult = mockDoctor({
+      claude: { installed: true },
+      opencode: { installed: false },
+    });
 
     const output = vi.spyOn(console, "log").mockImplementation(() => {});
-    const jsonProgram = new Command();
-    registerDoctorCommand(jsonProgram);
-    await jsonProgram.parseAsync(["node", "codedeck", "doctor", "--json"]);
+    await runDoctor("--json");
     const payload = JSON.parse(String(output.mock.calls[0]?.[0]));
     expect(payload.roles.find((row: { role: string }) => row.role === "general")?.tiers).toEqual([
       { harness: "claude", model: "claude-opus" },
@@ -232,9 +228,7 @@ describe("doctor roles section", () => {
 
     output.mockClear();
     mocks.request.mockResolvedValue(doctorResult);
-    const textProgram = new Command();
-    registerDoctorCommand(textProgram);
-    await textProgram.parseAsync(["node", "codedeck", "doctor"]);
+    await runDoctor();
     const text = strip(output.mock.calls.map((call) => String(call[0])).join("\n"));
     expect(text).toContain("claude / claude-opus → opencode / deepseek/r1");
     expect(text).toContain("general fallback");
@@ -266,27 +260,16 @@ describe("doctor roles section", () => {
         },
       },
     }));
-    const doctorResult = {
-      node: { version: "v24" },
-      git: { installed: true, version: "git" },
-      agents: {
-        claude: { installed: true },
-        codex: { installed: true },
-        opencode: { installed: true },
-        antigravity: { installed: true },
-        grok: { installed: true },
-      },
-      daemon: { running: true, pid: 1, uptime: 1000 },
-      database: { path: "/tmp/db", exists: true },
-      power: { serviceInstalled: false },
-    };
-    mocks.isDaemonRunning.mockResolvedValue(true);
-    mocks.request.mockResolvedValue(doctorResult);
+    const doctorResult = mockDoctor({
+      claude: { installed: true },
+      codex: { installed: true },
+      opencode: { installed: true },
+      antigravity: { installed: true },
+      grok: { installed: true },
+    });
 
     const output = vi.spyOn(console, "log").mockImplementation(() => {});
-    const jsonProgram = new Command();
-    registerDoctorCommand(jsonProgram);
-    await jsonProgram.parseAsync(["node", "codedeck", "doctor", "--json"]);
+    await runDoctor("--json");
     const payload = JSON.parse(String(output.mock.calls[0]?.[0]));
     const generalJson = payload.roles.find((row: { role: string }) => row.role === "general");
     const reviewerJson = payload.roles.find((row: { role: string }) => row.role === "reviewer");
@@ -303,9 +286,7 @@ describe("doctor roles section", () => {
 
     output.mockClear();
     mocks.request.mockResolvedValue(doctorResult);
-    const textProgram = new Command();
-    registerDoctorCommand(textProgram);
-    await textProgram.parseAsync(["node", "codedeck", "doctor"]);
+    await runDoctor();
     const text = strip(output.mock.calls.map((call) => String(call[0])).join("\n"));
     const capLine = text.split("\n").find((line) => line.includes("general") && line.includes("ignored"));
     expect(capLine).toBeDefined();
@@ -343,17 +324,13 @@ describe("doctor roles section", () => {
     mocks.request.mockResolvedValue({ ...baseDoctor, cooldowns });
 
     const output = vi.spyOn(console, "log").mockImplementation(() => {});
-    const jsonProgram = new Command();
-    registerDoctorCommand(jsonProgram);
-    await jsonProgram.parseAsync(["node", "codedeck", "doctor", "--json"]);
+    await runDoctor("--json");
     const payload = JSON.parse(String(output.mock.calls[0]?.[0]));
     expect(payload.cooldowns).toEqual(cooldowns);
 
     output.mockClear();
     mocks.request.mockResolvedValue({ ...baseDoctor, cooldowns });
-    const textProgram = new Command();
-    registerDoctorCommand(textProgram);
-    await textProgram.parseAsync(["node", "codedeck", "doctor"]);
+    await runDoctor();
     const text = strip(output.mock.calls.map((call) => String(call[0])).join("\n"));
     expect(text).toContain("Cooldowns");
     expect(text).toContain("codex");
@@ -361,9 +338,7 @@ describe("doctor roles section", () => {
 
     output.mockClear();
     mocks.request.mockResolvedValue({ ...baseDoctor, cooldowns: [] });
-    const emptyProgram = new Command();
-    registerDoctorCommand(emptyProgram);
-    await emptyProgram.parseAsync(["node", "codedeck", "doctor"]);
+    await runDoctor();
     const emptyText = strip(output.mock.calls.map((call) => String(call[0])).join("\n"));
     expect(emptyText).not.toContain("Cooldowns");
   });
