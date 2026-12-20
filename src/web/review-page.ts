@@ -40,6 +40,13 @@ const REVIEW_CSS = `
   .file > h3 { margin: 0; padding: 10px 14px; font-size: 13px; background: color-mix(in srgb, var(--text) 4%, transparent);
     display: flex; gap: 10px; align-items: baseline; word-break: break-all; }
   .file > h3 .old { color: var(--text-dim); font-weight: 400; font-size: 12px; }
+  .file > h3 { padding: 0; }
+  .file > h3 .ftoggle { display: flex; gap: 10px; align-items: baseline; width: 100%; padding: 10px 14px; border: 0; background: none;
+    color: inherit; font: inherit; text-align: left; word-break: break-all; cursor: pointer; }
+  .file > h3 .ftoggle .chev { align-self: center; flex-shrink: 0; color: var(--text-dim); transition: transform 160ms ease; }
+  .file > h3 .ftoggle[aria-expanded="true"] .chev { transform: rotate(90deg); }
+  .file > h3 .ftoggle .lines-n { margin-left: auto; flex-shrink: 0; color: var(--text-dim); font-weight: 400; font-size: 12px; }
+  .file.folded > :not(h3) { display: none; }
   .hunkhead { padding: 4px 14px; font-size: 11.5px; color: var(--text-dim); background: color-mix(in srgb, var(--text) 2%, transparent);
     font-family: var(--font-mono); }
   table.diff { width: 100%; border-collapse: collapse; font-family: var(--font-mono);
@@ -93,6 +100,7 @@ const REVIEW_BODY = `<header class="review-head">
   <span id="meta">loading…</span>
   <span class="spacer"></span>
   <input id="filter" type="search" placeholder="filter files…" aria-label="Filter files">
+  <button id="foldAll" type="button" class="ghost" title="Fold or unfold every file">Collapse all</button>
   <button id="copyAll" type="button" title="Copy every comment as markdown">Copy all (<span id="nComments">0</span>)</button>
 </header>
 <div id="layout">
@@ -202,6 +210,40 @@ function mergeWords(oldCode, newCode, lang) {
 /* Drafts: key codedeck-review:<repo>:<file>:<line>[-<endLine>] -> { code, body, deleted } */
 var REPO = new URLSearchParams(location.search).get("repo") || "";
 var DRAFT_PREFIX = "codedeck-review:" + REPO + ":";
+/* Files folded as read, per repository. A file folds again on the next visit
+ * only while its diff is the same, so a file that changed opens by itself. */
+var FOLD_KEY = "codedeck.review.folded:" + REPO;
+function fileSignature(f) {
+  var count = 0;
+  var heads = (f.hunks || []).map(function (hu) { count += (hu.lines || []).length; return hu.header; });
+  return f.status + "|" + heads.join("|") + "|" + count;
+}
+function readFolded() {
+  try {
+    var parsed = JSON.parse(localStorage.getItem(FOLD_KEY) || "{}");
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch (e) { return {}; }
+}
+function isFileFolded(f) { return readFolded()[f.path] === fileSignature(f); }
+function setFileFolded(f, folded) {
+  var map = readFolded();
+  if (folded) map[f.path] = fileSignature(f);
+  else delete map[f.path];
+  try { localStorage.setItem(FOLD_KEY, JSON.stringify(map)); } catch (e) {}
+}
+var shownFiles = [];
+function foldFile(entry, folded) {
+  entry.sec.className = folded ? "file folded" : "file";
+  entry.button.setAttribute("aria-expanded", folded ? "false" : "true");
+  setFileFolded(entry.file, folded);
+  refreshFoldAll();
+}
+function refreshFoldAll() {
+  var all = shownFiles.length > 0 && shownFiles.every(function (entry) { return entry.sec.className === "file folded"; });
+  var button = document.getElementById("foldAll");
+  button.textContent = all ? "Expand all" : "Collapse all";
+  button.hidden = shownFiles.length === 0;
+}
 function draftKey(file, line, endLine) { return DRAFT_PREFIX + file + ":" + line + (endLine && endLine !== line ? "-" + endLine : ""); }
 function loadDraft(file, line, endLine) {
   try {
@@ -308,9 +350,11 @@ function rowsBetween(sec, file, tra, trb) {
   if (ia < 0 || ib < 0) return [];
   return rows.slice(Math.min(ia, ib), Math.max(ia, ib) + 1);
 }
+/* A file's section, folded or not. */
+function isFileSection(node) { return (" " + node.className + " ").indexOf(" file ") >= 0; }
 function openRange(file, a, b, onClose) {
   var sec = a.tr;
-  while (sec && sec.className !== "file") sec = sec.parentNode;
+  while (sec && !isFileSection(sec)) sec = sec.parentNode;
   if (!sec) return;
   var slice = rowsBetween(sec, file, a.tr, b.tr);
   if (!slice.length) return;
@@ -333,7 +377,7 @@ document.addEventListener("mouseup", function (ev) {
   var startTr = selAnchor.tr;
   selAnchor = null;
   var sec = startTr;
-  while (sec && sec.className !== "file") sec = sec.parentNode;
+  while (sec && !isFileSection(sec)) sec = sec.parentNode;
   if (!sec) return;
   var file = startTr.getAttribute("data-file");
   var endTr = null;
@@ -498,6 +542,7 @@ function renderThread(d) {
 function render(data) {
   main.innerHTML = "";
   fileList.innerHTML = "";
+  shownFiles = [];
   var files = data.files || [];
   meta.innerHTML = "ref <b>" + esc(data.ref || "HEAD") + "</b> · <b>" + files.length + "</b> files" +
     (data.truncated ? " · <b>truncated</b>" : "") +
@@ -505,6 +550,7 @@ function render(data) {
   if (!files.length) {
     main.innerHTML = '<div id="empty">Nothing to review: the working tree is clean against ' + esc(data.ref || "HEAD") + ".</div>";
     refreshCounts();
+    refreshFoldAll();
     return;
   }
   files.forEach(function (f, idx) {
@@ -528,9 +574,23 @@ function render(data) {
     var lang = langOf(f.path);
     var h = document.createElement("h3");
     var title = f.status === "renamed" ? f.oldPath + " → " + f.path : f.path;
-    h.innerHTML = '<span class="st ' + f.status[0].toUpperCase() + '">' + f.status[0].toUpperCase() + "</span><span>" + esc(title) + "</span>" +
-      (f.oldPath && f.oldPath !== f.path && f.status !== "renamed" ? '<span class="old">' + esc(f.oldPath) + "</span>" : "");
+    var changed = 0;
+    (f.hunks || []).forEach(function (hu) { (hu.lines || []).forEach(function (ln) { if (ln.type !== "context") changed++; }); });
+    var toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "ftoggle";
+    toggle.innerHTML = '<svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>' +
+      '<span class="st ' + f.status[0].toUpperCase() + '">' + f.status[0].toUpperCase() + "</span><span>" + esc(title) + "</span>" +
+      (f.oldPath && f.oldPath !== f.path && f.status !== "renamed" ? '<span class="old">' + esc(f.oldPath) + "</span>" : "") +
+      (changed ? '<span class="lines-n">' + changed + (changed === 1 ? " line" : " lines") + "</span>" : "");
+    h.appendChild(toggle);
     sec.appendChild(h);
+    var entry = { file: f, sec: sec, button: toggle };
+    shownFiles.push(entry);
+    toggle.addEventListener("click", function () { foldFile(entry, sec.className !== "file folded"); });
+    var startFolded = isFileFolded(f);
+    sec.className = startFolded ? "file folded" : "file";
+    toggle.setAttribute("aria-expanded", startFolded ? "false" : "true");
     if (f.binary) {
       var p = document.createElement("p");
       p.style.cssText = "padding:4px 14px 12px;color:var(--text-dim);font-size:12.5px";
@@ -616,6 +676,7 @@ function render(data) {
     main.appendChild(sec);
   });
   refreshCounts();
+  refreshFoldAll();
   allDrafts().forEach(function (d) { renderThread(d); });
 }
 function load() {
@@ -637,6 +698,10 @@ function load() {
       main.innerHTML = '<div id="error">' + esc(err.message) + "</div>";
     });
 }
+document.getElementById("foldAll").addEventListener("click", function () {
+  var fold = shownFiles.some(function (entry) { return entry.sec.className !== "file folded"; });
+  shownFiles.forEach(function (entry) { foldFile(entry, fold); });
+});
 document.getElementById("copyAll").addEventListener("click", function () {
   var drafts = allDrafts();
   if (!drafts.length) { toast("no comments yet; click a line number"); return; }

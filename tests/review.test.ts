@@ -281,6 +281,7 @@ describe("review page script", () => {
       setItem: (k: string, v: string) => { store.set(k, v); },
       removeItem: (k: string) => { store.delete(k); },
     };
+    const created: Created[] = [];
     const context = vm.createContext({
       location: { search },
       URLSearchParams,
@@ -292,13 +293,83 @@ describe("review page script", () => {
           if (!elements.has(id)) elements.set(id, fakeElement());
           return elements.get(id);
         },
+        createElement: (tag: string) => { const element = createdElement(tag); created.push(element); return element; },
         addEventListener: () => {},
         querySelectorAll: () => [],
       },
     });
     vm.runInContext(REVIEW_SCRIPT, context);
-    return { context, elements, fetched, store };
+    return { context, elements, fetched, store, created };
   }
+
+  interface Created {
+    tagName: string; className: string; innerHTML: string; textContent: string; type?: string;
+    attributes: Map<string, string>; children: Created[]; listeners: Map<string, (() => void)[]>;
+    setAttribute(name: string, value: string): void; getAttribute(name: string): string | null; click(): void;
+  }
+
+  function createdElement(tagName: string): Created {
+    const element: Created & Record<string, unknown> = {
+      tagName, className: "", innerHTML: "", textContent: "", attributes: new Map(), children: [], listeners: new Map(),
+      style: {}, classList: { add() {}, remove() {} },
+      setAttribute(name, value) { this.attributes.set(name, String(value)); },
+      getAttribute(name) { return this.attributes.get(name) ?? null; },
+      appendChild(child: Created) { this.children.push(child); return child; },
+      addEventListener(type: string, listener: () => void) { this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]); },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      click() { for (const listener of this.listeners.get("click") ?? []) listener(); },
+    };
+    return element;
+  }
+
+  const DIFF = {
+    ref: "HEAD",
+    files: [
+      { path: "a.ts", status: "modified", hunks: [{ header: "@@ -1,2 +1,2 @@", lines: [{ type: "context", text: "x", oldNo: 1, newNo: 1 }, { type: "add", text: "y", newNo: 2 }] }] },
+      { path: "b.ts", status: "added", hunks: [{ header: "@@ -0,0 +1 @@", lines: [{ type: "add", text: "z", newNo: 1 }] }] },
+    ],
+  };
+
+  function sections(page: ReturnType<typeof runPage>) {
+    return page.created.filter((element) => element.tagName === "section");
+  }
+  function toggles(page: ReturnType<typeof runPage>) {
+    return page.created.filter((element) => element.className === "ftoggle");
+  }
+
+  it("folds a file under its heading and keeps it folded while its diff is the same", () => {
+    const page = runPage("?repo=%2Ftmp%2Fx");
+    vm.runInContext(`render(${JSON.stringify(DIFF)})`, page.context);
+    expect(sections(page).map((section) => section.className)).toEqual(["file", "file"]);
+    expect(toggles(page)[0].getAttribute("aria-expanded")).toBe("true");
+    expect(toggles(page)[0].innerHTML).toContain("1 line");
+
+    toggles(page)[0].click();
+    expect(sections(page)[0].className).toBe("file folded");
+    expect(toggles(page)[0].getAttribute("aria-expanded")).toBe("false");
+    expect(Object.keys(JSON.parse(page.store.get("codedeck.review.folded:/tmp/x")!))).toEqual(["a.ts"]);
+
+    const again = runPage("?repo=%2Ftmp%2Fx", Object.fromEntries(page.store));
+    vm.runInContext(`render(${JSON.stringify(DIFF)})`, again.context);
+    expect(sections(again).map((section) => section.className)).toEqual(["file folded", "file"]);
+
+    const edited = { ...DIFF, files: [{ ...DIFF.files[0], hunks: [{ ...DIFF.files[0].hunks[0], header: "@@ -1,3 +1,3 @@" }] }, DIFF.files[1]] };
+    const changed = runPage("?repo=%2Ftmp%2Fx", Object.fromEntries(page.store));
+    vm.runInContext(`render(${JSON.stringify(edited)})`, changed.context);
+    expect(sections(changed)[0].className).toBe("file");
+  });
+
+  it("folds and unfolds every file with one button", () => {
+    const page = runPage("?repo=%2Ftmp%2Fx");
+    vm.runInContext(`render(${JSON.stringify(DIFF)})`, page.context);
+    const foldAll = page.elements.get("foldAll")!;
+    expect(foldAll.textContent).toBe("Collapse all");
+    vm.runInContext('document.getElementById("foldAll")', page.context);
+    vm.runInContext("shownFiles.forEach(function (entry) { foldFile(entry, true); })", page.context);
+    expect(sections(page).map((section) => section.className)).toEqual(["file folded", "file folded"]);
+    expect(foldAll.textContent).toBe("Expand all");
+  });
 
   it("sends the repo from the page query on the review request", () => {
     const page = runPage("?repo=%2Ftmp%2Fx&ref=HEAD");
