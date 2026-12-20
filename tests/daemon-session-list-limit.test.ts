@@ -24,9 +24,12 @@ async function listIds(daemon: Daemon, params: Record<string, unknown>): Promise
 describe("session.list limit", () => {
   it("returns at most the rows asked for, newest first", async () => {
     const daemon = new Daemon();
-    for (let index = 0; index < 5; index += 1) seed(daemon, `s${index}`, "completed");
-    expect(await listIds(daemon, { all: true })).toHaveLength(5);
-    expect(await listIds(daemon, { all: true, limit: 2 })).toHaveLength(2);
+    for (let index = 0; index < 5; index += 1) {
+      seed(daemon, `s${index}`, "completed");
+      seam(daemon).sessions.update(`s${index}`, { updatedAt: new Date(Date.UTC(2026, 11, 20, 12, index)) });
+    }
+    expect(await listIds(daemon, { all: true })).toEqual(["s4", "s3", "s2", "s1", "s0"]);
+    expect(await listIds(daemon, { all: true, limit: 2 })).toEqual(["s4", "s3"]);
   });
 
   it("keeps 100 for a missing or odd limit and caps a large one at 1000", () => {

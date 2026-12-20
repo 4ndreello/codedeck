@@ -1,7 +1,7 @@
 import { CONSOLE_CLIENT_JS } from "./console-client.js";
 import { RETRY_MESSAGE } from "./now-page.js";
 import { renderHarnessSprite } from "./setup-icons.js";
-import { SESSIONS_PAGE } from "./sessions-routes.js";
+import { SESSIONS_PAGE, SESSIONS_PAGE_MAX } from "./sessions-routes.js";
 import { renderShell, skeletonDetail, skeletonList } from "./shell.js";
 
 export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
@@ -100,6 +100,8 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
       load();
     } } }, [h("span", { text: "Show older" })])]));
     // Older runs come a page of sessions at a time; the next page adds to the list.
+    // The route reads at most ${SESSIONS_PAGE_MAX} sessions; past that, say where the list stops.
+    else if (data.more && (data.limit || 0) >= ${SESSIONS_PAGE_MAX}) children.push(h("p", { class: "empty", "data-cap": "1", text: "Showing the newest " + ${SESSIONS_PAGE_MAX} + " sessions." }));
     else if (data.more) children.push(h("div", { class: "actions empty" }, [h("button", { class: "btn", type: "button", "data-more": "1", disabled: state.loadingMore, on: { click: function () {
       state.limit = (data.limit || ${SESSIONS_PAGE}) + ${SESSIONS_PAGE};
       state.loadingMore = true;

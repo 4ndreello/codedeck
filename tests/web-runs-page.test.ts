@@ -216,6 +216,16 @@ describe("Runs page script", () => {
     expect(page.gets.at(-1)?.startsWith("/api/sessions/events") ? page.gets.at(-2) : page.gets.at(-1)).toBe("/api/sessions?all=1&limit=200");
   });
 
+  it("says where the list stops once the most sessions a page can read are shown", async () => {
+    const capped = { ...snapshot([...TWO_RUNS().runs, run("Y", [done("yesterday", { runId: "Y" })], "2026-12-18T12:00:00.000Z")]), more: true, limit: 999 };
+    const page = open(TWO_RUNS(), { older: capped });
+    await page.settle();
+    page.list.find((element) => element.getAttribute("data-older") === "1")!.click();
+    await page.settle();
+    expect(page.list.find((element) => element.getAttribute("data-more") === "1")).toBeUndefined();
+    expect(page.list.find((element) => element.getAttribute("data-cap") === "1")?.text).toBe("Showing the newest 999 sessions.");
+  });
+
   it("stops an active worker through /api/sessions/stop", async () => {
     const page = open(TWO_RUNS(), { search: "?run=A&session=w1" });
     await page.settle();
