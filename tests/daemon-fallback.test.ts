@@ -1071,6 +1071,69 @@ describe("Daemon harness tier fallback (TIER-07..TIER-13)", { timeout: 15000 }, 
     expect(fallbacks[0]).toMatchObject({ from: { harness: "claude" }, to: { harness: "opencode" }, reason: "USAGE_LIMIT" });
   });
 
+  // TIER-09: during executeFallback the row is "starting", then "working" with
+  // no pid and no runtime yet while driver.start() is in flight. A send in
+  // that window must queue behind the new tier instead of launching a second
+  // harness on the same session id.
+  it("queues a send that lands while the fallback tier is still starting", async () => {
+    writeConfig({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus-4",
+          fallbacks: [{ harness: "opencode", model: "deepseek-r1" }],
+        },
+      },
+    });
+    daemon = new Daemon();
+
+    const startEntered = Promise.withResolvers<void>();
+    const releaseStart = Promise.withResolvers<void>();
+    const tier1 = makeFakeDriver("claude", {
+      eventsForStart: (start) => [usageLimitEvent(start.sessionId)],
+    });
+    const tier2 = makeFakeDriver("opencode", {
+      onStart: async (_start, attempt) => {
+        if (attempt === 1) {
+          startEntered.resolve();
+          await releaseStart.promise;
+        }
+      },
+      eventsForStart: (start) => [completedEvent(start.sessionId)],
+      eventsForSend: (session) => [completedEvent(session.id)],
+    });
+    seam(daemon).registry.register(tier1.driver);
+    seam(daemon).registry.register(tier2.driver);
+
+    const sessionId = await createSessionViaIpc(daemon, {
+      prompt: "composed",
+      rawPrompt: "task",
+      role: "general",
+      agent: "claude",
+      model: "claude-opus-4",
+      cwd: workDir,
+      noWorktree: true,
+    });
+    await startEntered.promise;
+    expect(seam(daemon).sessions.get(sessionId)?.agent).toBe("opencode");
+
+    const { writes, socket } = fakeSocket();
+    await seam(daemon).handleRequest(
+      { id: "send-race", method: "session.send", params: { id: sessionId, message: "follow up" } },
+      socket,
+    );
+    const res = parseJsonLines(writes)[0];
+
+    expect(res.result).toEqual({ ok: true, queued: true });
+    expect(tier2.sends).toHaveLength(0);
+    expect(tier2.starts).toHaveLength(1);
+
+    releaseStart.resolve();
+    await vi.waitFor(() => expect(tier2.sends).toHaveLength(1), { timeout: 5000 });
+    expect(tier2.sends[0]!.message).toBe("follow up");
+    expect(tier2.starts).toHaveLength(1);
+  });
+
   it("send after a fallback runs on the harness the session ended on", async () => {
     writeConfig({
       agents: {

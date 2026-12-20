@@ -1321,7 +1321,12 @@ class Daemon {
           ? busyHandle as { done?: boolean; drained?: boolean }
           : undefined;
         const runtimeBusy = busyHandle !== undefined && (busyState?.done !== true || busyState?.drained !== true);
-        const busy = s.status === "starting" || runtimeBusy || this.pidMayBeLive(s);
+        // A tier fallback owns the session until its new harness is attached:
+        // the row is starting with no pid and no runtime, so the checks above
+        // cannot see it. Starting a send turn there launches a second harness
+        // on the same session id.
+        const busy =
+          this.fallbackInFlight.has(s.id) || s.status === "starting" || runtimeBusy || this.pidMayBeLive(s);
         if (busy) {
           // One-slot queue, last-wins: persist without holding the lifecycle
           // lock, then converge — the turn may have ended between the busy
