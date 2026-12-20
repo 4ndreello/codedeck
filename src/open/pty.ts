@@ -41,9 +41,157 @@ const SGR_MOUSE_REPORT = /^\u001b\[<[0-9]+;[0-9]+;[0-9]+[Mm]$/;
 // Matching terminal replies needs ESC and BEL in the pattern.
 const TERMINAL_REPLY = /^(?:(?:\u001bP[^\u001b]*\u001b\\)|(?:\u001b\][^\u001b\u0007]*(?:\u0007|\u001b\\))|(?:\u001b\[[?>][0-?]*[ -/]*(?:c|\$y|u|R|n)))+$/; // NOSONAR
 
+/**
+ * How a traced stdin chunk is written. `raw` is the chunk as hex: a keylog of
+ * everything typed or pasted, secrets included. `redacted` keeps the escape
+ * sequences and control bytes that carry no typed text verbatim (as hex) and
+ * replaces everything else with its shape.
+ */
+export type TraceInputMode = "raw" | "redacted";
+
+export type RedactedInputSegment =
+  | string
+  | { printable: number }
+  | { alt: true }
+  | { ss3: true }
+  | { csi: true; params: number; bytes: number }
+  | { unterminated: "csi"; bytes: number }
+  | { osc: number | null; bytes: number }
+  | { dcs: true; bytes: number }
+  | { apc: true; bytes: number }
+  | { pm: true; bytes: number };
+
+const ESC = 0x1b;
+const BEL = 0x07;
+
+// CSI forms that never carry the codepoint of a typed key, so they stay
+// verbatim. Every other CSI keeps only its parameter count and size: the
+// kitty keyboard protocol (`ESC[112u`) and modifyOtherKeys (`ESC[27;5;97~`)
+// put the typed character in the parameters, and Alt+[ then a typed letter
+// reads as a CSI whose final byte is that letter.
+// Known residual: typed text that happens to form an allowlisted shape
+// (Alt+[ then "1;5A", Alt+Shift+O then "A") looks like a real key without timing.
+const VERBATIM_CSI = [
+  /^\u001b\[[IO]$/, // NOSONAR: focus in and out
+  /^\u001b\[20[01]~$/, // NOSONAR: bracketed paste markers
+  /^\u001b\[(?:[0-9]+(?:;[0-9]+)?)?[A-FHPQRSZ]$/, // NOSONAR: arrows, Home, End, F1-F4, Shift+Tab, cursor report
+  /^\u001b\[(?!27[;~])[0-9]+(?:;[0-9]+)?~$/, // NOSONAR: Insert, Delete, PgUp, PgDn, F5-F12
+  SGR_MOUSE_REPORT,
+  /^\u001b\[[?>][0-9;]*(?:c|\$y|u|R|n)$/, // NOSONAR: the terminal replies TERMINAL_REPLY ignores
+];
+// SS3 keys: arrows, Home, End, F1-F4. Other SS3 finals are the application
+// keypad, which types digits and operators.
+const VERBATIM_SS3_FINALS = new Set(Buffer.from("ABCDFHPQRS"));
+const STRING_SEQUENCES: Record<number, "osc" | "dcs" | "apc" | "pm"> = { 0x5d: "osc", 0x50: "dcs", 0x5f: "apc", 0x5e: "pm" };
+
+function isPrintableByte(byte: number): boolean {
+  // Bytes >= 0x80 are UTF-8 text in every terminal this runs under, so they
+  // count as printable: tracing them would leak non-ASCII input.
+  return byte >= 0x20 && byte !== 0x7f;
+}
+
+interface EscapeSequence {
+  length: number;
+  /** Absent when the bytes stay verbatim. */
+  redacted?: RedactedInputSegment;
+}
+
+function csiSequence(chunk: Buffer, start: number): EscapeSequence {
+  // Parameter and intermediate bytes, then one final byte. Typed digits,
+  // spaces and punctuation are in this range too, so nothing here is kept
+  // unless the whole sequence is an allowlisted form.
+  let end = start + 2;
+  while (end < chunk.length && chunk[end] >= 0x20 && chunk[end] <= 0x3f) end++;
+  if (end >= chunk.length || chunk[end] < 0x40 || chunk[end] > 0x7e) {
+    return { length: end - start, redacted: { unterminated: "csi", bytes: end - start } };
+  }
+  const sequence = chunk.subarray(start, end + 1).toString("latin1");
+  if (VERBATIM_CSI.some((form) => form.test(sequence))) return { length: end + 1 - start };
+  const parameters = sequence.slice(2, -1);
+  const bytes = end + 1 - start;
+  return {
+    length: bytes,
+    redacted: { csi: true, params: parameters === "" ? 0 : parameters.split(";").length, bytes },
+  };
+}
+
+function stringSequence(chunk: Buffer, start: number, kind: "osc" | "dcs" | "apc" | "pm"): EscapeSequence {
+  // OSC, DCS, APC, PM: terminal replies whose payload can carry anything (an
+  // OSC 52 clipboard reply is the clipboard), so only the kind and size stay.
+  for (let end = start + 2; end < chunk.length; end++) {
+    let terminator = 0;
+    if (kind === "osc" && chunk[end] === BEL) terminator = 1;
+    else if (chunk[end] === ESC && chunk[end + 1] === 0x5c) terminator = 2;
+    if (terminator === 0) continue;
+    const bytes = end - start - 2;
+    if (kind !== "osc") return { length: end + terminator - start, redacted: { [kind]: true, bytes } as RedactedInputSegment };
+    const code = /^[0-9]+/.exec(chunk.subarray(start + 2, end).toString("latin1"));
+    return { length: end + terminator - start, redacted: { osc: code ? Number(code[0]) : null, bytes } };
+  }
+  // Unterminated, it is as likely Alt+key with typed text after it.
+  return { length: 2, redacted: { alt: true } };
+}
+
+// The ESC-prefixed sequence starting at `start`. A bare ESC whose introducer
+// is missing or is not printable ASCII is one verbatim byte.
+function escapeSequence(chunk: Buffer, start: number): EscapeSequence {
+  const introducer = chunk[start + 1];
+  if (introducer === undefined) return { length: 1 };
+  if (introducer === 0x5b) return csiSequence(chunk, start);
+  if (introducer === 0x4f) {
+    const final = chunk[start + 2];
+    if (final !== undefined && VERBATIM_SS3_FINALS.has(final)) return { length: 3 };
+    if (final !== undefined && final >= 0x40 && final <= 0x7e) return { length: 3, redacted: { ss3: true } };
+    return { length: 2, redacted: { alt: true } };
+  }
+  const kind = STRING_SEQUENCES[introducer];
+  if (kind) return stringSequence(chunk, start, kind);
+  // Alt+key arrives as ESC and the key, so the key is redacted. A control
+  // byte after ESC (Alt+Enter, Alt+Backspace) is handled on its own.
+  return isPrintableByte(introducer) && introducer < 0x80 ? { length: 2, redacted: { alt: true } } : { length: 1 };
+}
+
+/**
+ * A stdin chunk without its typed text. Control bytes, DEL and the escape
+ * sequences that carry no typed text (arrows and other function keys, focus
+ * reports, bracketed-paste markers, SGR mouse reports, terminal replies) stay
+ * verbatim as lowercase hex, because the input gate's decisions turn on them.
+ * Each run of printable bytes becomes its length; any other escape sequence
+ * becomes its kind and shape, without its parameters or payload.
+ */
+export function redactInputChunk(chunk: Buffer): RedactedInputSegment[] {
+  const segments: RedactedInputSegment[] = [];
+  const pushVerbatim = (bytes: Buffer): void => {
+    const last = segments[segments.length - 1];
+    if (typeof last === "string") segments[segments.length - 1] = last + bytes.toString("hex");
+    else segments.push(bytes.toString("hex"));
+  };
+  let index = 0;
+  while (index < chunk.length) {
+    const byte = chunk[index];
+    if (byte === ESC) {
+      const { length, redacted } = escapeSequence(chunk, index);
+      if (redacted) segments.push(redacted);
+      else pushVerbatim(chunk.subarray(index, index + length));
+      index += length;
+    } else if (isPrintableByte(byte)) {
+      let end = index;
+      while (end < chunk.length && chunk[end] !== ESC && isPrintableByte(chunk[end])) end++;
+      segments.push({ printable: end - index });
+      index = end;
+    } else {
+      pushVerbatim(chunk.subarray(index, index + 1));
+      index++;
+    }
+  }
+  return segments;
+}
+
 export interface InputGateOptions {
   inject: (keystrokes: string) => void;
   trace?: (event: Record<string, unknown>) => void;
+  /** How stdin chunks are traced; `redacted` unless a caller asks for `raw`. */
+  traceInput?: TraceInputMode;
   setTimeout?: typeof globalThis.setTimeout;
   clearTimeout?: typeof globalThis.clearTimeout;
   now?: () => number;
@@ -54,13 +202,16 @@ export interface InputGateOptions {
  * can arrive while someone is typing, turning "Bora tamb" into
  * "Bora tamb/rename XPto xyz" and submitting both as one prompt. Hold the
  * rename until the input is clean and the user has been quiet for 300 ms.
- * Tracing is on by default under `sessionsDir()`. Set `CODEDECK_PTY_DEBUG` to
- * an absolute path to choose another file, or to `off` or `0` to disable it.
+ * Tracing is on by default under `sessionsDir()`, with typed text redacted
+ * (see `redactInputChunk`). Set `CODEDECK_PTY_DEBUG` to an absolute path to
+ * choose another file, or to `raw` or `full` to keep the default file; both
+ * trace input raw, as hex. Set it to `off` or `0` to disable tracing.
  */
 export function createInputGate(options: InputGateOptions) {
   const schedule = options.setTimeout ?? globalThis.setTimeout;
   const cancel = options.clearTimeout ?? globalThis.clearTimeout;
   const now = options.now ?? Date.now;
+  const traceInput = options.traceInput ?? "redacted";
   const record = options.trace
     ? (event: Record<string, unknown>): void => {
         try {
@@ -97,7 +248,10 @@ export function createInputGate(options: InputGateOptions) {
 
   const recordInput = (chunk: Buffer, ignored: "focus" | "reply" | null): void => {
     if (!record) return;
-    record({ kind: "input", chunk: chunk.toString("hex"), ignored, ...state() });
+    const input = traceInput === "raw"
+      ? { chunk: chunk.toString("hex") }
+      : { bytes: chunk.length, segments: redactInputChunk(chunk) };
+    record({ kind: "input", ...input, ignored, ...state() });
   };
 
   const clearTimer = (): void => {
@@ -497,7 +651,12 @@ export function startPtySession(options: PtyStartOptions): PtySession {
   const traceSetting = options.debugFile ?? process.env.CODEDECK_PTY_DEBUG;
   const sessions = sessionsDir();
   const traceEnabled = traceSetting !== "off" && traceSetting !== "0";
-  const debugFile = traceSetting === undefined || traceSetting === ""
+  // The default trace runs for everyone, so it records input without its
+  // text. Raw input is opt-in: an explicit trace file, or `raw`/`full`.
+  const defaultTrace = traceSetting === undefined || traceSetting === "";
+  const rawDefaultTrace = traceSetting === "raw" || traceSetting === "full";
+  const traceInput: TraceInputMode = defaultTrace ? "redacted" : "raw";
+  const debugFile = defaultTrace || rawDefaultTrace
     ? path.join(sessions, `pty-trace-${process.pid}-${Date.now().toString(36)}.ndjson`)
     : traceSetting;
   let traceFd: number | undefined;
@@ -564,6 +723,9 @@ export function startPtySession(options: PtyStartOptions): PtySession {
           closeTrace();
         }
       };
+  // The first line says how input is traced. Pruning reads it to tell these
+  // traces from the keylogs written before input was redacted.
+  trace?.({ kind: "start", input: traceInput });
 
   // Raw mode makes the parent a transparent wire: Ctrl+C stops being a signal
   // here and becomes the byte the inner pty's line discipline interprets,
@@ -585,7 +747,7 @@ export function startPtySession(options: PtyStartOptions): PtySession {
   const inject = (keystrokes: string): void => {
     write(keystrokes);
   };
-  const gate = createInputGate({ inject, trace });
+  const gate = createInputGate({ inject, trace, traceInput });
 
   const forward = (chunk: Buffer): void => {
     gate.observe(chunk);
@@ -649,16 +811,39 @@ export function startPtySession(options: PtyStartOptions): PtySession {
   return { child, inject, dispose };
 }
 
+// Every trace this version writes starts with its `start` line. Traces from
+// earlier versions do not, and recorded every keystroke as hex.
+const TRACE_START_PREFIX = '{"kind":"start",';
+
+function isLegacyTrace(tracePath: string, size: number): boolean {
+  // Empty is a trace another session has just created and not yet started.
+  if (size === 0) return false;
+  try {
+    const fd = fs.openSync(tracePath, "r");
+    try {
+      const head = Buffer.alloc(TRACE_START_PREFIX.length);
+      const read = fs.readSync(fd, head, 0, head.length, 0);
+      return head.subarray(0, read).toString("utf8") !== TRACE_START_PREFIX;
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+}
+
 function prunePtyTraces(directory: string): void {
   try {
     const traces = fs.readdirSync(directory, { withFileTypes: true })
       .filter((file) => file.isFile() && /^pty-trace-.*\.ndjson$/.test(file.name))
-      .map((file) => ({
-        tracePath: path.join(directory, file.name),
-        mtimeMs: fs.statSync(path.join(directory, file.name)).mtimeMs,
-      }))
-      .sort((a, b) => b.mtimeMs - a.mtimeMs)
-      .slice(9);
-    for (const { tracePath } of traces) fs.rmSync(tracePath, { force: true });
+      .map((file) => {
+        const tracePath = path.join(directory, file.name);
+        const { mtimeMs, size } = fs.statSync(tracePath);
+        return { tracePath, mtimeMs, size };
+      })
+      .sort((a, b) => b.mtimeMs - a.mtimeMs);
+    for (const [index, { tracePath, size }] of traces.entries()) {
+      if (index >= 9 || isLegacyTrace(tracePath, size)) fs.rmSync(tracePath, { force: true });
+    }
   } catch {}
 }
