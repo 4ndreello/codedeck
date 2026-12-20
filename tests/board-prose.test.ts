@@ -104,6 +104,7 @@ describe("role prompts: the reviewer reads its card", () => {
   it.each(["prompts/roles", "agents"])("pins the reviewer board write limit in %s", (directory) => {
     const body = fs.readFileSync(path.join(root, "plugin", directory, "reviewer.md"), "utf8");
 
+    expect(body).toContain("## Your card\n\nWhen the briefing names a board card, read it first:");
     expect(body).toContain('Your only board write is `codedeck board note <id> "<text>"`, for a finding that must outlive the review.');
     expect(body).toContain("Do not create, edit, move, spec or archive a card: those are the owner's decisions, and moving a card to `review` before the owner has read this review defeats the board.");
   });

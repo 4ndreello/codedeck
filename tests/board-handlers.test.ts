@@ -214,6 +214,21 @@ describe("handleBoardRequest spec", () => {
     expect(store.log(1).map((event) => event.type)).toEqual(["created", "spec_revised"]);
   });
 
+  it("stores and returns spec text exactly, including an empty revision", () => {
+    request("board.add", { project: "/repo", title: "Login flow", author: "human" });
+    const body = "  Spec\n\n";
+
+    expect(request("board.get", { cardId: 1 }).result.spec).toBeNull();
+    request("board.spec", { cardId: 1, body, author: "human" });
+    expect(store.revision(1)?.body).toBe(body);
+    expect(request("board.get", { cardId: 1 }).result.spec).toBe(body);
+
+    request("board.spec", { cardId: 1, body: "", author: "human" });
+    expect(store.revision(1)?.body).toBe("");
+    expect(request("board.get", { cardId: 1 }).result.spec).toBe("");
+    expect(request("board.get", { cardId: 1, revision: 1 }).result.spec).toBe(body);
+  });
+
   it("answers SPEC_TOO_LARGE for a body over 262144 UTF-8 bytes and stores nothing", () => {
     request("board.add", { project: "/repo", title: "Login flow", author: "human" });
     const body = "é".repeat(131073); // 262146 bytes
@@ -262,6 +277,19 @@ describe("handleBoardRequest spec", () => {
     ]);
     expect(response.result.revisions[0]).not.toHaveProperty("body");
     expect(response.result.log.map((event: any) => event.type)).toEqual(["created", "spec_revised"]);
+  });
+
+  it("creates revision 1 and logs it through board.add with an empty spec", () => {
+    const response = request("board.add", {
+      project: "/repo", title: "Login flow", spec: "", author: "human",
+    });
+
+    expect(response.result.card.revision).toBe(1);
+    expect(store.revision(1)?.body).toBe("");
+    expect(store.log(1).map(({ type, data }) => ({ type, data }))).toEqual([
+      { type: "created", data: {} },
+      { type: "spec_revised", data: { revision: 1 } },
+    ]);
   });
 
   it("answers board.add with a spec as revision 1 in one card", () => {

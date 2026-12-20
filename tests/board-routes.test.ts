@@ -118,6 +118,21 @@ describe("GET /api/board/card", () => {
     });
   });
 
+  it.each(["  Current spec\n\n", "", null])("returns spec %j unchanged", async (spec) => {
+    const current = { ...card, revision: spec === null ? 0 : 1 };
+    const currentRevisions = spec === null ? [] : revisions;
+    const { handle } = await start(async () => ({
+      card: current, spec, revisions: currentRevisions, log,
+    }));
+
+    const response = await sessionFetch(handle)(`${handle.baseUrl}/api/board/card?id=7`);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      card: current, spec, revisions: currentRevisions, log,
+    });
+  });
+
   it("returns the text of the revision asked for", async () => {
     const { handle, request } = await start(async () => ({
       card,
@@ -171,11 +186,12 @@ describe("GET /api/board/card", () => {
     expect(await response.json()).toEqual({ error: "no daemon" });
   });
 });
-it("answers 404 for revision zero through the real board handler", async () => {
+it("preserves stored specs and answers 404 for revision zero through the real board handler", async () => {
   const db = new Database(":memory:");
   try {
     const board = new BoardStore(db.getHandle());
     const card = board.add({ project: "/repo", title: "Card", spec: "Spec", author: "human" });
+    const emptyCard = board.add({ project: "/repo", title: "No revision", author: "human" });
     const { handle } = await start((method, params) => new Promise((resolve, reject) => {
       handleBoardRequest(method, params as Record<string, unknown>, {
         board, sessions: { listByCards: () => [] }, liveStatus: session => session.status,
@@ -187,6 +203,17 @@ it("answers 404 for revision zero through the real board handler", async () => {
     const response = await sessionFetch(handle)(`${handle.baseUrl}/api/board/card?id=${card.id}&revision=0`);
     expect(response.status).toBe(404);
     expect(await response.json()).toEqual({ error: `Card "${card.id}" has no revision 0` });
+    const fetch = sessionFetch(handle);
+    for (const body of ["  Spec\n\n", ""]) {
+      board.writeSpec(card.id, body, "human");
+      expect(board.revision(card.id)?.body).toBe(body);
+      const current = await fetch(`${handle.baseUrl}/api/board/card?id=${card.id}`);
+      expect(current.status).toBe(200);
+      expect((await current.json()).spec).toBe(body);
+    }
+    const withoutRevision = await fetch(`${handle.baseUrl}/api/board/card?id=${emptyCard.id}`);
+    expect(withoutRevision.status).toBe(200);
+    expect((await withoutRevision.json()).spec).toBeNull();
   } finally {
     db.close();
   }

@@ -46,3 +46,12 @@ Work in this run:
 - `scripts/pty-gate.sh` locally; CI runs it.
 - `claude plugin validate --strict plugin/` fails on this machine on `plugin/hooks/register.tsx`, a file this work does not touch. It passes in CI.
 - The design document still describes the page under the old top bar.
+
+## After the merge
+
+Written after the autonomous run, at the user's request.
+
+- Pull request 168 was squash-merged with its four checks green.
+- A fifth independent verification found no code defect and 5 test gaps. Four test commits closed them, and the spec now states that an empty revision reads as the empty string and only a card with no revision has no spec.
+- A sixth verification, by a different model, again found no code defect and 5 new test gaps: an empty spec in the plain CLI output, CRLF and Unicode kept in spec text, the full revision list through the API, a project path ending in whitespace, a session with no role, and spec whitespace on the page. They are listed in `validation.md` and are not fixed.
+- The user stopped the fix-and-verify loop there. The last verdict on file is FAIL and the flow ends without a formal PASS. Rounds 3 to 6 found no code that violates the spec.

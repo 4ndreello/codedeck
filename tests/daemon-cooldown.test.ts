@@ -81,6 +81,54 @@ afterEach(() => {
 });
 
 describe("Daemon harness cooldowns (TIER-14..TIER-16)", () => {
+  it("links a card and its child when the primary tier is in cooldown", async () => {
+    const until = new Date(Date.now() + 60 * 60_000);
+    registerDrivers(makeFakeDriver("claude"), cooldownCompletedDriver("opencode"));
+    daemon = env.startRole({
+      harness: "claude", model: "claude-opus", effort: "high",
+      fallbacks: [{ harness: "opencode", model: "deepseek/r1" }],
+    });
+    (seam(daemon) as unknown as { cooldowns: { set(h: AgentId, u: Date, r?: string): void } }).cooldowns.set(
+      "claude", until, "USAGE_LIMIT",
+    );
+    const { card } = await rpc(daemon, "board.add", {
+      project: workDir, title: "Fallback work", author: "human",
+    });
+
+    const parent = await rpc(daemon, "session.create", {
+      ...cooldownSession("parent"), cardId: card.id,
+    });
+
+    expect(parent.skippedTiers).toEqual([
+      { harness: "claude", model: "claude-opus", until: until.toISOString() },
+    ]);
+    expect(parent.session.agent).toBe("opencode");
+    expect(parent.session.cardId).toBe(card.id);
+    expect(seam(daemon).sessions.get(parent.session.id)?.cardId).toBe(card.id);
+    expect(seam(daemon).board.get(card.id).stage).toBe("doing");
+    const events = () => seam(daemon!).board.log(card.id).map(({ type, author, data }) => ({ type, author, data }));
+    expect(events()).toEqual([
+      { type: "created", author: "human", data: {} },
+      { type: "session_linked", author: "system", data: { sessionId: parent.session.id } },
+      { type: "stage_changed", author: "system", data: { from: "backlog", to: "doing" } },
+    ]);
+
+    const child = await rpc(daemon, "session.create", {
+      ...cooldownSession("child"), parentId: parent.session.id,
+    });
+    expect(child.skippedTiers).toEqual(parent.skippedTiers);
+    expect(child.session.agent).toBe("opencode");
+    expect(child.session.cardId).toBe(card.id);
+    expect(seam(daemon).sessions.get(child.session.id)?.cardId).toBe(card.id);
+    expect(events()).toEqual([
+      { type: "created", author: "human", data: {} },
+      { type: "session_linked", author: "system", data: { sessionId: parent.session.id } },
+      { type: "stage_changed", author: "system", data: { from: "backlog", to: "doing" } },
+      { type: "session_linked", author: "system", data: { sessionId: child.session.id } },
+    ]);
+    await waitFor(() => seam(daemon!).sessions.get(child.session.id)?.status === "completed", "child completion");
+  });
+
   it("marks cooldown until resetsAt on USAGE_LIMIT even with no fallback and exposes it in doctor", async () => {
     const resetsAt = new Date(Date.now() + 90 * 60_000).toISOString();
     const failure: FailureInfo = {
