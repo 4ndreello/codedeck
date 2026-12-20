@@ -113,12 +113,14 @@ Codedeck is consumed by agents as a subprocess, so failures are machine-readable
 
 ```ts
 AgentEvent =
-  | session.started | turn.started | text.delta | message
+  | session.started | turn.started | text.delta | message | message.queued
   | tool.started | tool.completed | file.changed
   | permission.requested | permission.resolved
   | usage.updated | turn.completed
   | session.completed | session.failed | session.fallback | error
 ```
+
+This is event schema v1, frozen: every event carries `schemaVersion: 1`, and [docs/events.md](docs/events.md) lists each type's fields, the failure codes, the exit codes and which changes would need a v2.
 
 Every event is persisted with its original `raw` payload intact for debugging and future compatibility.
 
