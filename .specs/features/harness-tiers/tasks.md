@@ -542,8 +542,8 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] `SessionDriver.start` e `SessionDriver.attach` encaminham `logGeneration`
-- [ ] Gate passa: `npx vitest run tests/session-driver-sandbox.test.ts tests/session-runtime.test.ts && npx tsc --noEmit -p .`
+- [x] `SessionDriver.start` e `SessionDriver.attach` encaminham `logGeneration`
+- [x] Gate passa: `npx vitest run tests/session-driver-sandbox.test.ts tests/session-runtime.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: unit
 **Gate**: full

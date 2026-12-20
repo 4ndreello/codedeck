@@ -91,6 +91,7 @@ export abstract class SessionDriver implements AgentDriver {
       args: this.buildArgs(options),
       cwd: options.cwd,
       nativeSessionId: options.resumeSessionId,
+      logGeneration: options.logGeneration,
       hooks: this.hooks,
       env: {
         ...env,
@@ -123,6 +124,7 @@ export abstract class SessionDriver implements AgentDriver {
       nativeSessionId: req.nativeSessionId,
       logOffset: req.logOffset,
       stderrOffset: req.stderrOffset,
+      logGeneration: req.logGeneration,
       hooks: this.hooks,
     });
     this.handles.set(req.sessionId, runtime);
