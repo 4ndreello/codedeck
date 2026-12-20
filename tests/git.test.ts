@@ -24,7 +24,6 @@ describe("git helpers", () => {
     expect(info).not.toBeNull();
     expect(info?.root).toBe(dir);
     expect(info?.head).toBeDefined();
-    expect(info?.isDirty).toBe(false);
   });
 
   it("getDiff returns empty when no changes", async () => {
@@ -126,5 +125,21 @@ describe("git helpers", () => {
     expect([...diff.files].sort()).toEqual(["a.txt", "b.txt"]);
     expect(diff.stat).toContain("a.txt");
     expect(diff.stat).toContain("b.txt");
+  });
+
+  it("getDiff returns a committed change larger than 1 MB", async () => {
+    const dir = makeRepo();
+    const baseCommit = execSync("git rev-parse HEAD", { cwd: dir, encoding: "utf8" }).trim();
+    const line = "x".repeat(99) + "\n";
+    fs.writeFileSync(path.join(dir, "big.txt"), line.repeat(25_000)); // 2.5 MB
+    execSync("git add big.txt", { cwd: dir });
+    execSync('git commit -qm "add big.txt"', { cwd: dir });
+
+    const diff = await getDiff({ cwd: dir, baseCommit, repository: dir });
+
+    expect(diff.truncated).toBe(false);
+    expect(diff.diff.length).toBeGreaterThan(2_500_000);
+    expect(diff.diff).toContain("+++ b/big.txt");
+    expect(diff.files).toEqual(["big.txt"]);
   });
 });

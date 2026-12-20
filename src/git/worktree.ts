@@ -49,8 +49,9 @@ export async function createWorktree(options: {
   }
 
   try {
-    // Create worktree from HEAD
-    await execFileAsync("git", ["worktree", "add", "-b", branch, worktreePath, "HEAD"], { cwd: repoRoot });
+    // Branch from the SHA read above, not "HEAD" again: a commit landing in
+    // between would leave baseCommit behind the branch point.
+    await execFileAsync("git", ["worktree", "add", "-b", branch, worktreePath, baseCommit ?? "HEAD"], { cwd: repoRoot });
   } catch (err: unknown) {
     // If branch exists, try without -b
     const msg = err instanceof Error ? err.message : String(err);
