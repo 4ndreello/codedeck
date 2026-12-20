@@ -1,4 +1,7 @@
 import { Command } from "commander";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildUsageQueryParams } from "../src/core/usage-query.js";
 import { normalizeUsageInterval } from "../src/web/usage-page.js";
@@ -14,7 +17,20 @@ vi.mock("../src/daemon/ipc.js", () => ({
   },
 }));
 
-const { registerUsageCommand } = await import("../src/cli/commands/usage.js");
+const resolverInstances = vi.hoisted(() => ({ count: 0 }));
+
+vi.mock("../src/git/remote-project.js", () => ({
+  RemoteProjectResolver: class {
+    constructor() {
+      resolverInstances.count += 1;
+    }
+    async resolveAll(dirs: Iterable<string>) {
+      return new Map([...dirs].map((dir) => [dir, null]));
+    }
+  },
+}));
+
+const { registerUsageCommand, fetchUsageQuery } = await import("../src/cli/commands/usage.js");
 
 const runSummary = {
   runId: "run-1",
@@ -150,6 +166,29 @@ describe("buildUsageQueryParams", () => {
 });
 
 describe("usage CLI", () => {
+  it("reuses one remote resolver across SQLite fallback queries", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "usage-fallback-"));
+    vi.stubEnv("CODEDECK_DIR", tmp);
+    vi.stubEnv("CODEDECK_CONFIG_DIR", path.join(tmp, "config"));
+    try {
+      const { getPaths } = await import("../src/config/paths.js");
+      const { Database } = await import("../src/store/database.js");
+      fs.mkdirSync(path.dirname(getPaths().db), { recursive: true });
+      new Database(getPaths().db).close();
+      request.mockRejectedValue(new Error("daemon down"));
+      resolverInstances.count = 0;
+
+      const first = await fetchUsageQuery({ period: "all" });
+      await fetchUsageQuery({ period: "all" });
+
+      expect(first.totals.sessionCount).toBe(0);
+      expect(resolverInstances.count).toBe(1);
+    } finally {
+      vi.unstubAllEnvs();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it("exits 3 when the daemon cannot be started", async () => {
     ensureDaemonStarted.mockRejectedValueOnce(new Error("socket denied"));
 

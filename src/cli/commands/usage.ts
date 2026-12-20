@@ -10,6 +10,7 @@ import { renderSnapshot } from "../usage/snapshot.js";
 import type { DashboardFetcher } from "../usage/dashboard.js";
 import type { backfillUsage } from "./usage-backfill.js";
 import type { launchWebPage } from "../web-launch.js";
+import type { RemoteProjectResolver } from "../../git/remote-project.js";
 
 export interface UsageCommandOptions {
   json?: boolean;
@@ -82,6 +83,10 @@ function renderUsageSnapshot(
   return ["Usage by origin", ...rows].join("\n");
 }
 
+// One per process, created on the first SQLite fallback, so the ticks of
+// `usage --watch` reuse its cached remotes instead of spawning git each time.
+let fallbackResolver: RemoteProjectResolver | undefined;
+
 export async function fetchUsageQuery(params: UsageQueryParams): Promise<UsageQueryResult> {
   const client = new IpcClient();
   try {
@@ -119,12 +124,15 @@ export async function fetchUsageQuery(params: UsageQueryParams): Promise<UsageQu
     const { Database } = await import("../../store/database.js");
     const { loadConfig, resolveProjectAliases } = await import("../../config/config.js");
     const { queryUsageByProject } = await import("../../store/usage-projects.js");
-    const { RemoteProjectResolver } = await import("../../git/remote-project.js");
+    if (!fallbackResolver) {
+      const { RemoteProjectResolver } = await import("../../git/remote-project.js");
+      fallbackResolver = new RemoteProjectResolver();
+    }
     const projectAliases = resolveProjectAliases(loadConfig());
     const db = new Database(paths.db, { readOnly: true });
     try {
       const store = new SessionStore(db.getHandle());
-      return await queryUsageByProject(store, params, { projectAliases, resolver: new RemoteProjectResolver() });
+      return await queryUsageByProject(store, params, { projectAliases, resolver: fallbackResolver });
     } finally {
       db.close();
     }
