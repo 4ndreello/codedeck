@@ -101,6 +101,42 @@ describe("waitForSession", () => {
     await expect(resultPromise).resolves.toMatchObject({ status: "completed" });
   });
 
+  // TIER-09: an intermediate USAGE_LIMIT frame is not the end. The loop wakes
+  // on it, re-reads the row, and keeps waiting while the session descends.
+  it("keeps waiting when a terminal frame arrives while the row is still active", async () => {
+    const client = new FakeWaitClient("working");
+    let resolved = false;
+    const resultPromise = waitForSession(client, "e395", {
+      retryDelayMs: 0,
+      sleep: async () => {},
+    }).then((session) => {
+      resolved = true;
+      return session;
+    });
+
+    await Promise.resolve();
+    client.emit({
+      type: "session.failed",
+      sessionId: client.session.id,
+      timestamp: new Date().toISOString(),
+      error: "You've hit your usage limit",
+      failure: { code: "USAGE_LIMIT", blame: "infra", retryable: true },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(resolved).toBe(false);
+
+    client.session.status = "completed";
+    client.emit({
+      type: "session.completed",
+      sessionId: client.session.id,
+      timestamp: new Date().toISOString(),
+      reason: "done",
+    });
+
+    await expect(resultPromise).resolves.toMatchObject({ status: "completed" });
+    expect(client.subscribeCount).toBeGreaterThanOrEqual(2);
+  });
+
   it("returns an already terminal session without subscribing", async () => {
     const client = new FakeWaitClient("failed");
     client.session.failure = {
