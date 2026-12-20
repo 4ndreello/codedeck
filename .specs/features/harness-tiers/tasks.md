@@ -1203,3 +1203,33 @@ T33 -> T34 -> T35
 | T33: `src/web/setup-routes.ts` | Web | unit | unit | ✅ OK |
 | T34: `src/web/setup-page.ts` | Web | unit | unit | ✅ OK |
 | T35: docs | Documentação | none | none | ✅ OK |
+
+---
+
+### Phase 7: Teto de tiers (adicionada durante a execução)
+
+### T36: Limitar a role a 3 tiers em `resolveRoleTiers` e avisar no `doctor`
+
+**What**: `resolveRoleTiers` devolve no máximo 3 tiers (principal + 2 fallbacks válidos e distintos, na ordem do arquivo). Exportar a constante `MAX_ROLE_TIERS = 3` e uma função que lista as entradas válidas descartadas pelo teto. `codedeck doctor` lista um aviso por role com cada harness e modelo ignorado.
+**Where**: `src/config/config.ts`
+**Depends on**: T11
+**Reuses**: `resolveRoleTiers` (`src/config/config.ts`), seção de tiers de `src/cli/commands/doctor.ts`
+**Requirement**: TIER-21
+
+**Tools**:
+
+- MCP: NONE
+- Skill: NONE
+
+**Done when**:
+
+- [ ] Binding com 4 fallbacks válidos e distintos resolve exatamente 3 tiers: o principal e os 2 primeiros fallbacks
+- [ ] Entradas inválidas ou repetidas não contam para o teto (principal + 1 inválido + 2 válidos resolve 3 tiers)
+- [ ] `codedeck doctor` (humano e `--json`) avisa a role e cada harness e modelo ignorado pelo teto; sem excedente não há aviso
+- [ ] Gate passa: `npx vitest run tests/config-tiers.test.ts tests/doctor-roles.test.ts && npx tsc --noEmit -p .`
+
+**Tests**: unit
+**Gate**: full
+
+**Commit**: `feat(config): Cap role tiers at three`
+

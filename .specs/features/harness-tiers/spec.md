@@ -43,6 +43,7 @@ O usuário quer declarar uma ordem por role (ex.: claude, depois deepseek via op
 | `effort` do fallback | Usa o do próprio tier; sem ele, herda o da sessão | `run` exige effort; a sessão já tem um resolvido | n |
 | Padrões de detecção por harness | Só entram padrões com amostra real capturada em `tests/fixtures/<harness>/`. Há amostra hoje de codex, antigravity e opencode; claude, grok e omp precisam de captura no Design | Não sei o texto exato que claude, grok e omp emitem ao bater no limite; inventar padrão gera falso positivo ou não detecta | n |
 | Onde o limite é procurado | No texto de erro do harness (frame de falha e stderr), nunca na saída do trabalho do agente | Um teste que imprime "usage limit" não pode disparar fallback; mesma cautela dos `HARNESS_CRASH_PATTERNS` | n |
+| Teto de tiers | No máximo 3 tiers por role, contando o principal (até 2 fallbacks); o excedente é ignorado na ordem do arquivo | Pedido do usuário durante a execução ("até 3"). Evita uma sessão que percorre harnesses demais | y |
 | Edição dos tiers | P1 pelo `config.json`; edição na página Setup e no `codedeck setup` é P2 | O motor entrega valor sozinho; a UI de lista ordenada é trabalho separado | n |
 
 **Open questions:** none - all resolved or logged above. As linhas com `n` são padrões que escolhi; mude qualquer uma antes de aprovar.
@@ -83,6 +84,8 @@ O usuário quer declarar uma ordem por role (ex.: claude, depois deepseek via op
 3. IF `fallbacks` está ausente ou não é uma lista THEN the system SHALL resolver a role com um único tier, igual a hoje (TIER-05)
 4. IF uma entrada repete o harness e o modelo de um tier anterior THEN the system SHALL ignorar a repetição (TIER-05)
 5. WHEN `codedeck doctor` roda e um tier de fallback aponta para um harness não detectado THEN ele SHALL listar o aviso com a role e o harness (TIER-06)
+6. IF `fallbacks` tem mais de 2 entradas válidas e distintas THEN the system SHALL usar só as 2 primeiras, de modo que uma role tenha no máximo 3 tiers contando o principal (TIER-21)
+7. WHEN `codedeck doctor` roda e uma role tem entradas de fallback além do teto de 3 tiers THEN ele SHALL listar o aviso com a role e cada harness e modelo ignorado (TIER-21)
 
 **Independent Test**: editar `config.json` com dois fallbacks e ver `codedeck doctor` listar os três tiers da role, na ordem.
 
@@ -159,6 +162,7 @@ O usuário quer declarar uma ordem por role (ex.: claude, depois deepseek via op
 
 1. WHEN o usuário adiciona, remove ou reordena fallbacks de uma role na página Setup e salva THEN `agents.<role>.fallbacks` SHALL refletir a lista na ordem exibida (TIER-19)
 2. IF o usuário escolhe para um fallback o mesmo harness e modelo de outro tier da role THEN a página SHALL recusar salvar e apontar a linha repetida (TIER-19)
+4. WHILE uma role já tem 3 tiers na página Setup the system SHALL ocultar o controle de adicionar fallback, e a rota de salvar SHALL recusar com erro uma lista com mais de 2 fallbacks (TIER-21)
 3. WHEN `codedeck setup` grava bindings de uma role THEN ele SHALL preservar os `fallbacks` que já estavam no arquivo (TIER-20)
 
 **Independent Test**: reordenar dois fallbacks no Setup, salvar e conferir a ordem em `config.json`.
@@ -216,8 +220,9 @@ O usuário quer declarar uma ordem por role (ex.: claude, depois deepseek via op
 | TIER-18 | P2: Caminho dos tiers visível | Phase 5 (T26, T30-T32) | Pending |
 | TIER-19 | P2: Editar tiers no Setup | Phase 6 (T33-T34) | Pending |
 | TIER-20 | P2: Editar tiers no Setup | Phase 2 (T9-T10) | Done |
+| TIER-21 | P1: Tiers por role no config | Tasks | In Tasks |
 
-**Coverage:** 20 total, 20 mapped to tasks, 0 unmapped
+**Coverage:** 21 total, 21 mapped to tasks, 0 unmapped
 
 ---
 
