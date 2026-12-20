@@ -29,6 +29,17 @@ function session(overrides: Partial<Session> & { id: string }): Session {
 const ev = (event: Record<string, unknown>): AgentEvent =>
   ({ sessionId: "s", agent: "codex", timestamp: T, ...event }) as unknown as AgentEvent;
 
+function fallbackEvent(timestamp = T) {
+  return ev({
+    type: "session.fallback",
+    from: { harness: "claude", model: "claude-opus-4" },
+    to: { harness: "opencode", model: "deepseek-r1" },
+    reason: "USAGE_LIMIT",
+    tier: 1,
+    timestamp,
+  });
+}
+
 describe("describeActivity", () => {
   it("names the latest tool call with its main argument", () => {
     const events = [
@@ -261,14 +272,7 @@ describe("GET /api/sessions/events", () => {
   });
 
   it("keeps every session.fallback from the session.get fallbacks list outside the recent window", async () => {
-    const fallback = ev({
-      type: "session.fallback",
-      timestamp: "2026-12-18T16:00:00.000Z",
-      from: { harness: "claude", model: "claude-opus-4" },
-      to: { harness: "opencode", model: "deepseek-r1" },
-      reason: "USAGE_LIMIT",
-      tier: 1,
-    });
+    const fallback = fallbackEvent("2026-12-18T16:00:00.000Z");
     const later = Array.from({ length: RECENT_EVENTS + 1 }, (_value, index) =>
       ev({
         type: "tool.started",
@@ -325,13 +329,7 @@ describe("describeEvent", () => {
   });
 
   it("describes session.fallback with from, to and reason", () => {
-    expect(describeEvent(ev({
-      type: "session.fallback",
-      from: { harness: "claude", model: "claude-opus-4" },
-      to: { harness: "opencode", model: "deepseek-r1" },
-      reason: "USAGE_LIMIT",
-      tier: 1,
-    }))).toEqual({
+    expect(describeEvent(fallbackEvent())).toEqual({
       time: T,
       kind: "fallback",
       argument: "claude/claude-opus-4 -> opencode/deepseek-r1 (USAGE_LIMIT)",
