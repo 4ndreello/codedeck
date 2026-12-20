@@ -87,6 +87,28 @@ beforeEach(() => {
   });
 });
 
+function failedRow(blame: "task" | "harness" | "infra", status: Session["status"] = "failed"): Session {
+  const code = status === "orphaned" ? "PROCESS_DIED" : "X";
+  return sessionRow({ status, failure: { code, blame, retryable: blame === "harness" } });
+}
+
+// Starts a follow and waits until it has subscribed. Wrapped in an object so
+// the caller gets the pending run back instead of awaiting it here.
+async function startFollow(...flags: string[]): Promise<{ run: Promise<unknown> }> {
+  const run = followLogs(...flags);
+  await vi.waitFor(() => expect(onDone).toBeDefined());
+  return { run };
+}
+
+async function expectExit(run: Promise<unknown>, code: number): Promise<void> {
+  await vi.waitFor(() => expect(exits).toEqual([code]));
+  await run;
+}
+
+function printed(stream: "log" | "error"): string[] {
+  return vi.mocked(console[stream]).mock.calls.map((args) => args.join(" "));
+}
+
 afterEach(() => {
   for (const { event, listener } of signalListeners) process.removeListener(event, listener as any);
   vi.restoreAllMocks();
@@ -101,8 +123,7 @@ afterEach(() => {
 // intermediate USAGE_LIMIT the daemon persists while it starts the next tier.
 describe("codedeck logs --follow across a tier fallback", () => {
   it("keeps following until the row is terminal, then exits on that outcome", async () => {
-    const run = followLogs();
-    await vi.waitFor(() => expect(onEvent).toBeDefined());
+    const { run } = await startFollow();
 
     onEvent?.(usageLimitEvent());
     await new Promise((resolve) => setTimeout(resolve, 25));
@@ -112,19 +133,16 @@ describe("codedeck logs --follow across a tier fallback", () => {
     onEvent?.(usageLimitEvent());
 
     // USAGE_LIMIT with no tier left is infra: 3, like run and wait.
-    await vi.waitFor(() => expect(exits).toEqual([3]));
-    await run;
+    await expectExit(run, 3);
   });
 
   it("exits 0 on a completed session", async () => {
-    const run = followLogs();
-    await vi.waitFor(() => expect(onEvent).toBeDefined());
+    const { run } = await startFollow();
 
     current = sessionRow({ status: "completed" });
     onEvent?.(completedEvent());
 
-    await vi.waitFor(() => expect(exits).toEqual([0]));
-    await run;
+    await expectExit(run, 0);
   });
 });
 
@@ -135,42 +153,28 @@ describe("codedeck logs --follow exit code", () => {
     ["harness", 2],
     ["infra", 3],
   ] as const)("exits %s failures with %i when the terminal frame arrives", async (blame, code) => {
-    const run = followLogs();
-    await vi.waitFor(() => expect(onEvent).toBeDefined());
+    const { run } = await startFollow();
 
-    current = sessionRow({ status: "failed", failure: { code: "X", blame, retryable: false } });
+    current = failedRow(blame);
     onEvent?.(failedEvent(blame));
     onDone?.();
 
-    await vi.waitFor(() => expect(exits).toEqual([code]));
-    await run;
+    await expectExit(run, code);
   });
 
-  it("does not exit 0 when the stream ends before the failed row is read", async () => {
-    const run = followLogs();
-    await vi.waitFor(() => expect(onDone).toBeDefined());
+  // A stream that ends before the failed row is read must not exit 0, and an
+  // orphaned row is as terminal as a failed one.
+  it.each(["failed", "orphaned"] as const)("reads a %s row when the stream ends first", async (status) => {
+    const { run } = await startFollow();
 
-    current = sessionRow({ status: "failed", failure: { code: "X", blame: "harness", retryable: true } });
+    current = failedRow("harness", status);
     onDone?.();
 
-    await vi.waitFor(() => expect(exits).toEqual([2]));
-    await run;
-  });
-
-  it("treats an orphaned row as terminal", async () => {
-    const run = followLogs();
-    await vi.waitFor(() => expect(onDone).toBeDefined());
-
-    current = sessionRow({ status: "orphaned", failure: { code: "PROCESS_DIED", blame: "harness", retryable: true } });
-    onDone?.();
-
-    await vi.waitFor(() => expect(exits).toEqual([2]));
-    await run;
+    await expectExit(run, 2);
   });
 
   it("keeps following when the stream ends while the row is still active", async () => {
-    const run = followLogs();
-    await vi.waitFor(() => expect(onDone).toBeDefined());
+    const { run } = await startFollow();
 
     onDone?.();
     await new Promise((resolve) => setTimeout(resolve, 25));
@@ -178,24 +182,20 @@ describe("codedeck logs --follow exit code", () => {
 
     current = sessionRow({ status: "completed" });
     onEvent?.(completedEvent());
-    await vi.waitFor(() => expect(exits).toEqual([0]));
-    await run;
+    await expectExit(run, 0);
   });
 });
 
 describe("codedeck logs --follow --json", () => {
   it("writes only NDJSON to stdout and banners to stderr", async () => {
-    const run = followLogs("--json");
-    await vi.waitFor(() => expect(onEvent).toBeDefined());
+    const { run } = await startFollow("--json");
 
     current = sessionRow({ status: "completed" });
     onEvent?.(completedEvent());
-    await vi.waitFor(() => expect(exits).toEqual([0]));
-    await run;
+    await expectExit(run, 0);
 
-    const stdout = vi.mocked(console.log).mock.calls.map((args) => args.join(" "));
-    expect(stdout.map((line) => JSON.parse(line).type)).toEqual(["session.failed", "session.completed"]);
-    const stderr = vi.mocked(console.error).mock.calls.map((args) => args.join(" "));
+    expect(printed("log").map((line) => JSON.parse(line).type)).toEqual(["session.failed", "session.completed"]);
+    const stderr = printed("error");
     expect(stderr.some((line) => line.includes("following"))).toBe(true);
     expect(stderr.some((line) => line.includes("session completed"))).toBe(true);
   });
@@ -208,8 +208,8 @@ describe("codedeck logs --follow when the daemon goes away", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  function daemonSwitch() {
-    const state = { up: true };
+  function daemonSwitch(up: boolean) {
+    const state = { up };
     request.mockImplementation(async (method: string) => {
       if (method === "session.logs") return { session: sessionRow(), events: [] };
       if (!state.up) throw new Error("connect ECONNREFUSED");
@@ -218,95 +218,78 @@ describe("codedeck logs --follow when the daemon goes away", () => {
     return state;
   }
 
+  async function advance(ms: number, expected: number[] = []): Promise<void> {
+    await vi.advanceTimersByTimeAsync(ms);
+    expect(exits).toEqual(expected);
+  }
+
   it("does not exit on the first failed read after the stream ends", async () => {
-    const daemon = daemonSwitch();
-    daemon.up = false;
-    void followLogs();
-    await vi.waitFor(() => expect(onDone).toBeDefined());
+    daemonSwitch(false);
+    await startFollow();
 
     onDone?.();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(exits).toEqual([]);
+    await advance(0);
     // Past MAX_POLL_FAILURES but inside the restart grace: still following.
-    await vi.advanceTimersByTimeAsync(2000 * 4);
-    expect(exits).toEqual([]);
+    await advance(2000 * 4);
   });
 
   it("exits 3 once failed reads span the grace after the stream ends", async () => {
-    const daemon = daemonSwitch();
-    daemon.up = false;
-    const run = followLogs();
-    await vi.waitFor(() => expect(onDone).toBeDefined());
+    daemonSwitch(false);
+    const { run } = await startFollow();
 
     onDone?.();
-    await vi.advanceTimersByTimeAsync(9000);
-    expect(exits).toEqual([]);
+    await advance(9000);
     // The first failure lands between poll ticks: the tick after 10 s ends it.
-    await vi.advanceTimersByTimeAsync(4000);
-    expect(exits).toEqual([3]);
+    await advance(4000, [3]);
     await run;
-    const stderr = vi.mocked(console.error).mock.calls.map((args) => args.join(" "));
-    expect(stderr.some((line) => line.includes("daemon"))).toBe(true);
+    expect(printed("error").some((line) => line.includes("daemon"))).toBe(true);
   });
 
   it("exits 3 when polls keep failing after the stream ended on a live row", async () => {
-    const daemon = daemonSwitch();
-    const run = followLogs();
-    await vi.waitFor(() => expect(onDone).toBeDefined());
+    const daemon = daemonSwitch(true);
+    const { run } = await startFollow();
 
     onDone?.(); // row still working: keep polling
-    await vi.advanceTimersByTimeAsync(0);
-    expect(exits).toEqual([]);
+    await advance(0);
 
     daemon.up = false;
-    await vi.advanceTimersByTimeAsync(2000 * 5);
-    expect(exits).toEqual([]);
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(exits).toEqual([3]);
+    await advance(2000 * 5);
+    await advance(2000, [3]);
     await run;
   });
 
   it("ignores poll failures from before the stream ended", async () => {
-    const daemon = daemonSwitch();
-    void followLogs();
-    await vi.waitFor(() => expect(onDone).toBeDefined());
+    const daemon = daemonSwitch(true);
+    await startFollow();
 
     daemon.up = false;
-    await vi.advanceTimersByTimeAsync(2000 * 6); // stream still open
-    expect(exits).toEqual([]);
+    await advance(2000 * 6); // stream still open
 
     onDone?.();
-    await vi.advanceTimersByTimeAsync(2000 * 4);
-    expect(exits).toEqual([]);
+    await advance(2000 * 4);
   });
 
   it("resubscribes when the daemon comes back and exits on the real outcome", async () => {
-    const daemon = daemonSwitch();
-    daemon.up = false;
-    const run = followLogs();
-    await vi.waitFor(() => expect(onDone).toBeDefined());
+    const daemon = daemonSwitch(false);
+    const { run } = await startFollow();
     expect(subscribe).toHaveBeenCalledTimes(1);
 
     onDone?.(); // daemon restarting
-    await vi.advanceTimersByTimeAsync(2000 * 3);
-    expect(exits).toEqual([]);
+    await advance(2000 * 3);
 
     daemon.up = true; // reattached, still working
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(exits).toEqual([]);
+    await advance(2000);
     expect(subscribe).toHaveBeenCalledTimes(2);
 
-    current = sessionRow({ status: "failed", failure: { code: "X", blame: "harness", retryable: true } });
+    current = failedRow("harness");
     onEvent?.(failedEvent("harness"));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(exits).toEqual([2]);
+    await advance(0, [2]);
     await run;
   });
 
   it("drops a late close from the stream it replaced", async () => {
-    daemonSwitch();
-    void followLogs();
-    await vi.waitFor(() => expect(onDone).toBeDefined());
+    daemonSwitch(true);
+    await startFollow();
     const firstDone = onDone;
 
     firstDone?.(); // done frame on a live row
@@ -315,8 +298,7 @@ describe("codedeck logs --follow when the daemon goes away", () => {
 
     firstDone?.(); // the old socket's close arrives late
     await vi.advanceTimersByTimeAsync(0);
-    const stdout = vi.mocked(console.log).mock.calls.map((args) => args.join(" "));
-    expect(stdout.filter((line) => line.includes("stream ended"))).toHaveLength(1);
+    expect(printed("log").filter((line) => line.includes("stream ended"))).toHaveLength(1);
   });
 });
 
@@ -324,12 +306,7 @@ describe("codedeck logs --follow on an already-ended session", () => {
   it("prints the terminal frame once and exits on the stored outcome without subscribing", async () => {
     const failed = failedEvent("harness");
     request.mockImplementation(async (method: string) => {
-      if (method === "session.logs") {
-        return {
-          session: sessionRow({ status: "failed", failure: { code: "X", blame: "harness", retryable: true } }),
-          events: [failed],
-        };
-      }
+      if (method === "session.logs") return { session: failedRow("harness"), events: [failed] };
       throw new Error(`unexpected method ${method}`);
     });
 
@@ -337,24 +314,20 @@ describe("codedeck logs --follow on an already-ended session", () => {
 
     expect(exits).toEqual([2]);
     expect(subscribe).not.toHaveBeenCalled();
-    const stdout = vi.mocked(console.log).mock.calls.map((args) => args.join(" "));
-    expect(stdout.map((line) => JSON.parse(line).type)).toEqual(["session.failed"]);
+    expect(printed("log").map((line) => JSON.parse(line).type)).toEqual(["session.failed"]);
   });
 });
 
 describe("codedeck logs --follow stream end", () => {
   it("prints the stream-ended banner once when done is reported twice", async () => {
-    const run = followLogs();
-    await vi.waitFor(() => expect(onDone).toBeDefined());
+    const { run } = await startFollow();
 
     current = sessionRow({ status: "completed" });
     onEvent?.(completedEvent());
     onDone?.(); // done frame
     onDone?.(); // socket close
 
-    await vi.waitFor(() => expect(exits).toEqual([0]));
-    await run;
-    const stdout = vi.mocked(console.log).mock.calls.map((args) => args.join(" "));
-    expect(stdout.filter((line) => line.includes("stream ended"))).toHaveLength(1);
+    await expectExit(run, 0);
+    expect(printed("log").filter((line) => line.includes("stream ended"))).toHaveLength(1);
   });
 });
