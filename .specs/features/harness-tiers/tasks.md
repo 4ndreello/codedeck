@@ -264,9 +264,9 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] `stderr` com mensagem de limite do antigravity (sem frame terminal) sintetiza `session.failed` com `USAGE_LIMIT` e `resetsAt` calculado a partir de `ts`
-- [ ] Caso adicionado em `tests/terminal-synth.test.ts`
-- [ ] Gate passa: `npx vitest run tests/terminal-synth.test.ts && npx tsc --noEmit -p .`
+- [x] `stderr` com mensagem de limite do antigravity (sem frame terminal) sintetiza `session.failed` com `USAGE_LIMIT` e `resetsAt` calculado a partir de `ts`
+- [x] Caso adicionado em `tests/terminal-synth.test.ts`
+- [x] Gate passa: `npx vitest run tests/terminal-synth.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: unit
 **Gate**: full

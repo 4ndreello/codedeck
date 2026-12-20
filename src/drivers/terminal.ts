@@ -47,7 +47,7 @@ export function synthesizeTerminalEvent(input: {
         timestamp: ts,
         error: input.stderr.slice(0, 2000),
         exitCode: 0,
-        failure: classifyFailure(input.stderr, 0, input.signal ?? null),
+        failure: classifyFailure(input.stderr, 0, input.signal ?? null, { now: new Date(ts) }),
         raw: { stderr: input.stderr.slice(0, 2000) },
       } as AgentEvent;
     }
@@ -74,7 +74,7 @@ export function synthesizeTerminalEvent(input: {
     timestamp: ts,
     error: errorText,
     exitCode: input.exitCode ?? 1,
-    failure: classifyFailure(input.stderr, input.exitCode, input.signal ?? null),
+    failure: classifyFailure(input.stderr, input.exitCode, input.signal ?? null, { now: new Date(ts) }),
     raw: { stderr: input.stderr.slice(0, 2000) },
   } as AgentEvent;
 }

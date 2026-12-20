@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { synthesizeTerminalEvent } from "../src/drivers/terminal.js";
 
 // A reattached runtime learns of a death by polling the pid, so it never
@@ -30,5 +30,51 @@ describe("synthesizeTerminalEvent with an unobserved exit", () => {
   it("stays failed when stderr carries a crash signature", () => {
     const ev = synthesizeTerminalEvent({ ...base, exitCode: null, signal: null, endedOnTurnCompleted: true, stderr: "Unhandled promise rejection: EPIPE" });
     expect(ev).toMatchObject({ type: "session.failed", failure: { code: "HARNESS_CRASH" } });
+  });
+
+  it("classifies antigravity usage-limit stderr with resetsAt from the synthesis timestamp", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-19T10:00:00.000Z"));
+      const stderr = "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h57m10s.";
+
+      const nonZero = synthesizeTerminalEvent({
+        ...base,
+        harness: "antigravity",
+        exitCode: 1,
+        hasMessage: false,
+        stderr,
+      });
+      expect(nonZero).toMatchObject({
+        type: "session.failed",
+        timestamp: "2026-12-19T10:00:00.000Z",
+        failure: {
+          code: "USAGE_LIMIT",
+          blame: "infra",
+          retryable: true,
+          resetsAt: "2026-12-19T11:57:10.000Z",
+        },
+      });
+
+      const zeroNoOutput = synthesizeTerminalEvent({
+        ...base,
+        harness: "antigravity",
+        exitCode: 0,
+        hasMessage: false,
+        stderr,
+      });
+      expect(zeroNoOutput).toMatchObject({
+        type: "session.failed",
+        timestamp: "2026-12-19T10:00:00.000Z",
+        failure: {
+          code: "USAGE_LIMIT",
+          blame: "infra",
+          retryable: true,
+          resetsAt: "2026-12-19T11:57:10.000Z",
+        },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
