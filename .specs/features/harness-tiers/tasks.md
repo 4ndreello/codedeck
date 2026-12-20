@@ -954,8 +954,8 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] `eventIcon("fallback")` retorna ícone válido de `ICON_PATHS` (ex.: `"flow"` ou `"retry"`)
-- [ ] Gate passa: `npx vitest run tests/web-icons.test.ts tests/web-runs-page.test.ts && npx tsc --noEmit -p .`
+- [x] `eventIcon("fallback")` retorna ícone válido de `ICON_PATHS` (ex.: `"flow"` ou `"retry"`)
+- [x] Gate passa: `npx vitest run tests/web-icons.test.ts tests/web-runs-page.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: unit
 **Gate**: full

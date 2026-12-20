@@ -503,4 +503,19 @@ describe("Runs page script", () => {
     expect(page.sub.textContent).toBe("Could not refresh");
     expect(page.runRow("A")).toBeDefined();
   });
+
+  it("draws fallback events with the flow icon", async () => {
+    const page = open(snapshot([run("A", [node({ id: "w1" })])]), {
+      events: {
+        w1: {
+          message: null,
+          events: [{ time: NOW, kind: "fallback", argument: "claude/claude-opus-4 -> opencode/deepseek-r1 (USAGE_LIMIT)" }],
+        },
+      },
+    });
+    await page.settle();
+    const line = page.detail.find((element) => element.tagName === "li" && element.text.includes("fallback"))!;
+    expect(line).toBeDefined();
+    expect(line.children[1].children[0].innerHTML).toContain(ICON_PATHS.flow);
+  });
 });

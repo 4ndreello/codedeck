@@ -87,6 +87,7 @@ function eventIcon(kind) {
   var name = String(kind).toLowerCase();
   if (name === "reply") return "msg";
   if (name === "failed") return "alert";
+  if (name === "fallback") return "flow";
   if (/^(read|edit|write|multiedit|notebookedit)/.test(name)) return "file";
   if (/^(grep|glob|search|web)/.test(name)) return "eye";
   return "terminal";
