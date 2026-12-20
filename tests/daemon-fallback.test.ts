@@ -913,6 +913,242 @@ describe("Daemon harness tier fallback (TIER-07..TIER-13)", { timeout: 15000 }, 
     expect(tier2.starts).toHaveLength(0);
   });
 
+  // TIER-13: the real cancellation window is the pending driver.start of the
+  // next tier. Stop must kill the harness that just spawned and end the row
+  // stopped, never leaving tier 2 running after the user stopped it.
+  it("stops the tier 2 harness that spawns after a stop during driver.start", async () => {
+    writeConfig({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus-4",
+          fallbacks: [{ harness: "opencode", model: "deepseek-r1" }],
+        },
+      },
+    });
+    daemon = new Daemon();
+
+    const startEntered = Promise.withResolvers<void>();
+    const releaseStart = Promise.withResolvers<void>();
+    const tier1 = makeFakeDriver("claude", {
+      eventsForStart: (start) => [usageLimitEvent(start.sessionId)],
+    });
+    const tier2 = makeFakeDriver("opencode", {
+      onStart: async (_start, attempt) => {
+        if (attempt !== 1) return;
+        startEntered.resolve();
+        await releaseStart.promise;
+      },
+      eventsForStart: (start) => [completedEvent(start.sessionId)],
+    });
+    seam(daemon).registry.register(tier1.driver);
+    seam(daemon).registry.register(tier2.driver);
+
+    const sessionId = await createSessionViaIpc(daemon, {
+      prompt: "composed",
+      rawPrompt: "task",
+      role: "general",
+      agent: "claude",
+      model: "claude-opus-4",
+      cwd: workDir,
+      noWorktree: true,
+    });
+    await startEntered.promise;
+
+    const { socket } = fakeSocket();
+    await seam(daemon).handleRequest(
+      { id: "stop-mid-start", method: "session.stop", params: { id: sessionId } },
+      socket,
+    );
+    expect(seam(daemon).sessions.get(sessionId)?.status).toBe("stopped");
+
+    releaseStart.resolve();
+    await vi.waitFor(() => expect(tier2.stops).toHaveLength(1), { timeout: 5000 });
+
+    expect(seam(daemon).sessions.get(sessionId)?.status).toBe("stopped");
+    expect(tier2.starts).toHaveLength(1);
+    const statuses = seam(daemon).events.listAll(sessionId).map((event) => event.type);
+    expect(statuses.filter((type) => type === "session.completed")).toHaveLength(1);
+  });
+
+  // TIER-13: same window under SIGTERM. The row ends interrupted/SHUTDOWN and
+  // the harness that spawned during the drain is stopped, not left running.
+  it("interrupts with SHUTDOWN and stops the tier 2 harness when shutdown lands during driver.start", async () => {
+    writeConfig({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus-4",
+          fallbacks: [{ harness: "opencode", model: "deepseek-r1" }],
+        },
+      },
+    });
+    daemon = new Daemon();
+
+    const startEntered = Promise.withResolvers<void>();
+    const releaseStart = Promise.withResolvers<void>();
+    const tier1 = makeFakeDriver("claude", {
+      eventsForStart: (start) => [usageLimitEvent(start.sessionId)],
+    });
+    const tier2 = makeFakeDriver("opencode", {
+      onStart: async (_start, attempt) => {
+        if (attempt !== 1) return;
+        startEntered.resolve();
+        await releaseStart.promise;
+      },
+      eventsForStart: (start) => [completedEvent(start.sessionId)],
+    });
+    seam(daemon).registry.register(tier1.driver);
+    seam(daemon).registry.register(tier2.driver);
+
+    const sessionId = await createSessionViaIpc(daemon, {
+      prompt: "composed",
+      rawPrompt: "task",
+      role: "general",
+      agent: "claude",
+      model: "claude-opus-4",
+      cwd: workDir,
+      noWorktree: true,
+    });
+    await startEntered.promise;
+
+    const shutdown = seam(daemon).handleShutdown("SIGTERM");
+    releaseStart.resolve();
+    await shutdown;
+    await vi.waitFor(() => expect(tier2.stops).toHaveLength(1), { timeout: 5000 });
+
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(path.join(codedeckDir, "codedeck.db"));
+    try {
+      const row = db.prepare("SELECT status, failure FROM sessions WHERE id = ?").get(sessionId) as {
+        status: string;
+        failure: string | null;
+      };
+      expect(row.status).toBe("interrupted");
+      expect(row.failure ? JSON.parse(row.failure).code : undefined).toBe("SHUTDOWN");
+    } finally {
+      db.close();
+    }
+    expect(tier2.starts).toHaveLength(1);
+  });
+
+  // TIER-13: the state transition is all-or-nothing. When the switch was
+  // already cancelled (stop arrived as the plan was committed), the row must
+  // still name the tier that ran, no session.fallback may be recorded, and the
+  // logs must not be rotated for a tier that never starts.
+  it("leaves the session on the tier that ran when the switch was cancelled before it started", async () => {
+    writeConfig({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus-4",
+          fallbacks: [{ harness: "opencode", model: "deepseek-r1" }],
+        },
+      },
+    });
+    daemon = new Daemon();
+
+    const tier2 = makeFakeDriver("opencode", {
+      eventsForStart: (start) => [completedEvent(start.sessionId)],
+    });
+    seam(daemon).registry.register(tier2.driver);
+
+    const sessionId = "sess-cancelled-before-start";
+    seed(daemon, sessionId, "working", {
+      agent: "claude",
+      model: "claude-opus-4",
+      effort: "high",
+      role: "general",
+      cwd: workDir,
+    });
+    const logsDir = path.join(codedeckDir, "logs");
+    fs.mkdirSync(logsDir, { recursive: true });
+    fs.writeFileSync(path.join(logsDir, `${sessionId}.ndjson`), "{\"type\":\"turn\"}\n", "utf8");
+
+    const state = daemon as unknown as { cancellingFallback: Set<string> };
+    state.cancellingFallback.add(sessionId);
+    await (daemon as any).executeFallback(sessionId, {
+      mode: "emit_and_start",
+      index: 1,
+      from: { harness: "claude", model: "claude-opus-4" },
+      to: { harness: "opencode", model: "deepseek-r1" },
+      logGeneration: 1,
+    });
+    state.cancellingFallback.delete(sessionId);
+
+    const row = seam(daemon).sessions.get(sessionId)!;
+    expect(row.agent).toBe("claude");
+    expect(row.model).toBe("claude-opus-4");
+    expect(seam(daemon).events.listByType(sessionId, "session.fallback")).toHaveLength(0);
+    expect(tier2.starts).toHaveLength(0);
+    expect(fs.existsSync(path.join(logsDir, `${sessionId}.ndjson`))).toBe(true);
+    expect(fs.existsSync(path.join(logsDir, `${sessionId}.tier-0.ndjson`))).toBe(false);
+  });
+
+  // TIER-13: a stop that lands after the failure commit but before the new
+  // harness starts cancels the switch. The row must not claim the tier that
+  // never ran: no session.fallback, no rotated logs, harness/model unchanged.
+  it("does not record the next tier when stop arrives before the new harness starts", async () => {
+    writeConfig({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus-4",
+          fallbacks: [{ harness: "opencode", model: "deepseek-r1" }],
+        },
+      },
+    });
+    daemon = new Daemon();
+
+    const tier1 = makeFakeDriver("claude", {
+      eventsForStart: (start) => [usageLimitEvent(start.sessionId)],
+    });
+    const tier2 = makeFakeDriver("opencode", {
+      eventsForStart: (start) => [completedEvent(start.sessionId)],
+    });
+    seam(daemon).registry.register(tier1.driver);
+    seam(daemon).registry.register(tier2.driver);
+
+    const sessionId = "sess-stop-before-start";
+    seed(daemon, sessionId, "working", {
+      agent: "claude",
+      model: "claude-opus-4",
+      effort: "high",
+      role: "general",
+      cwd: workDir,
+    });
+    const logsDir = path.join(codedeckDir, "logs");
+    fs.mkdirSync(logsDir, { recursive: true });
+    fs.writeFileSync(path.join(logsDir, `${sessionId}.ndjson`), "{\"type\":\"turn\"}\n", "utf8");
+    seam(daemon).events.append(sessionId, {
+      type: "turn.started",
+      sessionId,
+      timestamp: new Date().toISOString(),
+      prompt: "old",
+      raw: { rawPrompt: "task" },
+    } as AgentEvent);
+
+    const stopCalls: Promise<void>[] = [];
+    const origResolve = roles.resolveRolePrompt;
+    vi.spyOn(roles, "resolveRolePrompt").mockImplementation((pluginDir, roleInput, prompt) => {
+      const { socket } = fakeSocket();
+      stopCalls.push(seam(daemon!).handleRequest({ id: "stop-1", method: "session.stop", params: { id: sessionId } }, socket));
+      return origResolve(pluginDir, roleInput, prompt);
+    });
+
+    await (daemon as any).attachDriverEvents(sessionId, tier1.driver, { id: sessionId, cwd: workDir });
+    await Promise.all(stopCalls);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const row = seam(daemon).sessions.get(sessionId)!;
+    expect(row.status).toBe("stopped");
+    expect(row.agent).toBe("claude");
+    expect(row.model).toBe("claude-opus-4");
+    expect(seam(daemon).events.listByType(sessionId, "session.fallback")).toHaveLength(0);
+    expect(tier2.starts).toHaveLength(0);
+    expect(fs.existsSync(path.join(logsDir, `${sessionId}.tier-0.ndjson`))).toBe(false);
+  });
+
   it("boot recovery starts the pending tier once for emit_and_start and start_only and never retries a tier already tried", async () => {
     writeConfig({
       agents: {

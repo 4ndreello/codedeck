@@ -1903,6 +1903,29 @@ class Daemon {
       if (!current || isTerminalStatus(current.status) || current.origin === "open" || !current.role) return;
 
       const allEventsBefore = this.events.listAll(sessionId);
+      if (this.shuttingDown || this.cancellingFallback.has(sessionId)) return;
+
+      const cfg = loadConfig();
+      const nextEffort = resolveFallbackEffort(plan.to, current.effort);
+      const nextSandbox = plan.to.harness === "codex"
+        ? current.sandbox ?? resolveDefaultSandbox(cfg)
+        : undefined;
+      const nextBypass = plan.to.harness === "codex"
+        ? current.dangerouslyBypassApprovalsAndSandbox
+        : false;
+      const nextFast = plan.to.harness === "claude" ? false : current.fast;
+
+      const originalPrompt = extractOriginalPrompt(allEventsBefore);
+      const withNotice = buildFallbackPrompt(originalPrompt ?? "");
+      const nextPrompt = originalPrompt !== undefined && firstTurnHasRawPrompt(allEventsBefore)
+        ? resolveRolePrompt(resolvePluginDir(), current.role, withNotice)
+        : withNotice;
+
+      // Everything below is the switch itself and must be all-or-nothing: a
+      // cancellation raised while the prompt was composed leaves the row
+      // claiming a tier that never runs, and the event log recording it.
+      if (this.shuttingDown || this.cancellingFallback.has(sessionId)) return;
+
       if (plan.mode === "emit_and_start") {
         const from = plan.from ?? {
           harness: current.agent,
@@ -1920,19 +1943,7 @@ class Daemon {
         this.emit(sessionId, fallbackEvent);
       }
 
-      if (this.shuttingDown || this.cancellingFallback.has(sessionId)) return;
-
       rotateSessionLogs(sessionId, Math.max(0, plan.logGeneration - 1));
-
-      const cfg = loadConfig();
-      const nextEffort = resolveFallbackEffort(plan.to, current.effort);
-      const nextSandbox = plan.to.harness === "codex"
-        ? current.sandbox ?? resolveDefaultSandbox(cfg)
-        : undefined;
-      const nextBypass = plan.to.harness === "codex"
-        ? current.dangerouslyBypassApprovalsAndSandbox
-        : false;
-      const nextFast = plan.to.harness === "claude" ? false : current.fast;
 
       this.sessions.update(sessionId, {
         agent: plan.to.harness,
@@ -1951,14 +1962,6 @@ class Daemon {
         lastEvent: `fallback: ${plan.to.harness}/${plan.to.model}`.slice(0, 200),
         updatedAt: new Date(),
       });
-
-      const originalPrompt = extractOriginalPrompt(allEventsBefore);
-      const withNotice = buildFallbackPrompt(originalPrompt ?? "");
-      const nextPrompt = originalPrompt !== undefined && firstTurnHasRawPrompt(allEventsBefore)
-        ? resolveRolePrompt(resolvePluginDir(), current.role, withNotice)
-        : withNotice;
-
-      if (this.shuttingDown || this.cancellingFallback.has(sessionId)) return;
 
       await this.startDriverForSession(sessionId, nextPrompt, plan.to.model, {
         logGeneration: plan.logGeneration,
