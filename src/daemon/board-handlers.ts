@@ -1,0 +1,129 @@
+import { cardColumn } from "../core/board.js";
+import { CodedeckError } from "../core/errors.js";
+import type { LiveSessionStatus, Session } from "../core/session.js";
+import type { BoardStore, Card, CardEvent } from "../store/board.js";
+import type { BoardCardView, IpcResponse } from "./protocol.js";
+
+export type BoardSession = Session & { cardId?: number };
+
+export interface BoardHandlerDeps {
+  board: BoardStore;
+  // Sessions linked to the requested cards. A lookup, not the store, so the
+  // handler never reaches across the board's boundary and tests can inject.
+  sessions: { listByCards(cardIds: number[]): BoardSession[] };
+  // Served status for a stored session (a corpse is `dead`).
+  liveStatus: (session: Session) => LiveSessionStatus;
+}
+
+type Params = Record<string, unknown>;
+
+function decorate(card: Card, sessions: BoardSession[], deps: BoardHandlerDeps): BoardCardView {
+  const views = sessions.map((session) => ({
+    id: session.id,
+    role: session.role ?? null,
+    agent: session.agent as string,
+    status: deps.liveStatus(session) as string,
+    createdAt: session.createdAt.toISOString(),
+  }));
+  const { column, attention } = cardColumn(
+    card.stage,
+    views.map((session) => session.status as LiveSessionStatus),
+  );
+  return { ...card, column, attention, sessions: views };
+}
+
+function decorateOne(card: Card, deps: BoardHandlerDeps): BoardCardView {
+  return decorate(card, deps.sessions.listByCards([card.id]), deps);
+}
+
+function decorateMany(cards: Card[], deps: BoardHandlerDeps): BoardCardView[] {
+  if (cards.length === 0) return [];
+  const byCard = new Map<number, BoardSession[]>();
+  for (const session of deps.sessions.listByCards(cards.map((card) => card.id))) {
+    if (session.cardId === undefined) continue;
+    const list = byCard.get(session.cardId) ?? [];
+    list.push(session);
+    byCard.set(session.cardId, list);
+  }
+  return cards.map((card) => decorate(card, byCard.get(card.id) ?? [], deps));
+}
+
+export function handleBoardRequest(
+  method: string,
+  params: Params,
+  deps: BoardHandlerDeps,
+  send: (response: Omit<IpcResponse, "id">) => void,
+): void {
+  try {
+    switch (method) {
+      case "board.add": {
+        const card = deps.board.add({
+          project: typeof params.project === "string" ? params.project : "",
+          title: typeof params.title === "string" ? params.title : "",
+          ref: typeof params.ref === "string" ? params.ref : undefined,
+          author: String(params.author),
+        });
+        send({ result: { card: decorateOne(card, deps) } });
+        return;
+      }
+
+      case "board.list": {
+        const cards = deps.board.list(
+          typeof params.project === "string" ? params.project : "",
+          { archived: params.archived === true },
+        );
+        send({ result: { cards: decorateMany(cards, deps) } });
+        return;
+      }
+
+      case "board.projects": {
+        send({ result: { projects: deps.board.projects() } });
+        return;
+      }
+
+      case "board.get": {
+        const card = deps.board.get(Number(params.cardId));
+        send({ result: { card: decorateOne(card, deps), spec: null } });
+        return;
+      }
+
+      case "board.edit": {
+        const card = deps.board.edit(
+          Number(params.cardId),
+          {
+            title: typeof params.title === "string" ? params.title : undefined,
+            ref: typeof params.ref === "string" ? params.ref : undefined,
+          },
+          String(params.author),
+        );
+        send({ result: { card: decorateOne(card, deps) } });
+        return;
+      }
+
+      case "board.move": {
+        const card = deps.board.move(
+          Number(params.cardId),
+          String(params.stage),
+          String(params.author),
+        );
+        send({ result: { card: decorateOne(card, deps) } });
+        return;
+      }
+
+      case "board.log": {
+        const log: CardEvent[] = deps.board.log(Number(params.cardId));
+        send({ result: { log } });
+        return;
+      }
+
+      default:
+        send({ error: { code: "UNKNOWN_METHOD", message: `Unknown method ${method}` } });
+    }
+  } catch (error) {
+    if (error instanceof CodedeckError) {
+      send({ error: { code: error.code, message: error.message, details: error.details } });
+      return;
+    }
+    throw error;
+  }
+}

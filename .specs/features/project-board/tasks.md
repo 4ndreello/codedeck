@@ -243,11 +243,11 @@ T23 → T24 → T25 → T26
 
 **Done when**:
 
-- [ ] Each method returns `CardView` objects with `column`, `attention` and `sessions`
-- [ ] A `CodedeckError` becomes `{ error: { code, message } }`; any other error is rethrown
-- [ ] `board.get` on a card with no spec returns revision `0` and `spec: null`
-- [ ] Tests live in `tests/board-handlers.test.ts` and assert the outcomes the spec states for the requirements above
-- [ ] Gate check passes: `npx vitest run tests/board-handlers.test.ts`
+- [x] Each method returns `CardView` objects with `column`, `attention` and `sessions`
+- [x] A `CodedeckError` becomes `{ error: { code, message } }`; any other error is rethrown
+- [x] `board.get` on a card with no spec returns revision `0` and `spec: null`
+- [x] Tests live in `tests/board-handlers.test.ts` and assert the outcomes the spec states for the requirements above
+- [x] Gate check passes: `npx vitest run tests/board-handlers.test.ts`
 
 **Tests**: unit
 **Gate**: quick
