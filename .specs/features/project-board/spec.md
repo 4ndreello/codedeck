@@ -269,7 +269,7 @@ CodeDeck records sessions, but nothing above a session. The unit a human cares a
 | BOARD-15 | P1: Audit log | Design | Implementing |
 | BOARD-16 | P1: Audit log | Design | Implementing |
 | BOARD-17 | P1: Audit log | Design | Implementing |
-| BOARD-24 | P1: Audit log | Design | In Tasks |
+| BOARD-24 | P1: Audit log | Design | Implementing |
 | BOARD-30 | P1: Audit log | Design | Implementing |
 | BOARD-46 | P1: Audit log | Design | Implementing |
 | BOARD-22 | P1: Sessions linked to cards | Design | In Tasks |
@@ -290,13 +290,13 @@ CodeDeck records sessions, but nothing above a session. The unit a human cares a
 | BOARD-37 | P2: Agents are taught the board | Design | In Tasks |
 | BOARD-38 | P2: Agents are taught the board | Design | In Tasks |
 | BOARD-39 | P2: Agents are taught the board | Design | In Tasks |
-| BOARD-31 | P3: Archive and reference | Design | In Tasks |
-| BOARD-40 | P3: Archive and reference | Design | In Tasks |
-| BOARD-41 | P3: Archive and reference | Design | In Tasks |
-| BOARD-42 | P3: Archive and reference | Design | In Tasks |
+| BOARD-31 | P3: Archive and reference | Design | Implementing |
+| BOARD-40 | P3: Archive and reference | Design | Implementing |
+| BOARD-41 | P3: Archive and reference | Design | Implementing |
+| BOARD-42 | P3: Archive and reference | Design | Implementing |
 | BOARD-49 | P3: Archive and reference | Design | In Tasks |
 | BOARD-53 | P3: Archive and reference | Design | Implementing |
-| BOARD-54 | P3: Archive and reference | Design | In Tasks |
+| BOARD-54 | P3: Archive and reference | Design | Implementing |
 
 **Coverage:** 57 total, 57 mapped to tasks, 0 unmapped.
 

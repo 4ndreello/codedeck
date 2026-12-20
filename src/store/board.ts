@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   checkRef,
   checkSpecSize,
+  normalizeNote,
   normalizeTitle,
   parseStage,
   type CardStage,
@@ -98,6 +99,18 @@ export class RevisionNotFoundError extends CodedeckError {
   }
 }
 
+export class CardArchivedError extends CodedeckError {
+  constructor(cardId: number) {
+    super(`Card "${cardId}" is archived`, "CARD_ARCHIVED", { cardId });
+  }
+}
+
+export class CardHasActiveSessionsError extends CodedeckError {
+  constructor(cardId: number) {
+    super(`Card "${cardId}" has active sessions`, "CARD_HAS_ACTIVE_SESSIONS", { cardId });
+  }
+}
+
 function rowToCard(row: CardRow): Card {
   return {
     id: Number(row.id),
@@ -189,6 +202,7 @@ export class BoardStore {
     if (patch.title === undefined && patch.ref === undefined) throw new InvalidEditError();
     return this.withOperation(() => {
       const card = this.read(cardId);
+      if (card.archived) throw new CardArchivedError(cardId);
       const nextTitle = patch.title === undefined ? card.title : normalizeTitle(patch.title);
       const nextRef = patch.ref === undefined ? card.ref : checkRef(patch.ref ?? "");
       const changes: Array<{ type: CardEventType; data: Record<string, unknown> }> = [];
@@ -214,6 +228,7 @@ export class BoardStore {
     const nextStage = parseStage(stage);
     return this.withOperation(() => {
       const card = this.read(cardId);
+      if (card.archived) throw new CardArchivedError(cardId);
       if (card.stage === nextStage) return card;
 
       const now = new Date().toISOString();
@@ -232,6 +247,7 @@ export class BoardStore {
     checkSpecSize(body);
     return this.withOperation(() => {
       const card = this.read(cardId);
+      if (card.archived) throw new CardArchivedError(cardId);
       const current = card.revision === 0 ? null : this.readRevision(cardId, card.revision);
       if (current && current.body === body) {
         return { card, revision: card.revision, changed: false };
@@ -270,6 +286,35 @@ export class BoardStore {
     return rows.map((row) => {
       const { body: _body, ...rest } = rowToRevision(row);
       return rest;
+    });
+  }
+
+  note(cardId: number, text: string, author: string): CardEvent {
+    const note = normalizeNote(text);
+    return this.withOperation(() => {
+      const card = this.read(cardId);
+      if (card.archived) throw new CardArchivedError(cardId);
+      const now = new Date().toISOString();
+      return this.appendEvent(cardId, "note", author, now, { text: note });
+    });
+  }
+
+  setArchived(
+    cardId: number,
+    archived: boolean,
+    author: string,
+    hasActiveSessions: boolean,
+  ): Card {
+    return this.withOperation(() => {
+      const card = this.read(cardId);
+      if (card.archived === archived) return card;
+      if (archived && hasActiveSessions) throw new CardHasActiveSessionsError(cardId);
+
+      const now = new Date().toISOString();
+      this.db.prepare(`UPDATE cards SET archived = ?, updated_at = ? WHERE id = ?`)
+        .run(archived ? 1 : 0, now, cardId);
+      this.appendEvent(cardId, archived ? "archived" : "unarchived", author, now, {});
+      return this.read(cardId);
     });
   }
 
@@ -315,11 +360,15 @@ export class BoardStore {
     author: string,
     createdAt: string,
     data: Record<string, unknown>,
-  ): void {
-    this.db.prepare(`
+  ): CardEvent {
+    const result = this.db.prepare(`
       INSERT INTO card_events (card_id, type, author, created_at, data)
       VALUES (?, ?, ?, ?, ?)
     `).run(cardId, type, author, createdAt, JSON.stringify(data));
+    const row = this.db.prepare(`SELECT * FROM card_events WHERE id = ?`).get(
+      Number(result.lastInsertRowid),
+    ) as unknown as CardEventRow;
+    return rowToEvent(row);
   }
 
   private withOperation<T>(operation: () => T): T {

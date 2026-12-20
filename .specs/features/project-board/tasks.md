@@ -413,13 +413,13 @@ T23 → T24 → T25 → T26
 
 **Done when**:
 
-- [ ] A note is stored trimmed; an empty or over-16384-byte note throws `INVALID_NOTE`
-- [ ] Archiving hides the card from `list`, keeps `get` and `log`, and `--undo` restores it; repeating either logs nothing
-- [ ] `setArchived(…, hasActiveSessions: true)` throws `CARD_HAS_ACTIVE_SESSIONS`
-- [ ] Each of the four writes on an archived card throws `CARD_ARCHIVED`
-- [ ] A ref over 500 characters throws `INVALID_REF`; an empty ref clears it and logs `ref_changed`
-- [ ] Tests live in `tests/board-store-archive.test.ts` and assert the outcomes the spec states for the requirements above
-- [ ] Gate check passes: `npx vitest run tests/board-store-archive.test.ts`
+- [x] A note is stored trimmed; an empty or over-16384-byte note throws `INVALID_NOTE`
+- [x] Archiving hides the card from `list`, keeps `get` and `log`, and `--undo` restores it; repeating either logs nothing
+- [x] `setArchived(…, hasActiveSessions: true)` throws `CARD_HAS_ACTIVE_SESSIONS`
+- [x] Each of the four writes on an archived card throws `CARD_ARCHIVED`
+- [x] A ref over 500 characters throws `INVALID_REF`; an empty ref clears it and logs `ref_changed`
+- [x] Tests live in `tests/board-store-archive.test.ts` and assert the outcomes the spec states for the requirements above
+- [x] Gate check passes: `npx vitest run tests/board-store-archive.test.ts`
 
 **Tests**: unit
 **Gate**: quick
