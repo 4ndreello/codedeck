@@ -15,5 +15,7 @@ export default defineConfig({
   test: {
     include: ["tests/**/*.test.ts"],
     environment: "node",
+    // Resolve *.localhost to loopback as browsers do; see the file.
+    setupFiles: ["tests/helpers/resolve-localhost.ts"],
   },
 });

@@ -157,7 +157,7 @@ async function makeExtendedServer(
 }
 
 describe("web request security", () => {
-  it("creates one 32-byte token and permits only the two bound loopback hosts", async () => {
+  it("creates one 32-byte token and permits only the bound loopback hosts", async () => {
     const { handle } = await makeServer();
     expect(handle.security.token).toMatch(/^[0-9a-f]{64}$/);
 
@@ -165,8 +165,14 @@ describe("web request security", () => {
     const accepted = await request(handle, { path: "/action", host: `LOCALHOST:${handle.port}`, cookie });
     expect(accepted.status).toBe(200);
 
-    const acceptedIp = await request(handle, { path: "/page", host: `127.0.0.1:${handle.port}`, cookie });
+    const acceptedName = await request(handle, { path: "/page", host: `codedeck.localhost:${handle.port}`, cookie });
+    expect(acceptedName.status).toBe(200);
+
+    const acceptedIp = await request(handle, { path: "/action", host: `127.0.0.1:${handle.port}`, cookie });
     expect(acceptedIp.status).toBe(200);
+
+    const otherName = await request(handle, { path: "/action", host: `other.localhost:${handle.port}`, cookie });
+    expect(otherName.status).toBe(403);
   });
 
   it("rejects a missing or unapproved Host before route dispatch", async () => {
@@ -187,7 +193,7 @@ describe("web request security", () => {
 
     const response = await request(handle, {
       path: `/page?keep=yes&t=${handle.security.token}`,
-      host: `127.0.0.1:${handle.port}`,
+      host: `codedeck.localhost:${handle.port}`,
     });
 
     expect(response.status).toBe(303);
@@ -202,7 +208,7 @@ describe("web request security", () => {
 
     const response = await request(handle, {
       path: `/page?repo=%2Fx&t=${handle.security.token}`,
-      host: `127.0.0.1:${handle.port}`,
+      host: `codedeck.localhost:${handle.port}`,
     });
 
     expect(response.status).toBe(303);
@@ -213,7 +219,7 @@ describe("web request security", () => {
     const { handle, calls } = await makeServer();
 
     for (const path of ["/page", "/page?t=stale-token"]) {
-      const response = await request(handle, { path, host: `127.0.0.1:${handle.port}` });
+      const response = await request(handle, { path, host: `codedeck.localhost:${handle.port}` });
       expect(response.status).toBe(403);
       expect(response.body).toBe(PAGE_FORBIDDEN);
       expect(response.headers["set-cookie"]).toBeUndefined();
@@ -221,7 +227,7 @@ describe("web request security", () => {
     }
     const stale = await request(handle, {
       path: "/page",
-      host: `127.0.0.1:${handle.port}`,
+      host: `codedeck.localhost:${handle.port}`,
       cookie: `codedeck_ui_token_${handle.port}=stale`,
     });
     expect(stale.status).toBe(403);
@@ -234,7 +240,7 @@ describe("web request security", () => {
 
     const response = await request(handle, {
       path: "/page",
-      host: `127.0.0.1:${handle.port}`,
+      host: `codedeck.localhost:${handle.port}`,
       cookie: `codedeck_ui_token_${handle.port}=${handle.security.token}`,
     });
 
@@ -248,7 +254,7 @@ describe("web request security", () => {
     const cookie = `codedeck_ui_token_${handle.port}=${handle.security.token}`;
 
     for (const path of ["/page", "/page?t=stale-token"]) {
-      const response = await request(handle, { path, host: `127.0.0.1:${handle.port}`, cookie });
+      const response = await request(handle, { path, host: `codedeck.localhost:${handle.port}`, cookie });
       expect(response.status).toBe(200);
       expect(response.headers["set-cookie"]).toEqual([
         `codedeck_ui_token_${handle.port}=${handle.security.token}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict`,
@@ -257,25 +263,46 @@ describe("web request security", () => {
     expect(calls).toEqual(["page", "page"]);
   });
 
-  it("sends a localhost page GET to 127.0.0.1 with its path and query before any credential check", async () => {
+  it("sends a 127.0.0.1 or localhost page GET to codedeck.localhost with its path and query before any credential check", async () => {
     const { handle, calls } = await makeServer();
-    const base = `http://127.0.0.1:${handle.port}`;
+    const base = `http://codedeck.localhost:${handle.port}`;
+    const expired = [`codedeck_ui_token_${handle.port}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict`];
 
-    const bare = await request(handle, { path: "/page?repo=%2Fx", host: `LocalHost:${handle.port}` });
-    const withToken = await request(handle, { path: `/page?t=${handle.security.token}`, host: `localhost:${handle.port}` });
-    const absolute = await request(handle, { path: "http://evil.test/page?keep=1", host: `localhost:${handle.port}` });
+    for (const name of ["LocalHost", "127.0.0.1"]) {
+      const host = `${name}:${handle.port}`;
+      const bare = await request(handle, { path: "/page?repo=%2Fx", host });
+      const withToken = await request(handle, { path: `/page?t=${handle.security.token}`, host });
+      const absolute = await request(handle, { path: "http://evil.test/page?keep=1", host });
 
-    expect(bare.status).toBe(302);
-    expect(bare.headers.location).toBe(`${base}/page?repo=%2Fx`);
-    expect(bare.headers["set-cookie"]).toBeUndefined();
-    expect(withToken.status).toBe(302);
-    expect(withToken.headers.location).toBe(`${base}/page?t=${handle.security.token}`);
-    expect(absolute.status).toBe(302);
-    expect(absolute.headers.location).toBe(`${base}/page?keep=1`);
+      expect(bare.status).toBe(302);
+      expect(bare.headers.location).toBe(`${base}/page?repo=%2Fx`);
+      // The cookie an older console set on this host is expired, so the
+      // browser stops sending the token to other servers on the machine.
+      expect(bare.headers["set-cookie"]).toEqual(expired);
+      expect(withToken.status).toBe(302);
+      expect(withToken.headers.location).toBe(`${base}/page?t=${handle.security.token}`);
+      expect(absolute.status).toBe(302);
+      expect(absolute.headers.location).toBe(`${base}/page?keep=1`);
+    }
     expect(calls).toEqual([]);
   });
 
-  it("redirects localhost to 127.0.0.1 for a wildcard bind", async () => {
+  it("sets the session cookie on codedeck.localhost once the old address has redirected there", async () => {
+    const { handle, calls } = await makeServer();
+    const first = await request(handle, { path: `/page?t=${handle.security.token}`, host: `127.0.0.1:${handle.port}` });
+    const target = new URL(String(first.headers.location));
+    const second = await request(handle, { path: `${target.pathname}${target.search}`, host: target.host });
+    expect(second.status).toBe(303);
+    expect(second.headers.location).toBe("/page");
+    expect(second.headers["set-cookie"]).toEqual([
+      `codedeck_ui_token_${handle.port}=${handle.security.token}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict`,
+    ]);
+    const page = await request(handle, { path: "/page", host: target.host, cookie: `codedeck_ui_token_${handle.port}=${handle.security.token}` });
+    expect(page.status).toBe(200);
+    expect(calls).toEqual(["page"]);
+  });
+
+  it("redirects localhost to codedeck.localhost for a wildcard bind", async () => {
     const { handle } = await makeServer("0.0.0.0");
 
     const response = await request(handle, {
@@ -284,10 +311,10 @@ describe("web request security", () => {
     });
 
     expect(response.status).toBe(302);
-    expect(response.headers.location).toBe(`http://127.0.0.1:${handle.port}/page?repo=%2Fx`);
+    expect(response.headers.location).toBe(`http://codedeck.localhost:${handle.port}/page?repo=%2Fx`);
   });
 
-  it("does not redirect localhost to 127.0.0.1 for a specific non-loopback bind", async () => {
+  it("does not redirect localhost to codedeck.localhost for a specific non-loopback bind", async () => {
     const networkInterfaces = vi.fn(() => makeInterfaces([{ address: "100.101.102.103", family: "IPv4" }]));
     const { handle } = await makeExtendedServer(networkInterfaces);
 
@@ -362,7 +389,7 @@ describe("web request security", () => {
 
   it("refuses every page method but GET and HEAD, and gates HEAD on the cookie like GET", async () => {
     const { handle, calls } = await makeServer();
-    const host = `127.0.0.1:${handle.port}`;
+    const host = `codedeck.localhost:${handle.port}`;
     const validCookie = `codedeck_ui_token_${handle.port}=${handle.security.token}`;
     const origin = `http://${host}`;
 
@@ -394,7 +421,7 @@ describe("web request security", () => {
 
   it("sets nosniff and no-referrer on every answer and no-store on API answers only", async () => {
     const { handle } = await makeServer();
-    const host = `127.0.0.1:${handle.port}`;
+    const host = `codedeck.localhost:${handle.port}`;
     const cookie = `codedeck_ui_token_${handle.port}=${handle.security.token}`;
 
     const api = await request(handle, { path: "/action", host, cookie });

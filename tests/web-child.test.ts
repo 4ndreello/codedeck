@@ -73,12 +73,12 @@ describe("runWebChild", () => {
     expect(typeof token).toBe("string");
     expect(build).toBe("build-1");
 
-    const redirect = await fetch(`http://127.0.0.1:${port}/?t=${token}`, { redirect: "manual" });
+    const redirect = await fetch(`http://codedeck.localhost:${port}/?t=${token}`, { redirect: "manual" });
     expect(redirect.status).toBe(303);
     expect(redirect.headers.get("set-cookie")).toContain(cookieFor(handshake as unknown as Handshake));
 
     for (const path of ["/", "/review", "/setup", "/usage"]) {
-      const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+      const response = await fetch(`http://codedeck.localhost:${port}${path}`, {
         headers: { cookie: cookieFor(handshake as unknown as Handshake) },
       });
       expect(response.status, path).toBe(200);
@@ -180,7 +180,7 @@ describe("runWebChild", () => {
     const { port } = child.handshake as unknown as Handshake;
 
     const pending = new Promise<string>((resolve) => {
-      const req = http.get({ host: "127.0.0.1", port, path: "/hang", headers: { cookie: cookieFor(child.handshake as unknown as Handshake) } });
+      const req = http.get({ host: "127.0.0.1", port, path: "/hang", headers: { host: `codedeck.localhost:${port}`, cookie: cookieFor(child.handshake as unknown as Handshake) } });
       req.on("response", () => resolve("response"));
       req.on("error", (error: NodeJS.ErrnoException) => resolve(error.code ?? "error"));
     });

@@ -65,7 +65,7 @@ describe("WebSupervisor.ensure", () => {
     const pending = supervisor.ensure({ build: "b1" });
     children[0].handshake(ok());
 
-    await expect(pending).resolves.toEqual({ baseUrl: "http://127.0.0.1:4100", host: "127.0.0.1", port: 4100, token: "tok-1" });
+    await expect(pending).resolves.toEqual({ baseUrl: "http://codedeck.localhost:4100", host: "127.0.0.1", port: 4100, token: "tok-1" });
     expect(spawns).toEqual([{ entry: ENTRY, args: ["--web-child", "--host", "127.0.0.1"] }]);
   });
 
@@ -318,8 +318,8 @@ describe("WebSupervisor port rules", () => {
   });
 
   it.each([
-    ["0.0.0.0", "127.0.0.1"],
-    ["::", "127.0.0.1"],
+    ["0.0.0.0", "codedeck.localhost"],
+    ["::", "codedeck.localhost"],
     ["100.64.0.5", "100.64.0.5"],
     ["::1", "[::1]"],
   ])("formats the base URL for host %s", async (host, urlHost) => {

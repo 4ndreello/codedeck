@@ -168,7 +168,7 @@ Request:
 
 Resposta, em que `host` identifica o endereço de bind selecionado pelo supervisor para o processo filho em execução:
 ```json
-{ "id": "w1", "result": { "baseUrl": "http://127.0.0.1:7777", "host": "0.0.0.0", "port": 7777, "token": "..." } }
+{ "id": "w1", "result": { "baseUrl": "http://codedeck.localhost:7777", "host": "0.0.0.0", "port": 7777, "token": "..." } }
 ```
 
 A página abre em `<baseUrl><path>?<query>&t=<token>`. O CLI usa `host` para
@@ -178,17 +178,22 @@ token vira cookie
 (`303` sem `t`, `Max-Age` de 365 dias, renovado a cada página servida), e toda
 rota `/api/*` exige esse cookie. Uma página aberta sem token nem cookie responde
 `403 Run "codedeck ui" once in a terminal to open CodeDeck in this browser.`
-Uma página pedida em `localhost:<port>` responde `302` para `127.0.0.1:<port>`
-quando o bind é `127.0.0.1`, `0.0.0.0` ou `::`, que anunciam a URL canônica de
-loopback. O servidor não faz esse redirecionamento para outros binds específicos.
-O cookie de `127.0.0.1` não vai para `localhost`.
+Quando o bind é `127.0.0.1`, `0.0.0.0` ou `::`, a URL canônica de loopback é
+`http://codedeck.localhost:<port>`. O navegador manda um cookie de `127.0.0.1`
+ou `localhost` para qualquer porta desse host, ou seja, para qualquer outro
+servidor local; um cookie de `codedeck.localhost` não vai para nenhum outro.
+Navegadores resolvem `*.localhost` para loopback sozinhos (RFC 6761). Uma página
+pedida em `127.0.0.1:<port>` ou `localhost:<port>` responde `302` para o mesmo
+caminho e query em `codedeck.localhost:<port>` (o `t` vai junto) e expira o
+cookie antigo daquele host (`Max-Age=0`). O servidor não faz esse
+redirecionamento para outros binds específicos.
 
 Em um bind específico fora do loopback padrão, o `Host` também aceita o IP do
 bind, mesmo que ele não apareça nas interfaces do sistema. Para binds não
 loopback, aceita ainda IPs atuais das interfaces, o `os.hostname()` exato e
 nomes Tailscale no formato `<hostname>.<label>.ts.net`, com um ou mais labels.
-Outros sufixos são recusados. O bind padrão continua aceitando apenas
-`127.0.0.1` e `localhost`.
+Outros sufixos são recusados. O bind padrão aceita apenas `codedeck.localhost`,
+`127.0.0.1` e `localhost`, e serve páginas só em `codedeck.localhost`.
 
 O token fica em `~/.codedeck/web-token` (modo 0600) e vale para todo servidor
 do console, inclusive o fallback no próprio processo, então um bookmark

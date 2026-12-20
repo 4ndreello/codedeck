@@ -296,7 +296,11 @@ The console supervises what the runtime is doing: it shows runs started by any c
 
 **Runs** lists every run with its tree of workers, what each one is doing and its last events; a run or a worker has its own link (`/runs?run=<id>&session=<id>`). **Review**, **Usage** and **Setup** sit in the same sidebar. The pages poll the daemon every two seconds and load nothing from another origin; the Inter and JetBrains Mono fonts ship in the package.
 
-The console listens on `127.0.0.1` by default. Set `web.host` in `config.json` to an IPv4 or IPv6 address to bind another interface, such as a Tailscale address:
+The console listens on `127.0.0.1` by default, and its pages open at `http://codedeck.localhost:<port>` (7777 unless `web.port` says otherwise). A browser sends a cookie set for `127.0.0.1` or `localhost` to every server on that host, whatever the port, so any other local server you visit (a dev server, a tool's web page) would get the console's session token. A cookie set for `codedeck.localhost` goes to no other server. Browsers resolve every `*.localhost` name to loopback by themselves, so no `/etc/hosts` entry is needed; Chrome, Edge and Firefox do, and so does `curl`.
+
+An old `http://127.0.0.1:<port>` or `http://localhost:<port>` bookmark still works: the page answers with a redirect to the same path on `codedeck.localhost`, token link included, and expires the cookie an older console set on the old address. The first visit after the change asks for `codedeck ui` once if the bookmark carries no token, since the cookie now lives on the new name. To also retire the token itself, delete `~/.codedeck/web-token`; the next console that starts writes a new one.
+
+Set `web.host` in `config.json` to an IPv4 or IPv6 address to bind another interface, such as a Tailscale address:
 
 ```json
 {
@@ -310,7 +314,7 @@ The console listens on `127.0.0.1` by default. Set `web.host` in `config.json` t
 
 Warnings and alternate links use the bind address reported by the running child, so a retained explicit bind remains visible even when it differs from `web.host`.
 
-For a specific bind address, the console accepts that address in the request `Host` with the exact console port, even when it is missing from the system's interface list. Other accepted hosts on non-loopback binds are current interface IPs, the exact `os.hostname()`, and Tailscale MagicDNS names in the form `<hostname>.<label>.ts.net`, with one or more labels allowed. Names such as `<hostname>.evil.com` are rejected. The default `127.0.0.1` bind continues to accept only `127.0.0.1` and `localhost`.
+For a specific bind address, the console accepts that address in the request `Host` with the exact console port, even when it is missing from the system's interface list. Other accepted hosts on non-loopback binds are current interface IPs, the exact `os.hostname()`, and Tailscale MagicDNS names in the form `<hostname>.<label>.ts.net`, with one or more labels allowed. Names such as `<hostname>.evil.com` are rejected. The default `127.0.0.1` bind accepts only `codedeck.localhost`, `127.0.0.1` and `localhost`, and serves pages on `codedeck.localhost` alone.
 
 ## Architecture
 
