@@ -118,11 +118,13 @@ export async function fetchUsageQuery(params: UsageQueryParams): Promise<UsageQu
 
     const { Database } = await import("../../store/database.js");
     const { loadConfig, resolveProjectAliases } = await import("../../config/config.js");
+    const { queryUsageByProject } = await import("../../store/usage-projects.js");
+    const { RemoteProjectResolver } = await import("../../git/remote-project.js");
     const projectAliases = resolveProjectAliases(loadConfig());
     const db = new Database(paths.db, { readOnly: true });
     try {
       const store = new SessionStore(db.getHandle());
-      return store.queryUsage(params, { projectAliases });
+      return await queryUsageByProject(store, params, { projectAliases, resolver: new RemoteProjectResolver() });
     } finally {
       db.close();
     }
@@ -145,7 +147,7 @@ export function registerUsageCommand(program: Command, dependencies: UsageComman
     .option("--since <date>", "start date (YYYY-MM-DD or ISO)")
     .option("--until <date>", "end date (YYYY-MM-DD or ISO)")
     .option("--all", "include all historical usage")
-    .option("-r, --repo <repo>", "filter by repository or working directory")
+    .option("-r, --repo <repo>", "filter by project (owner/repo), repository or working directory")
     .option("-c, --current", "filter by current working directory repository")
     .option("-m, --model <model>", "filter by model name")
     .option("-a, --agent <agent>", "filter by agent harness (e.g. codex, claude)")

@@ -1,0 +1,159 @@
+import fs from "node:fs";
+import { git } from "./exec.js";
+
+/**
+ * The `owner/repo` a git remote URL points at, or null for a URL that names
+ * no hosted project (a local path, `file://`, an unparseable value).
+ *
+ * Accepts https/http, ssh:// and git:// URLs and scp-like `git@host:owner/repo`,
+ * each with or without `.git` and trailing slashes. Only the path is returned,
+ * so credentials in `https://user:token@host/...` never come out. The host is
+ * dropped: the same path on two hosts is in practice one project mirrored, and
+ * a `github.com/` prefix on every row would only add noise. A host with nested
+ * groups (GitLab `group/sub/repo`) keeps the whole path. Case is kept.
+ */
+export function parseRemoteProject(url: string): string | null {
+  const value = url.trim();
+  if (!value) return null;
+
+  let rawPath: string | undefined;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
+    let parsed: URL;
+    try {
+      parsed = new URL(value);
+    } catch {
+      return null;
+    }
+    if (parsed.protocol === "file:" || !parsed.hostname) return null;
+    rawPath = parsed.pathname;
+    try {
+      rawPath = decodeURIComponent(rawPath);
+    } catch {}
+  } else {
+    // scp-like [user@]host:path. A one-letter "host" is a Windows drive
+    // (C:\src\repo), and a path with no colon before its first slash is local.
+    const scp = /^(?:[^@/\\]+@)?([^:/\\]+):(.+)$/.exec(value);
+    if (!scp || scp[1].length === 1) return null;
+    rawPath = scp[2];
+  }
+
+  let cleaned = rawPath.replaceAll("\\", "/");
+  cleaned = trimSlashes(cleaned);
+  if (cleaned.endsWith(".git")) cleaned = trimSlashes(cleaned.slice(0, -".git".length));
+  const segments = cleaned.split("/").filter((segment) => segment !== "" && segment !== "~");
+  if (segments.length < 2) return null;
+  return segments.join("/");
+}
+
+function trimSlashes(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value[start] === "/") start += 1;
+  while (end > start && value[end - 1] === "/") end -= 1;
+  return value.slice(start, end);
+}
+
+/** Short on purpose: this runs inside a usage query a page is polling. */
+export const REMOTE_LOOKUP_TIMEOUT_MS = 2_000;
+
+/**
+ * The project of the repository that contains `dir`, read from its `origin`
+ * remote, else its first remote. One `git config --local` call (`--local` so a
+ * remote in the global config never answers for a directory outside any
+ * repository): a linked worktree shares its main checkout's config, so a
+ * worktree path answers too. Null
+ * when `dir` is not in a repository, has no remote, or git fails or times out.
+ */
+export async function readRemoteProject(
+  dir: string,
+  timeoutMs: number = REMOTE_LOOKUP_TIMEOUT_MS,
+): Promise<string | null> {
+  let output: string;
+  try {
+    output = await git(["config", "--local", "--get-regexp", "^remote\\..*\\.url$"], dir, {
+      timeout: timeoutMs,
+      maxBuffer: 256 * 1024,
+    });
+  } catch {
+    return null;
+  }
+  const remotes: Array<{ name: string; url: string }> = [];
+  for (const line of output.split("\n")) {
+    const match = /^remote\.(.+)\.url\s+(.*)$/.exec(line.trim());
+    if (match) remotes.push({ name: match[1], url: match[2] });
+  }
+  const chosen = remotes.find((remote) => remote.name === "origin") ?? remotes[0];
+  return chosen ? parseRemoteProject(chosen.url) : null;
+}
+
+export interface RemoteProjectResolverOptions {
+  /** Reads one directory's project; `readRemoteProject` by default. */
+  lookup?: (dir: string) => Promise<string | null>;
+  /** How long an answer (a project or null) is reused. */
+  ttlMs?: number;
+  /** Lookups running at once. */
+  concurrency?: number;
+  now?: () => number;
+}
+
+/**
+ * Resolves directories to their remote project, each distinct directory at
+ * most once per TTL: answers, null ones included, are cached, and concurrent
+ * callers share one lookup in flight. A directory that no longer exists
+ * resolves to null without spawning git.
+ */
+export class RemoteProjectResolver {
+  private readonly lookup: (dir: string) => Promise<string | null>;
+  private readonly ttlMs: number;
+  private readonly concurrency: number;
+  private readonly now: () => number;
+  private readonly cache = new Map<string, { value: string | null; expiresAt: number }>();
+  private readonly inFlight = new Map<string, Promise<string | null>>();
+
+  constructor(options: RemoteProjectResolverOptions = {}) {
+    this.lookup = options.lookup ?? ((dir) => readRemoteProject(dir));
+    this.ttlMs = options.ttlMs ?? 10 * 60 * 1000;
+    this.concurrency = Math.max(1, options.concurrency ?? 8);
+    this.now = options.now ?? Date.now;
+  }
+
+  async resolveAll(dirs: Iterable<string>): Promise<Map<string, string | null>> {
+    const result = new Map<string, string | null>();
+    const pending: string[] = [];
+    const now = this.now();
+    for (const dir of new Set(dirs)) {
+      const cached = this.cache.get(dir);
+      if (cached && cached.expiresAt > now) result.set(dir, cached.value);
+      else pending.push(dir);
+    }
+
+    let next = 0;
+    const worker = async () => {
+      while (next < pending.length) {
+        const dir = pending[next++];
+        result.set(dir, await this.resolveOne(dir));
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(this.concurrency, pending.length) }, worker));
+    return result;
+  }
+
+  private resolveOne(dir: string): Promise<string | null> {
+    const running = this.inFlight.get(dir);
+    if (running) return running;
+    const promise = (async () => {
+      let value: string | null = null;
+      if (fs.existsSync(dir)) {
+        try {
+          value = await this.lookup(dir);
+        } catch {
+          value = null;
+        }
+      }
+      this.cache.set(dir, { value, expiresAt: this.now() + this.ttlMs });
+      return value;
+    })().finally(() => this.inFlight.delete(dir));
+    this.inFlight.set(dir, promise);
+    return promise;
+  }
+}

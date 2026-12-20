@@ -270,7 +270,7 @@ Global config: `~/.config/codedeck/config.json` or `~/.codedeck/` (fallback)
 }
 ```
 
-`codedeck usage` and the Usage page break usage down by repository, named after the repository or working directory. `projectAliases` groups several of those under one name: a session whose repository, cwd or worktree path contains any `match` string is counted under `name`. Each of the three is checked on its own, with `/` as the separator on Windows paths too, so `acme/` matches `C:\src\acme\web`. Entries are tried in order and the first match wins; an entry that is not a `name` string with a list of non-empty `match` strings is ignored, and `codedeck doctor` lists each one it ignored. Without the key, each repository keeps its own name.
+`codedeck usage` and the Usage page break usage down by project: the `owner/repo` of the repository's git remote (`origin`, else its first remote), so the main checkout and every worktree of it, CodeDeck's or your own, count as one project with no configuration. A repository without a remote, or a directory outside git, is named after its repository or working directory. `projectAliases` overrides that: a session whose repository, cwd or worktree path, or its `owner/repo`, contains any `match` string is counted under `name`, which merges several repositories, or names one that has no remote. Each of those is checked on its own, with `/` as the separator on Windows paths too, so `acme/` matches `C:\src\acme\web` and every `acme/...` remote. Entries are tried in order and the first match wins; an entry that is not a `name` string with a list of non-empty `match` strings is ignored, and `codedeck doctor` lists each one it ignored.
 
 ```json
 {
