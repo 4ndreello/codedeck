@@ -1,94 +1,18 @@
-import fs from "node:fs";
-import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Daemon } from "../src/daemon/daemon.js";
-import { getRegistry } from "../src/drivers/registry.js";
-import type { AgentDriver, DriverSession, StartOptions } from "../src/core/driver.js";
 import type { AgentEvent, SessionFallbackEvent } from "../src/core/events.js";
 import type { FailureInfo } from "../src/core/errors.js";
 import type { AgentId } from "../src/core/session.js";
 import {
   fakeSocket,
-  makeTempDir,
-  removeTempDir,
-  restoreEnv,
   seam,
 } from "./helpers/daemon-seam.js";
 
-let codedeckDir: string;
-let configDir: string;
+import { tierEnvironment, roleConfig, sessionParams, makeFakeDriver, registerDrivers, waitFor } from "./helpers/tier-daemon.js";
+
+let env: ReturnType<typeof tierEnvironment>;
 let workDir: string;
-let origCodedeckDir: string | undefined;
-let origConfigDir: string | undefined;
 let daemon: Daemon | undefined;
-let savedDrivers: Map<AgentId, AgentDriver>;
-
-function writeConfig(config: unknown): void {
-  fs.writeFileSync(path.join(configDir, "config.json"), JSON.stringify(config, null, 2));
-}
-
-function makeFakeDriver(
-  id: AgentId,
-  opts: {
-    eventsForStart?: (start: StartOptions, attempt: number) => AsyncIterable<AgentEvent> | AgentEvent[];
-  } = {},
-) {
-  const starts: StartOptions[] = [];
-  const handles = new Map<string, { nativeSessionId?: string; done?: boolean; drained?: boolean }>();
-  const eventQueues = new Map<string, AsyncIterable<AgentEvent> | AgentEvent[]>();
-  let startCount = 0;
-
-  const driver: AgentDriver = {
-    id,
-    displayName: id,
-    capabilities: () => ({
-      resume: true,
-      streamEvents: true,
-      sandbox: id === "codex",
-    }),
-    detect: async () => ({ installed: true }),
-    start: async (start: StartOptions): Promise<DriverSession> => {
-      startCount += 1;
-      starts.push(start);
-      const nativeSessionId = `${id}-native-${startCount}`;
-      handles.set(start.sessionId, { nativeSessionId, done: false, drained: false });
-      eventQueues.set(start.sessionId, opts.eventsForStart?.(start, startCount) ?? []);
-      return {
-        id: start.sessionId,
-        nativeSessionId,
-        cwd: start.cwd,
-        runId: start.runId,
-        model: start.model,
-        effort: start.effort,
-      };
-    },
-    send: async () => {},
-    stop: async () => {},
-    getHandle: (sessionId: string) => handles.get(sessionId),
-    async *events(session: DriverSession): AsyncIterable<AgentEvent> {
-      const queued = eventQueues.get(session.id) ?? [];
-      eventQueues.delete(session.id);
-      try {
-        for await (const ev of queued) {
-          yield ev;
-        }
-      } finally {
-        const h = handles.get(session.id);
-        if (h) {
-          h.done = true;
-          h.drained = true;
-        }
-      }
-    },
-  };
-
-  return { driver, starts };
-}
-
-function registerDriver(driver: AgentDriver): void {
-  const reg = getRegistry() as unknown as { drivers: Map<AgentId, AgentDriver> };
-  reg.drivers.set(driver.id, driver);
-}
 
 async function rpc(d: Daemon, method: string, params: unknown = {}): Promise<any> {
   const { writes, socket } = fakeSocket();
@@ -96,15 +20,6 @@ async function rpc(d: Daemon, method: string, params: unknown = {}): Promise<any
   const parsed = JSON.parse(writes[0]!);
   if (parsed.error) throw new Error(`RPC ${method} failed: ${JSON.stringify(parsed.error)}`);
   return parsed.result;
-}
-
-async function waitFor(predicate: () => boolean, label: string, timeoutMs = 4000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (predicate()) return;
-    await new Promise((r) => setTimeout(r, 15));
-  }
-  throw new Error(`Timed out waiting for: ${label}`);
 }
 
 function closeDaemon(d: Daemon | undefined): void {
@@ -117,30 +32,52 @@ function closeDaemon(d: Daemon | undefined): void {
   } catch {}
 }
 
+function cooldownSession(prompt: string, rawPrompt?: string) {
+  return sessionParams(workDir, {
+    prompt, ...(rawPrompt === undefined ? {} : { rawPrompt }),
+    role: "general", agent: "claude", model: "claude-opus", effort: "high",
+  });
+}
+
+function concurrentLimitDriver(later: string, earlier: string) {
+  let count = 0;
+
+  return makeFakeDriver("claude", {
+    eventsForStart: (start) => {
+      count += 1;
+      const resetsAt = count === 1 ? later : earlier;
+      return [
+        {
+          type: "session.failed",
+          sessionId: start.sessionId,
+          timestamp: new Date().toISOString(),
+          error: "quota reached",
+          failure: { code: "USAGE_LIMIT", blame: "infra", retryable: true, resetsAt },
+        },
+      ];
+    },
+  });
+}
+
+function cooldownCompletedDriver(id: AgentId) {
+  return makeFakeDriver(id, {
+    eventsForStart: (start) => [{
+      type: "session.completed", sessionId: start.sessionId,
+      timestamp: new Date().toISOString(), reason: "completed",
+    }],
+  });
+}
+
 beforeEach(() => {
-  origCodedeckDir = process.env.CODEDECK_DIR;
-  origConfigDir = process.env.CODEDECK_CONFIG_DIR;
-  codedeckDir = makeTempDir("codedeck-daemon-cooldown-");
-  configDir = makeTempDir("codedeck-config-cooldown-");
-  workDir = makeTempDir("codedeck-work-cooldown-");
-  process.env.CODEDECK_DIR = codedeckDir;
-  process.env.CODEDECK_CONFIG_DIR = configDir;
-  const reg = getRegistry() as unknown as { drivers: Map<AgentId, AgentDriver> };
-  savedDrivers = new Map(reg.drivers);
+  env = tierEnvironment("daemon-cooldown");
+  workDir = env.workDir;
 });
 
 afterEach(() => {
   vi.useRealTimers();
   closeDaemon(daemon);
   daemon = undefined;
-  const reg = getRegistry() as unknown as { drivers: Map<AgentId, AgentDriver> };
-  reg.drivers.clear();
-  for (const [k, v] of savedDrivers) reg.drivers.set(k, v);
-  restoreEnv("CODEDECK_DIR", origCodedeckDir);
-  restoreEnv("CODEDECK_CONFIG_DIR", origConfigDir);
-  removeTempDir(codedeckDir);
-  removeTempDir(configDir);
-  removeTempDir(workDir);
+  env.cleanup();
 });
 
 describe("Daemon harness cooldowns (TIER-14..TIER-16)", () => {
@@ -163,24 +100,11 @@ describe("Daemon harness cooldowns (TIER-14..TIER-16)", () => {
         },
       ],
     });
-    registerDriver(claude.driver);
-    writeConfig({
-      agents: {
-        general: { harness: "claude", model: "claude-opus", effort: "high" },
-      },
-    });
+    registerDrivers(claude);
+    env.writeConfig(roleConfig({ harness: "claude", model: "claude-opus", effort: "high" }));
 
     daemon = new Daemon();
-    const created = await rpc(daemon, "session.create", {
-      prompt: "do work",
-      rawPrompt: "do work",
-      role: "general",
-      agent: "claude",
-      model: "claude-opus",
-      effort: "high",
-      cwd: workDir,
-      noWorktree: true,
-    });
+    const created = await rpc(daemon, "session.create", cooldownSession("do work", "do work"));
 
     await waitFor(
       () => seam(daemon!).sessions.get(created.session.id)?.status === "failed",
@@ -213,8 +137,8 @@ describe("Daemon harness cooldowns (TIER-14..TIER-16)", () => {
         },
       ],
     });
-    registerDriver(codex.driver);
-    writeConfig({
+    registerDrivers(codex);
+    env.writeConfig({
       tiers: { cooldownMinutes: 25 },
       agents: {
         general: { harness: "codex", model: "gpt-5", effort: "high" },
@@ -250,50 +174,14 @@ describe("Daemon harness cooldowns (TIER-14..TIER-16)", () => {
   it("keeps the latest resetsAt when two workers hit USAGE_LIMIT concurrently", async () => {
     const earlier = new Date(Date.now() + 30 * 60_000).toISOString();
     const later = new Date(Date.now() + 120 * 60_000).toISOString();
-    let count = 0;
-
-    const claude = makeFakeDriver("claude", {
-      eventsForStart: (start) => {
-        count += 1;
-        const resetsAt = count === 1 ? later : earlier;
-        return [
-          {
-            type: "session.failed",
-            sessionId: start.sessionId,
-            timestamp: new Date().toISOString(),
-            error: "quota reached",
-            failure: { code: "USAGE_LIMIT", blame: "infra", retryable: true, resetsAt },
-          },
-        ];
-      },
-    });
-    registerDriver(claude.driver);
-    writeConfig({
-      agents: {
-        general: { harness: "claude", model: "claude-opus", effort: "high" },
-      },
-    });
+    const claude = concurrentLimitDriver(later, earlier);
+    registerDrivers(claude);
+    env.writeConfig(roleConfig({ harness: "claude", model: "claude-opus", effort: "high" }));
 
     daemon = new Daemon();
     const [first, second] = await Promise.all([
-      rpc(daemon, "session.create", {
-        prompt: "first",
-        role: "general",
-        agent: "claude",
-        model: "claude-opus",
-        effort: "high",
-        cwd: workDir,
-        noWorktree: true,
-      }),
-      rpc(daemon, "session.create", {
-        prompt: "second",
-        role: "general",
-        agent: "claude",
-        model: "claude-opus",
-        effort: "high",
-        cwd: workDir,
-        noWorktree: true,
-      }),
+      rpc(daemon, "session.create", cooldownSession("first")),
+      rpc(daemon, "session.create", cooldownSession("second")),
     ]);
 
     await waitFor(
@@ -321,40 +209,10 @@ describe("Daemon harness cooldowns (TIER-14..TIER-16)", () => {
         },
       ],
     });
-    const opencode = makeFakeDriver("opencode", {
-      eventsForStart: (start) => [
-        {
-          type: "session.completed",
-          sessionId: start.sessionId,
-          timestamp: new Date().toISOString(),
-          reason: "completed",
-        },
-      ],
-    });
-    registerDriver(claude.driver);
-    registerDriver(opencode.driver);
-    writeConfig({
-      agents: {
-        general: {
-          harness: "claude",
-          model: "claude-opus",
-          effort: "high",
-          fallbacks: [{ harness: "opencode", model: "deepseek/r1" }],
-        },
-      },
-    });
-
-    daemon = new Daemon();
-    const first = await rpc(daemon, "session.create", {
-      prompt: "first run",
-      rawPrompt: "first run",
-      role: "general",
-      agent: "claude",
-      model: "claude-opus",
-      effort: "high",
-      cwd: workDir,
-      noWorktree: true,
-    });
+    const opencode = cooldownCompletedDriver("opencode");
+    registerDrivers(claude, opencode);
+    daemon = env.startRole({ harness: "claude", model: "claude-opus", effort: "high", fallbacks: [{ harness: "opencode", model: "deepseek/r1" }] });
+    const first = await rpc(daemon, "session.create", cooldownSession("first run", "first run"));
 
     await waitFor(
       () => seam(daemon!).sessions.get(first.session.id)?.status === "completed",
@@ -372,16 +230,7 @@ describe("Daemon harness cooldowns (TIER-14..TIER-16)", () => {
       expect.objectContaining({ harness: "claude", until: resetsAt }),
     ]);
 
-    const second = await rpc(daemon, "session.create", {
-      prompt: "second run",
-      rawPrompt: "second run",
-      role: "general",
-      agent: "claude",
-      model: "claude-opus",
-      effort: "high",
-      cwd: workDir,
-      noWorktree: true,
-    });
+    const second = await rpc(daemon, "session.create", cooldownSession("second run", "second run"));
 
     await waitFor(
       () => seam(daemon!).sessions.get(second.session.id)?.status === "completed",
@@ -424,9 +273,8 @@ describe("Daemon harness cooldowns (TIER-14..TIER-16)", () => {
     });
     const opencode = makeFakeDriver("opencode", { eventsForStart: (start) => [usageLimit(start.sessionId)] });
     const codex = makeFakeDriver("codex", { eventsForStart: (start) => [usageLimit(start.sessionId)] });
-    registerDriver(opencode.driver);
-    registerDriver(codex.driver);
-    writeConfig({
+    registerDrivers(opencode, codex);
+    env.writeConfig({
       agents: {
         general: {
           harness: "claude",
@@ -473,57 +321,12 @@ describe("Daemon harness cooldowns (TIER-14..TIER-16)", () => {
   it("descends both concurrent workers into the fallback tier and keeps the later resetsAt", async () => {
     const earlier = new Date(Date.now() + 30 * 60_000).toISOString();
     const later = new Date(Date.now() + 120 * 60_000).toISOString();
-    let count = 0;
-
-    const claude = makeFakeDriver("claude", {
-      eventsForStart: (start) => {
-        count += 1;
-        const resetsAt = count === 1 ? later : earlier;
-        return [
-          {
-            type: "session.failed",
-            sessionId: start.sessionId,
-            timestamp: new Date().toISOString(),
-            error: "quota reached",
-            failure: { code: "USAGE_LIMIT", blame: "infra", retryable: true, resetsAt },
-          },
-        ];
-      },
-    });
-    const opencode = makeFakeDriver("opencode", {
-      eventsForStart: (start) => [
-        {
-          type: "session.completed",
-          sessionId: start.sessionId,
-          timestamp: new Date().toISOString(),
-          reason: "completed",
-        },
-      ],
-    });
-    registerDriver(claude.driver);
-    registerDriver(opencode.driver);
-    writeConfig({
-      agents: {
-        general: {
-          harness: "claude",
-          model: "claude-opus",
-          effort: "high",
-          fallbacks: [{ harness: "opencode", model: "deepseek/r1" }],
-        },
-      },
-    });
-
-    daemon = new Daemon();
+    const claude = concurrentLimitDriver(later, earlier);
+    const opencode = cooldownCompletedDriver("opencode");
+    registerDrivers(claude, opencode);
+    daemon = env.startRole({ harness: "claude", model: "claude-opus", effort: "high", fallbacks: [{ harness: "opencode", model: "deepseek/r1" }] });
     const create = () =>
-      rpc(daemon, "session.create", {
-        prompt: "concurrent",
-        role: "general",
-        agent: "claude",
-        model: "claude-opus",
-        effort: "high",
-        cwd: workDir,
-        noWorktree: true,
-      });
+      rpc(daemon, "session.create", cooldownSession("concurrent"));
     const [first, second] = await Promise.all([create(), create()]);
 
     await waitFor(
@@ -551,30 +354,10 @@ describe("Daemon harness cooldowns (TIER-14..TIER-16)", () => {
   // TIER-14: once the cooldown expires, a new run starts on the primary tier
   // again with no skippedTiers and no session.fallback event.
   it("starts on the primary tier again after the cooldown expires", async () => {
-    const claude = makeFakeDriver("claude", {
-      eventsForStart: (start) => [
-        {
-          type: "session.completed",
-          sessionId: start.sessionId,
-          timestamp: new Date().toISOString(),
-          reason: "completed",
-        },
-      ],
-    });
+    const claude = cooldownCompletedDriver("claude");
     const opencode = makeFakeDriver("opencode");
-    registerDriver(claude.driver);
-    registerDriver(opencode.driver);
-    writeConfig({
-      agents: {
-        general: {
-          harness: "claude",
-          model: "claude-opus",
-          fallbacks: [{ harness: "opencode", model: "deepseek/r1" }],
-        },
-      },
-    });
-
-    daemon = new Daemon();
+    registerDrivers(claude, opencode);
+    daemon = env.startRole({ harness: "claude", model: "claude-opus", fallbacks: [{ harness: "opencode", model: "deepseek/r1" }] });
     (seam(daemon) as unknown as { cooldowns: { set(h: AgentId, u: Date, r?: string): void } }).cooldowns.set(
       "claude",
       new Date(Date.now() - 60_000),
@@ -605,31 +388,10 @@ describe("Daemon harness cooldowns (TIER-14..TIER-16)", () => {
   it("starts from the primary tier when every tier in the role is in cooldown", async () => {
     const untilClaude = new Date(Date.now() + 60 * 60_000);
     const untilCodex = new Date(Date.now() + 90 * 60_000);
-    const claude = makeFakeDriver("claude", {
-      eventsForStart: (start) => [
-        {
-          type: "session.completed",
-          sessionId: start.sessionId,
-          timestamp: new Date().toISOString(),
-          reason: "completed",
-        },
-      ],
-    });
+    const claude = cooldownCompletedDriver("claude");
     const codex = makeFakeDriver("codex");
-    registerDriver(claude.driver);
-    registerDriver(codex.driver);
-    writeConfig({
-      agents: {
-        general: {
-          harness: "claude",
-          model: "claude-opus",
-          effort: "high",
-          fallbacks: [{ harness: "codex", model: "gpt-5" }],
-        },
-      },
-    });
-
-    daemon = new Daemon();
+    registerDrivers(claude, codex);
+    daemon = env.startRole({ harness: "claude", model: "claude-opus", effort: "high", fallbacks: [{ harness: "codex", model: "gpt-5" }] });
     (seam(daemon) as unknown as { cooldowns: { set(h: AgentId, u: Date, r?: string): void } }).cooldowns.set(
       "claude",
       untilClaude,
@@ -641,15 +403,7 @@ describe("Daemon harness cooldowns (TIER-14..TIER-16)", () => {
       "USAGE_LIMIT",
     );
 
-    const created = await rpc(daemon, "session.create", {
-      prompt: "all cooled",
-      role: "general",
-      agent: "claude",
-      model: "claude-opus",
-      effort: "high",
-      cwd: workDir,
-      noWorktree: true,
-    });
+    const created = await rpc(daemon, "session.create", cooldownSession("all cooled"));
 
     await waitFor(
       () => seam(daemon!).sessions.get(created.session.id)?.status === "completed",
@@ -670,17 +424,8 @@ describe("Daemon harness cooldowns (TIER-14..TIER-16)", () => {
 
   it("clears a harness cooldown when a session completes on it", async () => {
     const until = new Date(Date.now() + 60 * 60_000);
-    const codex = makeFakeDriver("codex", {
-      eventsForStart: (start) => [
-        {
-          type: "session.completed",
-          sessionId: start.sessionId,
-          timestamp: new Date().toISOString(),
-          reason: "completed",
-        },
-      ],
-    });
-    registerDriver(codex.driver);
+    const codex = cooldownCompletedDriver("codex");
+    registerDrivers(codex);
     daemon = new Daemon();
     (seam(daemon) as unknown as { cooldowns: { set(h: AgentId, u: Date, r?: string): void } }).cooldowns.set(
       "codex",
