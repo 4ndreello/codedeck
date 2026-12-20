@@ -54,6 +54,8 @@ CodeDeck records sessions, but nothing above a session. The unit a human cares a
 | Allowed stage moves | Any stage to any stage | The log records every move, so a guard would only block corrections | n |
 | A card from another project passed to `run --card` | Accepted | A worker sent to another repo with `--cwd` can still belong to the card | n |
 | Size limits | Title 1 to 200 characters, spec up to 262144 UTF-8 bytes, note 1 to 16384 UTF-8 bytes, ref up to 500 characters | The socket has no cap of its own, so the board sets one to bound memory and row size | n |
+| A board request over the socket with no `author`, or an `add` or `list` with no `project` | Answered with `INVALID_REQUEST`, nothing written | The CLI always sends both; another client must not be able to store an empty author | n |
+| A `dead` session and archiving | Does not block: only a live `starting`, `working`, `needs_input` or `idle` session does | A process that is gone is not running work; found as a gap by the Verifier | n |
 | Archiving a card with running work | Refused while any linked session is active | A child that inherits its parent's card can then never meet an archived card | n |
 | The web page | A new page `/board`, listed as "Board" in the console navigation. The Board tab inside Sessions keeps its meaning | Sessions answers "what is running", Board answers "what work exists" | n |
 | Spec rendering on the page | Escaped plain text in a preformatted block | No Markdown renderer ships in the console today | n |
@@ -88,7 +90,7 @@ CodeDeck records sessions, but nothing above a session. The unit a human cares a
 
 1. WHEN `codedeck board add <title>` runs THEN the system SHALL create a card in the caller's project with stage `backlog`, store the title trimmed, and print the card id. (BOARD-01)
 2. WHEN a board command resolves its project THEN the system SHALL take the real path of the git common dir of the cwd and use its parent directory when its last segment is `.git`, the common dir itself otherwise, and the real path of the cwd outside git, so that a main checkout, its worktrees and a symlink to either share one board. (BOARD-02)
-3. IF a title is empty after trimming or its trimmed form is longer than 200 characters THEN the system SHALL reject the command with code `INVALID_TITLE` and change nothing. (BOARD-03)
+3. IF a title is empty after trimming or its trimmed form is longer than 200 Unicode code points THEN the system SHALL reject the command with code `INVALID_TITLE` and change nothing. (BOARD-03)
 4. IF a command names a card id that does not exist THEN the system SHALL fail with code `CARD_NOT_FOUND` and change nothing. (BOARD-04)
 5. WHEN a board command starts THEN it SHALL start the daemon if none is running, as the other commands do; IF the daemon still cannot be reached THEN the command SHALL exit non-zero with code `DAEMON_UNAVAILABLE` and write nothing. (BOARD-05)
 6. WHEN `codedeck board list` runs THEN the system SHALL return the non-archived cards of the caller's project only, ordered by id ascending, each with id, title, stage, column, attention, ref and linked-session count. (BOARD-06)
@@ -179,11 +181,11 @@ CodeDeck records sessions, but nothing above a session. The unit a human cares a
 
 **Acceptance Criteria**:
 
-1. WHEN `GET /api/board` is requested THEN the system SHALL return `projects` (every project that has a card), the selected `project` (the `project` query parameter, else the one whose card changed most recently) and that project's non-archived `cards` with id, title, stage, column, attention, ref, current revision number, update time and linked sessions. (BOARD-32)
+1. WHEN `GET /api/board` is requested THEN the system SHALL return `projects` (every project that has a card), the selected `project` (the `project` query parameter, else the one with the most recent log entry on any of its cards) and that project's non-archived `cards` with id, title, stage, column, attention, ref, current revision number, update time and linked sessions. (BOARD-32)
 2. WHEN `GET /api/board/card?id=<id>` is requested THEN the system SHALL return the card, its spec text, the list of its revisions with number, author and time, and its log; WHERE `revision=<n>` is given the spec text SHALL be that revision's. (BOARD-51)
 3. WHEN `GET /board` is requested THEN the system SHALL render a self-contained page, listed as "Board" in the console navigation, with the columns Backlog, Doing, Needs attention, Review and Done, refreshed every 2 s. (BOARD-33)
 4. WHEN more than one project has cards THEN the page SHALL offer a project selector and remember the choice across visits. (BOARD-34)
-5. WHEN a card is selected THEN the page SHALL show its current spec as escaped plain text, its revision list and its log, and the selection SHALL survive the 2 s refresh. (BOARD-35)
+5. WHEN a card is selected THEN the page SHALL show its current spec as escaped plain text, its revision list and its log, SHALL load the text of a revision chosen from that list, and the selection SHALL survive the 2 s refresh. (BOARD-35)
 6. IF the board cannot be read THEN the API SHALL answer 500 and the page SHALL keep the last rendered state with an error line; IF the card id or revision is unknown THEN `/api/board/card` SHALL answer 404. (BOARD-36)
 
 **Independent Test**: Seed two projects with cards, open `/board`, switch project, select a card with two revisions and read revision 1.
@@ -216,7 +218,7 @@ CodeDeck records sessions, but nothing above a session. The unit a human cares a
 
 1. WHEN `codedeck board archive <id>` runs THEN the system SHALL hide the card from `board list` and from the page, while `board show` and `board log` keep working; `--undo` SHALL restore it. (BOARD-31)
 2. WHEN `archive` runs on an archived card, or `archive --undo` on one that is not, THEN the system SHALL succeed, change nothing and add no log entry. (BOARD-54)
-3. IF `archive` runs while any linked session is active THEN the system SHALL fail with code `CARD_HAS_ACTIVE_SESSIONS` and change nothing. (BOARD-49)
+3. IF `archive` runs while any linked session has a live status of `starting`, `working`, `needs_input` or `idle` (a `dead` session does not count) THEN the system SHALL fail with code `CARD_HAS_ACTIVE_SESSIONS` and change nothing. (BOARD-49)
 4. WHILE a card is archived the system SHALL reject `edit`, `move`, `spec` and `note` on it with code `CARD_ARCHIVED`. (BOARD-40)
 5. WHERE `--ref <text>` is given to `board add` or `board edit` the system SHALL store it and show it on the card. (BOARD-41)
 6. IF a ref is longer than 500 characters THEN the system SHALL fail with code `INVALID_REF` and change nothing. (BOARD-53)
@@ -232,6 +234,7 @@ CodeDeck records sessions, but nothing above a session. The unit a human cares a
 - IF `--session` names a session that does not exist THEN the system SHALL still record that value as the author, since authorship is advisory.
 - WHEN a card has no linked sessions THEN its column SHALL equal its stage and `attention` SHALL be false.
 - WHEN a card is moved back to `backlog` and a new session is then linked THEN the system SHALL move it to `doing` again, since the rule looks at the stage and not at earlier sessions.
+- IF a board write reaches the daemon with a missing or empty `author`, or `board.add` or `board.list` with a missing or empty `project`, THEN the system SHALL answer `INVALID_REQUEST` and write nothing.
 - WHEN a session linked to an archived card is resumed with `send` THEN the system SHALL resume it and leave the card archived.
 
 ---
