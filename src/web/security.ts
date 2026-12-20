@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import os from "node:os";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -119,15 +119,20 @@ export function checkWebRequest(
 
   if (policy.htmlPage) {
     response.setHeader("Content-Security-Policy", "frame-ancestors 'none'");
-    if (request.method === "GET") {
-      if (redirectToCanonicalHost(request, response, security)) return false;
-      if (redirectWithSessionCookie(request, response, security)) return false;
-      if (!hasSessionCookie(request, security)) {
-        reject(response, WEB_PAGE_FORBIDDEN_MESSAGE);
-        return false;
-      }
-      response.setHeader("Set-Cookie", sessionCookie(security));
+    // A page is only ever read. Any other method would skip the cookie check
+    // below and still get the full page, so it is refused outright.
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      response.writeHead(405, { "content-type": "text/plain; charset=utf-8", allow: "GET, HEAD" });
+      response.end("method not allowed");
+      return false;
     }
+    if (redirectToCanonicalHost(request, response, security)) return false;
+    if (redirectWithSessionCookie(request, response, security)) return false;
+    if (!hasSessionCookie(request, security)) {
+      reject(response, WEB_PAGE_FORBIDDEN_MESSAGE);
+      return false;
+    }
+    response.setHeader("Set-Cookie", sessionCookie(security));
   }
 
   return true;
@@ -138,7 +143,15 @@ function hasSessionCookie(request: IncomingMessage, security: WebSecurity): bool
     ?.split(";")
     .map((part) => part.trim())
     .find((part) => part.startsWith(`${security.cookieName}=`));
-  return cookie?.slice(security.cookieName.length + 1) === security.token;
+  const value = cookie?.slice(security.cookieName.length + 1);
+  return value !== undefined && tokenEquals(value, security.token);
+}
+
+/** Compares two tokens in time independent of where they first differ. */
+export function tokenEquals(a: string, b: string): boolean {
+  const left = Buffer.from(a, "utf8");
+  const right = Buffer.from(b, "utf8");
+  return left.length === right.length && timingSafeEqual(left, right);
 }
 
 function hasValidActionCredentials(request: IncomingMessage, security: WebSecurity): boolean {
@@ -173,7 +186,7 @@ function redirectWithSessionCookie(
   }
 
   const tokens = url.searchParams.getAll("t");
-  if (tokens.length !== 1 || tokens[0] !== security.token) return false;
+  if (tokens.length !== 1 || !tokenEquals(tokens[0], security.token)) return false;
 
   url.searchParams.delete("t");
   response.setHeader("Set-Cookie", sessionCookie(security));

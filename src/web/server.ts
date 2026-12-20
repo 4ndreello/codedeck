@@ -117,6 +117,9 @@ export function openBrowser(url: string): Promise<boolean> {
 export function createWebServer(options: CreateWebServerOptions): Server {
   const serverFactory = options.serverFactory ?? ((handler) => http.createServer({ requireHostHeader: false }, handler));
   return serverFactory((request, response) => {
+    // Set here once so every answer carries them, including errors and 403s.
+    response.setHeader("X-Content-Type-Options", "nosniff");
+    response.setHeader("Referrer-Policy", "no-referrer");
     const security = options.getSecurity();
     if (!security) {
       response.writeHead(503, { "content-type": "text/plain; charset=utf-8" });
@@ -257,6 +260,8 @@ function dispatchRequest(
     response.end(JSON.stringify({ error: "method not allowed" }));
     return;
   }
+  // API answers carry prompts, replies and paths: keep them out of any cache.
+  if (route?.kind === "api") response.setHeader("Cache-Control", "no-store");
   if (!checkWebRequest(request, response, security, { htmlPage: route?.kind === "page", api: route?.kind === "api" })) return;
   if (!route) {
     response.writeHead(404, { "content-type": "application/json; charset=utf-8" });

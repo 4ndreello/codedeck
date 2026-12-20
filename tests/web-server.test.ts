@@ -411,6 +411,8 @@ describe("asset routes", () => {
     const response = await fetch(`${listening.baseUrl}/assets/thing`);
     expect(response.status).toBe(200);
     expect(await response.text()).toBe("asset body");
+    expect(response.headers.get("cache-control")).toBeNull();
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
   });
 
   it("rejects an asset request with a foreign Host", async () => {
