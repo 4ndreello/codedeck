@@ -230,7 +230,7 @@ CodeDeck records sessions, but nothing above a session. The unit a human cares a
 ## Edge Cases
 
 - IF `board list` runs in a project with no cards THEN the system SHALL return an empty list and exit 0.
-- IF a spec is written with empty text THEN the system SHALL store it as a revision, so that clearing a spec is itself recorded.
+- IF a spec is written with empty text, by `board spec` or by `board add --spec-file`, THEN the system SHALL store it as a revision, so that clearing a spec is itself recorded; a read of that revision SHALL return the empty string, and only a card with no revision SHALL read as having no spec, on the socket, in the CLI and on the page.
 - WHEN a database created before this feature is opened THEN the system SHALL add the board tables and the session's card column without touching existing rows.
 - IF `--session` names a session that does not exist THEN the system SHALL still record that value as the author, since authorship is advisory.
 - WHEN a card has no linked sessions THEN its column SHALL equal its stage and `attention` SHALL be false.
