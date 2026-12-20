@@ -552,12 +552,12 @@ T23 → T24 → T25 → T26
 
 **Done when**:
 
-- [ ] An unknown or archived card answers `CARD_NOT_FOUND` or `CARD_ARCHIVED` and leaves no worktree, no session row and no spawned process
-- [ ] A child of a linked parent is linked to the same card with its own `session_linked` event
-- [ ] `session.send` on a linked session adds no event and moves no stage
-- [ ] A session with no card and no linked parent has no `cardId`
-- [ ] Tests live in `tests/board-linkage.test.ts` and assert the outcomes the spec states for the requirements above
-- [ ] Gate check passes: `npx vitest run tests/board-`
+- [x] An unknown or archived card answers `CARD_NOT_FOUND` or `CARD_ARCHIVED` and leaves no worktree, no session row and no spawned process
+- [x] A child of a linked parent is linked to the same card with its own `session_linked` event
+- [x] `session.send` on a linked session adds no event and moves no stage
+- [x] A session with no card and no linked parent has no `cardId`
+- [x] Tests live in `tests/board-linkage.test.ts` and assert the outcomes the spec states for the requirements above
+- [x] Gate check passes: `npx vitest run tests/board-`
 
 **Tests**: integration
 **Gate**: full

@@ -6,7 +6,7 @@ import { Database } from "../store/database.js";
 import { AmbiguousSessionIdError, SessionStore } from "../store/sessions.js";
 import { EventStore } from "../store/events.js";
 import { ClaimsStore } from "../store/claims.js";
-import { BoardStore } from "../store/board.js";
+import { BoardStore, CardArchivedError } from "../store/board.js";
 import { handleBoardRequest } from "./board-handlers.js";
 import { getPaths, ensureDirs } from "../config/paths.js";
 import { createIpcServer } from "./ipc.js";
@@ -856,6 +856,26 @@ class Daemon {
         const parent = typeof p.parentId === "string" && p.parentId.length > 0
           ? this.sessions.getExact(p.parentId)
           : null;
+        // The card is resolved and validated before getGitInfo and
+        // createWorktree, so a bad --card leaves no worktree, no row and no
+        // process behind (BOARD-27). A child inherits its parent's card
+        // (BOARD-26); linkSession itself never re-checks `archived`, because
+        // the link is part of the record.
+        const requestedCardId = p.cardId === undefined || p.cardId === null
+          ? undefined
+          : Number(p.cardId);
+        const cardId = requestedCardId ?? parent?.cardId;
+        if (cardId !== undefined) {
+          try {
+            if (this.board.get(cardId).archived) throw new CardArchivedError(cardId);
+          } catch (error) {
+            if (error instanceof CodedeckError) {
+              send({ error: { code: error.code, message: error.message, details: error.details } });
+              return;
+            }
+            throw error;
+          }
+        }
         const sessionId = this.nextSessionId();
         let worktree: string | undefined;
         let branch: string | undefined;
@@ -929,6 +949,12 @@ class Daemon {
         } finally {
           this.releaseSessionId(sessionId);
         }
+
+        // The link (sessions.card_id, the session_linked event and the
+        // backlog -> doing move) is one transaction, written after the row
+        // exists and before the driver starts. send() never calls this, so a
+        // resumed session adds no event and moves no stage (BOARD-50).
+        if (cardId !== undefined) this.board.linkSession(cardId, sessionId);
 
         // Start driver async (don't block response too long)
         send({ result: { session } });
