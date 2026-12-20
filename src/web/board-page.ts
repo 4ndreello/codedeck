@@ -186,17 +186,27 @@ export function startBoardPage(environment: BoardPageEnvironment, intervalMs = 2
   };
   let detailLoaded: Promise<void> = Promise.resolve();
 
+  // A poll that changes nothing leaves the markup alone, so keyboard focus on
+  // a card or revision and the live region's announcement survive the 2 s refresh.
+  const shown = new Map<BoardPageElement, string>();
+  const write = (element: BoardPageElement | null, html: string) => {
+    if (!element || shown.get(element) === html) return;
+    shown.set(element, html);
+    element.innerHTML = html;
+  };
   const paint = () => {
     if (!state.snapshot) return;
-    if (projects) projects.innerHTML = renderBoardProjects(state.snapshot, state.project);
-    if (columns) columns.innerHTML = renderBoardColumns(state.snapshot, state.selected);
-    if (detailElement) detailElement.innerHTML = renderBoardDetail(state.detail, state.revision);
+    write(projects, renderBoardProjects(state.snapshot, state.project));
+    write(columns, renderBoardColumns(state.snapshot, state.selected));
+    write(detailElement, renderBoardDetail(state.detail, state.revision));
   };
 
   const showError = (failure: unknown) => {
     if (!error) return;
     error.hidden = false;
     error.textContent = `Could not read the board: ${failure instanceof Error ? failure.message : String(failure)}`;
+    // Nothing loaded yet: replace the loading rows so they do not shimmer forever.
+    if (!state.snapshot) write(columns, `<p class="empty">The board is not available right now.</p>`);
   };
 
   const loadDetail = async () => {
@@ -302,10 +312,6 @@ boardPage.refresh();`;
 export const BOARD_CSS = `
 [hidden] { display: none !important; }
 #board-projects:not(:empty) { padding: 0 20px 4px; }
-.seg { display: inline-flex; flex-wrap: wrap; gap: 2px; max-width: 100%; padding: 2px; border: 1px solid var(--control-line); border-radius: var(--radius-control); }
-.seg button { max-width: 180px; height: 26px; padding: 0 10px; overflow: hidden; border: 0; border-radius: 4px; background: none; color: var(--text-muted); font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-.seg button:hover { color: var(--text); }
-.seg button[aria-pressed="true"] { background: var(--surface-selected); color: var(--text); }
 .board-error { margin: 8px 20px 0; padding: 8px 12px; border-radius: var(--radius-tile); background: var(--tint-red); color: var(--red); font-size: 13px; }
 .board-groups { padding: 0 0 24px; }
 .board-group .group-label { display: flex; align-items: center; gap: 8px; }

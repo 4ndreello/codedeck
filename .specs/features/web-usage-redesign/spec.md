@@ -15,7 +15,10 @@ wins. The known mock defects are listed under R9 and must not ship.
 The card dashboard (KPI tiles with sparklines, donut, outcome bar, harness tracks) is replaced by the console's own
 patterns: a row of four totals, one chart, the breakdowns as `.lines` lists under section heads (model and repository
 cut to the top six plus Other), and the sortable table. Type follows SHELL_CSS (12/13/14 px). Requirements R3 to R8
-still hold; the donut, legend and sparkline requirements no longer apply.
+still hold, with these changes: the donut, legend and sparkline requirements no longer apply; each total shows its delta
+as a text line; session outcomes are one line of counts with failed in the error color; harness and origin rows show
+share of spend and a session count, with the share of sessions in the count's title; the agent breakdown and filter are
+labelled "Harness", as in the rest of the console.
 
 ## Out of scope
 

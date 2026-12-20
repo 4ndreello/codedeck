@@ -157,7 +157,7 @@ export const USAGE_ICONS: Record<"model" | "repo" | "run" | "origin" | "day", st
 };
 
 /** One `.lines` list (the console's list style) with a share bar per row; harness rows use the harness logos. */
-export function renderUsageLines(rows: UsageMetricBucket[], total: number, kind: "model" | "repo" | "agent" | "run" | "origin" | "day"): string {
+export function renderUsageLines(rows: UsageMetricBucket[], total: number, kind: "model" | "repo" | "agent" | "run" | "origin" | "day", sessionTotal = 0): string {
   if (!rows.length) return '<p class="empty">No usage in this range</p>';
   return `<ul class="lines usage-lines">${rows.map((row) => {
     const label = row.label ?? row.key;
@@ -167,7 +167,7 @@ export function renderUsageLines(rows: UsageMetricBucket[], total: number, kind:
       : USAGE_ICONS[kind];
     const unpriced = !row.costComplete && row.costUsd === 0;
     const cost = unpriced ? '<span class="pill">unpriced</span>' : `${row.costComplete ? "" : "≥ "}${formatUsd(row.costUsd)}`;
-    return `<li title="${escapeHtml(label)}"><span class="icon">${mark}</span><span class="name">${escapeHtml(label)}</span><span class="share-bar" title="${share}"><i style="width:${share}%"></i></span><span class="dim share-pct" title="${share}">${formatShare(share, "spend")}</span><span class="dim sessions" title="${row.sessionCount}">${formatCompact(row.sessionCount)} sessions</span><span class="dim tokens" title="${row.totalTokens}">${formatCompact(row.totalTokens)} tokens</span><span class="num" title="${row.costUsd}">${cost}</span></li>`;
+    return `<li title="${escapeHtml(label)}"><span class="icon">${mark}</span><span class="name">${escapeHtml(label)}</span><span class="share-bar" title="${share}"><i style="width:${share}%"></i></span><span class="dim share-pct" title="${share}">${formatShare(share, "spend")}</span><span class="dim sessions" title="${row.sessionCount} sessions${sessionTotal ? `, ${(row.sessionCount / sessionTotal * 100).toFixed(1)}% of sessions` : ""}">${formatCompact(row.sessionCount)} sessions</span><span class="dim tokens" title="${row.totalTokens}">${formatCompact(row.totalTokens)} tokens</span><span class="num" title="${row.costUsd}">${cost}</span></li>`;
   }).join("")}</ul>`;
 }
 export function renderLineChartSvg(rows: UsageMetricBucket[], metric: "costUsd" | "totalTokens" | "sessionCount" = "costUsd", width = 880): string {
@@ -535,7 +535,7 @@ function renderUsageDashboard(
   const chips = root.querySelector("[data-chips]");
   if (chips) {
     const activeFilters = (["repo", "model", "agent"] as const).filter((name) => state.filters[name]);
-    chips.innerHTML = activeFilters.map((name) => `<span class="filter-chip">${name}: ${escapeHtml(state.filters[name])}<button data-remove-filter="${name}" aria-label="Remove ${name} filter">×</button></span>`).join("");
+    chips.innerHTML = activeFilters.map((name) => `<span class="filter-chip">${name === "repo" ? "Repository" : name === "agent" ? "Harness" : "Model"}: ${escapeHtml(state.filters[name])}<button data-remove-filter="${name}" aria-label="Remove ${name} filter">×</button></span>`).join("");
     chips.querySelectorAll("[data-remove-filter]").forEach((button) => button.addEventListener("click", () => {
       void controller.setFilter(button.dataset.removeFilter as "repo" | "model" | "agent", "");
     }));
@@ -548,21 +548,21 @@ function renderUsageDashboard(
     return delta ? `${delta.direction === "up" ? "+" : "−"}${delta.percent.toFixed(1)}% vs previous ${escapeHtml(periodLabel)}` : "";
   };
   const otherSessions = Math.max(0, totals.sessionCount - totals.completedSessionCount - totals.failedSessionCount - totals.activeSessionCount);
-  const outcome = [[totals.completedSessionCount, "completed"], [totals.failedSessionCount, "failed"], [totals.activeSessionCount, "active"], [otherSessions, "other"]]
-    .filter(([count]) => count).map(([count, name]) => `${formatCompact(count as number)} ${name}`).join(" · ");
+  const outcome = ([[totals.completedSessionCount, "completed", ""], [totals.failedSessionCount, "failed", "failed"], [totals.activeSessionCount, "active", ""], [otherSessions, "other", ""]] as const)
+    .filter(([count]) => count).map(([count, name, tone]) => `<span${tone ? ` class="${tone}"` : ""}>${formatCompact(count)} ${name}</span>`).join(" · ");
   const cache = cacheShare(totals);
   const figures = [
-    ["Spend", formatCost(totals.costUsd, totals.costComplete, totals.sessionsWithoutCost), formatUsd(totals.costUsd), deltaLine(totals.costUsd, previous?.costUsd)],
-    ["Sessions", escapeHtml(formatCompact(totals.sessionCount)), new Intl.NumberFormat("en-US").format(totals.sessionCount), outcome || deltaLine(totals.sessionCount, previous?.sessionCount)],
-    ["Tokens", escapeHtml(formatCompact(totals.totalTokens)), new Intl.NumberFormat("en-US").format(totals.totalTokens), `${formatCompact(totals.inputTokens)} in · ${formatCompact(totals.outputTokens)} out`],
-    ["Cache hit", `${cache.toFixed(1)}%`, `${cache.toFixed(2)}%`, "of input + cached tokens"],
+    ["Spend", formatCost(totals.costUsd, totals.costComplete, totals.sessionsWithoutCost), formatUsd(totals.costUsd), [deltaLine(totals.costUsd, previous?.costUsd)]],
+    ["Sessions", escapeHtml(formatCompact(totals.sessionCount)), new Intl.NumberFormat("en-US").format(totals.sessionCount), [deltaLine(totals.sessionCount, previous?.sessionCount), outcome]],
+    ["Tokens", escapeHtml(formatCompact(totals.totalTokens)), new Intl.NumberFormat("en-US").format(totals.totalTokens), [deltaLine(totals.totalTokens, previous?.totalTokens), `${formatCompact(totals.inputTokens)} in · ${formatCompact(totals.outputTokens)} out`]],
+    ["Cache hit", `${cache.toFixed(1)}%`, `${cache.toFixed(2)}%`, [deltaLine(cache, previous ? cacheShare(previous) : undefined), "of input + cached tokens"]],
   ] as const;
-  const figureHtml = figures.map(([label, value, raw, sub]) => `<div class="figure-cell"><span class="label">${label}</span><strong class="value" title="${raw}">${value}</strong><span class="sub">${sub}</span></div>`).join("");
+  const figureHtml = figures.map(([label, value, raw, subs]) => `<div class="figure-cell"><span class="label">${label}</span><strong class="value" title="${raw}">${value}</strong>${subs.filter(Boolean).map((sub) => `<span class="sub">${sub}</span>`).join("")}</div>`).join("");
   const sections = [
-    ["By model", renderUsageLines(topRows(data.byModel), totals.costUsd, "model")],
-    ["By repository", renderUsageLines(topRows(data.byRepository), totals.costUsd, "repo")],
-    ["By harness", renderUsageLines([...data.byAgent].sort((a, b) => b.costUsd - a.costUsd), totals.costUsd, "agent")],
-    ["By origin", renderUsageLines([...data.byOrigin].sort((a, b) => b.costUsd - a.costUsd), totals.costUsd, "origin")],
+    ["By model", renderUsageLines(topRows(data.byModel), totals.costUsd, "model", totals.sessionCount)],
+    ["By repository", renderUsageLines(topRows(data.byRepository), totals.costUsd, "repo", totals.sessionCount)],
+    ["By harness", renderUsageLines([...data.byAgent].sort((a, b) => b.costUsd - a.costUsd), totals.costUsd, "agent", totals.sessionCount)],
+    ["By origin", renderUsageLines([...data.byOrigin].sort((a, b) => b.costUsd - a.costUsd), totals.costUsd, "origin", totals.sessionCount)],
   ].map(([title, body]) => `<div class="section-head"><h3>${title}</h3></div>${body}`).join("");
   const sourceRows = selectedRows(data, state.selectedBreakdown);
   const tableSpend = sourceRows.reduce((sum, row) => sum + row.costUsd, 0);
@@ -680,13 +680,11 @@ export const USAGE_CSS = `
 .figure-cell + .figure-cell { padding-left: 20px; box-shadow: -1px 0 0 var(--hairline); }
 .figure-cell .label { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .figure-cell .sub { display: block; }
+.figure-cell .sub .failed { color: var(--red); }
+.usage-main .empty { padding: 12px 0; }
 .figure-cell .label { color: var(--text-dim); font-size: 13px; }
 .figure-cell .value { display: block; margin-top: 4px; font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
 .figure-cell .sub { margin-top: 2px; color: var(--text-muted); font-size: 12px; }
-.seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border: 1px solid var(--control-line); border-radius: var(--radius-control); }
-.seg button { height: 26px; padding: 0 10px; border: 0; border-radius: 4px; background: none; color: var(--text-muted); font-size: 13px; font-weight: 500; cursor: pointer; }
-.seg button:hover { color: var(--text); }
-.seg button[aria-pressed="true"] { background: var(--surface-selected); color: var(--text); }
 .chart-wrap { position: relative; width: 100%; margin: 12px 0 0; overflow: hidden; }
 .line-chart { display: block; width: 100%; height: auto; }
 .single-day-caption { margin: 0; color: var(--text-dim); font-size: 13px; text-align: center; }
@@ -710,23 +708,25 @@ export const USAGE_CSS = `
 .section-head input[type="search"] { width: 200px; padding: 0 10px; }
 .tabs { margin: 12px 0 0; }
 .table-scroll { width: 100%; margin: 8px 0 0; overflow-x: auto; }
-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-th { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; font-weight: 500; white-space: nowrap; }
-th button { padding: 0; border: 0; background: none; color: var(--text-dim); font: inherit; font-size: 12px; cursor: pointer; }
-th button:hover { color: var(--text); }
-td { padding: 0 10px; height: 36px; border-bottom: 1px solid var(--hairline); color: var(--text-muted); white-space: nowrap; }
-td:first-child { max-width: 320px; overflow: hidden; color: var(--text); text-overflow: ellipsis; }
-td:nth-child(2), td:nth-child(3), td:nth-child(4) { font-family: var(--font-mono); font-size: 12px; font-variant-numeric: tabular-nums; }
-tr:hover td { background: var(--surface-hover); }
+.usage-main table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.usage-main th { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; font-weight: 500; white-space: nowrap; }
+.usage-main th button { padding: 0; border: 0; background: none; color: var(--text-dim); font: inherit; font-size: 12px; cursor: pointer; }
+.usage-main th button:hover { color: var(--text); }
+.usage-main td { padding: 0 10px; height: 36px; border-bottom: 1px solid var(--hairline); color: var(--text-muted); white-space: nowrap; }
+.usage-main td:first-child { max-width: 320px; overflow: hidden; color: var(--text); text-overflow: ellipsis; }
+.usage-main td:nth-child(2), .usage-main td:nth-child(3), .usage-main td:nth-child(4) { font-family: var(--font-mono); font-size: 12px; font-variant-numeric: tabular-nums; }
+.usage-main tr:hover td { background: var(--surface-hover); }
 .share { display: inline-block; width: 64px; height: 4px; margin-right: 8px; border-radius: 2px; background: var(--hairline); vertical-align: middle; overflow: hidden; }
 .share i { display: block; height: 100%; background: var(--link); }
 .show-all { margin: 12px 0 0; }
+@media (max-width: 1100px) {
+  .usage-lines .share-pct, .usage-lines .tokens { display: none; }
+}
 @media (max-width: 900px) {
   .usage-main { padding: 24px 20px 48px; }
   .figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .figure-cell:nth-child(3) { padding-left: 0; box-shadow: none; }
   .figure-cell:nth-child(n+3) { border-top: 1px solid var(--hairline); }
-  .usage-lines .share-pct, .usage-lines .tokens { display: none; }
 }
 @media (max-width: 600px) {
   .usage-actions { width: 100%; }

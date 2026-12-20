@@ -453,6 +453,42 @@ describe("renderBoardPage", () => {
     expect(setInterval.mock.calls[0]![1]).toBe(2000);
     await vi.waitFor(() => expect(elements["board-projects"].innerHTML)
       .toContain('data-project="/other" aria-pressed="true"'));
+    expect(elements["board-columns"].innerHTML).toContain('<span>Needs attention</span><span class="count">1</span>');
+    expect(elements["board-columns"].innerHTML).toContain('<span class="tile amber">');
+  });
+
+  it("renders a selected card's detail from the shipped script", async () => {
+    const { elements, document } = fakeDocument(["board-columns", "board-projects", "board-detail", "board-error"]);
+    const fetch = vi.fn(async (url: string) => ({ ok: true, json: async () => url.startsWith("/api/board/card") ? detail : snapshot }));
+    const page = renderBoardPage();
+    const script = page.slice(page.lastIndexOf("<script>") + 8, page.lastIndexOf("</script>")).replace("boardPage.refresh();", "globalThis.boardPage = boardPage;");
+    const context: Record<string, unknown> = { document, fetch, setInterval: () => 0, localStorage: { getItem: () => null, setItem() {} } };
+    runInNewContext(script, context);
+    const controller = context.boardPage as ReturnType<typeof startBoardPage>;
+    await controller.refresh();
+    controller.act({ target: { closest: (selector: string) => selector === "[data-card]" ? { getAttribute: () => "2" } : null } });
+    await controller.detailLoaded;
+    expect(elements["board-detail"].innerHTML).toContain('<div class="kind blue">Review</div>');
+    expect(elements["board-detail"].innerHTML).toContain("Build search.");
+    expect(elements["board-columns"].innerHTML).toContain('data-card="2" aria-selected="true"');
+  });
+
+  it("leaves unchanged markup alone on a poll and replaces the loading rows when the first read fails", async () => {
+    const { elements, document } = fakeDocument(["board-columns", "board-projects", "board-detail", "board-error"]);
+    let writes = 0;
+    let html = "";
+    Object.defineProperty(elements["board-columns"], "innerHTML", { get: () => html, set: (value: string) => { writes += 1; html = value; } });
+    const fetch = vi.fn(async () => ({ ok: true, json: async () => snapshot }));
+    const controller = startBoardPage({ fetch, setInterval: () => 0, document });
+    await controller.refresh();
+    await controller.refresh();
+    expect(writes).toBe(1);
+
+    const failing = fakeDocument(["board-columns", "board-projects", "board-detail", "board-error"]);
+    failing.elements["board-columns"].innerHTML = "loading";
+    const broken = startBoardPage({ fetch: async () => ({ ok: false, status: 500, json: async () => ({ error: "no daemon" }) }), setInterval: () => 0, document: failing.document });
+    await broken.refresh();
+    expect(failing.elements["board-columns"].innerHTML).toContain("The board is not available right now.");
   });
 
   it("opens cards and revisions through the registered click listeners", async () => {

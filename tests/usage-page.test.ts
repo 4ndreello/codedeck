@@ -419,6 +419,31 @@ describe("usage page behavior", () => {
   });
 });
 
+describe("usage page shipped script", () => {
+  it("renders the totals, breakdown lines and table from the serialized script", async () => {
+    const dom = createUsageDashboardDom();
+    const script = [...USAGE_PAGE.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)?.[1];
+    if (!script) throw new Error("usage page inline script is missing");
+    const previous = { ...usageResult, totals: { ...totals, sessionCount: totals.sessionCount * 2 } };
+    let calls = 0;
+    const context = vm.createContext({
+      document: dom.document,
+      fetch: async () => response(calls++ === 0 ? usageResult : previous),
+      setInterval: () => 0, clearInterval() {}, setTimeout: () => 0, clearTimeout() {},
+      URLSearchParams, Intl, location: { search: "?period=7d", pathname: "/usage" }, history: { replaceState() {} }, navigator: { clipboard: { writeText() {} } },
+      addEventListener() {},
+    });
+    vm.runInContext(script, context);
+    await vi.waitFor(() => expect(dom.html).toContain('class="figures"'));
+    expect(dom.html).toContain('<span class="label">Sessions</span>');
+    expect(dom.html).toContain("vs previous 7d");
+    expect(dom.html).toContain('<ul class="lines usage-lines">');
+    expect(dom.html).toContain('href="#hi-');
+    expect(dom.html).toContain("<table>");
+    expect(dom.html).not.toContain("kpi");
+  });
+});
+
 describe("usage page formatting and chart helpers", () => {
   it("escapes hostile labels in SVG titles, breakdown lines and table rows", () => {
     const hostile = { ...bucket, key: '<img src=x onerror=alert(1)>', label: '<img src=x onerror=alert(1)>' };

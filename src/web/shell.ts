@@ -100,6 +100,11 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--link); outline-
 .btn:disabled:hover { border-color: var(--control-line); background: var(--surface-hover); }
 .btn.primary:disabled:hover { border-color: var(--text); background: var(--text); opacity: 0.5; }
 .btn:disabled { opacity: 0.5; cursor: default; }
+/* Segmented control: a few mutually exclusive choices (range, series, project). */
+.seg { display: inline-flex; flex-wrap: wrap; gap: 2px; max-width: 100%; padding: 2px; border: 1px solid var(--control-line); border-radius: var(--radius-control); }
+.seg button { max-width: 180px; height: 26px; padding: 0 10px; overflow: hidden; border: 0; border-radius: 4px; background: none; color: var(--text-muted); font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; transition: background-color 140ms ease, color 140ms ease; }
+.seg button:hover { color: var(--text); }
+.seg button[aria-pressed="true"] { background: var(--surface-selected); color: var(--text); }
 .notice { margin: 0; color: var(--text-muted); font-size: 13px; }
 .notice.error { color: var(--red); }
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
