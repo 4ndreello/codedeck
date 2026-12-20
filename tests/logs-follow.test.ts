@@ -200,3 +200,89 @@ describe("codedeck logs --follow --json", () => {
     expect(stderr.some((line) => line.includes("session completed"))).toBe(true);
   });
 });
+
+// A daemon crash closes the stream and takes session.get with it: the follow
+// must end as infra (3) instead of polling a dead socket forever.
+describe("codedeck logs --follow when the daemon goes away", () => {
+  it("exits 3 when the stream ends and the session cannot be read", async () => {
+    request.mockImplementation(async (method: string) => {
+      if (method === "session.logs") return { session: sessionRow(), events: [] };
+      throw new Error("connect ECONNREFUSED");
+    });
+    const run = followLogs();
+    await vi.waitFor(() => expect(onDone).toBeDefined());
+
+    onDone?.();
+
+    await vi.waitFor(() => expect(exits).toEqual([3]));
+    await run;
+    const stderr = vi.mocked(console.error).mock.calls.map((args) => args.join(" "));
+    expect(stderr.some((line) => line.includes("daemon"))).toBe(true);
+  });
+
+  it("exits 3 after repeated poll failures once the stream has ended", async () => {
+    vi.useFakeTimers();
+    try {
+      let daemonUp = true;
+      request.mockImplementation(async (method: string) => {
+        if (method === "session.logs") return { session: sessionRow(), events: [] };
+        if (!daemonUp) throw new Error("connect ECONNREFUSED");
+        return { session: current };
+      });
+      const run = followLogs();
+      await vi.waitFor(() => expect(onDone).toBeDefined());
+
+      onDone?.(); // row still working: keep polling
+      await vi.advanceTimersByTimeAsync(0);
+      expect(exits).toEqual([]);
+
+      daemonUp = false;
+      await vi.advanceTimersByTimeAsync(2000 * 2);
+      expect(exits).toEqual([]);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(exits).toEqual([3]);
+      await run;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("codedeck logs --follow on an already-ended session", () => {
+  it("prints the terminal frame once and exits on the stored outcome without subscribing", async () => {
+    const failed = failedEvent("harness");
+    request.mockImplementation(async (method: string) => {
+      if (method === "session.logs") {
+        return {
+          session: sessionRow({ status: "failed", failure: { code: "X", blame: "harness", retryable: true } }),
+          events: [failed],
+        };
+      }
+      throw new Error(`unexpected method ${method}`);
+    });
+
+    await followLogs("--json");
+
+    expect(exits).toEqual([2]);
+    expect(subscribe).not.toHaveBeenCalled();
+    const stdout = vi.mocked(console.log).mock.calls.map((args) => args.join(" "));
+    expect(stdout.map((line) => JSON.parse(line).type)).toEqual(["session.failed"]);
+  });
+});
+
+describe("codedeck logs --follow stream end", () => {
+  it("prints the stream-ended banner once when done is reported twice", async () => {
+    const run = followLogs();
+    await vi.waitFor(() => expect(onDone).toBeDefined());
+
+    current = sessionRow({ status: "completed" });
+    onEvent?.(completedEvent());
+    onDone?.(); // done frame
+    onDone?.(); // socket close
+
+    await vi.waitFor(() => expect(exits).toEqual([0]));
+    await run;
+    const stdout = vi.mocked(console.log).mock.calls.map((args) => args.join(" "));
+    expect(stdout.filter((line) => line.includes("stream ended"))).toHaveLength(1);
+  });
+});

@@ -3,6 +3,9 @@ import { IpcClient } from "../../daemon/ipc.js";
 import { isTerminalStatus } from "../../core/session.js";
 import { exitCodeForOutcome } from "../../core/errors.js";
 
+const POLL_INTERVAL_MS = 2000;
+const MAX_POLL_FAILURES = 3;
+
 export function formatEvent(ev: any): string {
   const t = new Date(ev.timestamp).toLocaleTimeString();
   switch (ev.type) {
@@ -101,11 +104,21 @@ export function registerLogsCommand(program: Command): void {
         else console.log(line);
       };
 
+      // An ended session's history already holds its terminal frame, and
+      // session.subscribe would replay that frame: printing it twice breaks
+      // the one-event-per-line NDJSON contract. Its outcome is known: exit.
+      if (result.session && isTerminalStatus(result.session.status)) {
+        banner(`\n— session ${result.session.status} —`);
+        process.exit(exitCodeForOutcome(result.session));
+        return;
+      }
+
       // Follow mode: subscribe
       banner(`\n— following ${id} (Ctrl+C to exit) —\n`);
 
       let off = () => {};
       let followDone = false;
+      let streamEnded = false;
       let settling: Promise<void> | null = null;
       const onEvent = (ev: any) => {
         if (opts.json) {
@@ -129,6 +142,16 @@ export function registerLogsCommand(program: Command): void {
         process.exit(exitCodeForOutcome(session));
       };
 
+      // Stream gone and the daemon unreachable: nothing will ever tell us the
+      // outcome, so stop instead of polling forever. 3 = infra, as in run.
+      const giveUp = (): void => {
+        if (followDone) return;
+        followDone = true;
+        console.error(`Lost contact with the daemon; the outcome of ${id} is unknown.`);
+        off();
+        process.exit(3);
+      };
+
       // A terminal frame is not the end while the daemon is still switching
       // tiers: it persists the intermediate USAGE_LIMIT failure with the row
       // left working and starts the next tier. Only a terminal row ends the
@@ -142,8 +165,12 @@ export function registerLogsCommand(program: Command): void {
             if (!isTerminalStatus(status)) return;
             finish({ status, failure }, `\n— session ${status} —`);
           } catch {
-            // Store unreachable: the terminal frame is all we have.
-            if (!ev) return;
+            // Store unreachable: the terminal frame is all we have. Without
+            // one, a closed stream means the daemon is gone too.
+            if (!ev) {
+              if (streamEnded) giveUp();
+              return;
+            }
             const outcome = ev.type === "session.failed"
               ? { status: "failed", failure: ev.failure }
               : { status: "completed" };
@@ -157,7 +184,10 @@ export function registerLogsCommand(program: Command): void {
 
       // The stream ending (done frame or socket close) is not an outcome by
       // itself: read the row, and keep polling below if it is still active.
+      // IpcClient.subscribe calls this on the done frame and again on close.
       off = client.subscribe(id, onEvent, () => {
+        if (streamEnded) return;
+        streamEnded = true;
         if (!followDone) banner("\n— stream ended —");
         void finishIfTerminal();
       }, (err) => {
@@ -172,16 +202,22 @@ export function registerLogsCommand(program: Command): void {
         process.exit(0);
       });
 
-      // Also poll status as fallback
+      // Also poll status as fallback. Once the stream has ended the poll is
+      // the only link left, so a few failures in a row end the follow.
       const poll = async () => {
+        let failures = 0;
         while (!followDone) {
-          await new Promise((r) => setTimeout(r, 2000));
+          await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
           if (followDone) return;
           try {
             const info: any = await client.request("session.get", { id });
+            failures = 0;
             const { status, failure } = info.session;
             if (isTerminalStatus(status)) finish({ status, failure }, `\nSession ${status}`);
-          } catch {}
+          } catch {
+            failures++;
+            if (streamEnded && failures >= MAX_POLL_FAILURES) giveUp();
+          }
         }
       };
       poll();
