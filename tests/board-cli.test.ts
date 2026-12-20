@@ -270,6 +270,39 @@ describe("board log", () => {
     expect(logs[0]).toContain("#1 created human");
   });
 
+  it("prints the time and change data for every event", async () => {
+    const changes = [
+      { type: "created", data: {} },
+      { type: "stage_changed", data: { from: "backlog", to: "doing" } },
+      { type: "title_changed", data: { from: "Old", to: "New" } },
+      { type: "ref_changed", data: { from: null, to: "REF-1" } },
+      { type: "spec_revised", data: { revision: 2 } },
+      { type: "note", data: { text: "Review complete" } },
+      { type: "session_linked", data: { sessionId: "session-b" } },
+      { type: "archived", data: {} },
+      { type: "unarchived", data: {} },
+    ];
+    request.mockResolvedValue({
+      log: changes.map((event, index) => ({
+        ...event, seq: index + 1, cardId: 7, author: "session-a", createdAt: card.createdAt,
+      })),
+    });
+
+    await runProgram(["log", "7"]);
+
+    expect(logs).toEqual([
+      "#1 created session-a 2026-12-19T12:00:00.000Z",
+      "#2 stage_changed session-a 2026-12-19T12:00:00.000Z backlog -> doing",
+      "#3 title_changed session-a 2026-12-19T12:00:00.000Z Old -> New",
+      "#4 ref_changed session-a 2026-12-19T12:00:00.000Z - -> REF-1",
+      "#5 spec_revised session-a 2026-12-19T12:00:00.000Z revision 2",
+      "#6 note session-a 2026-12-19T12:00:00.000Z Review complete",
+      "#7 session_linked session-a 2026-12-19T12:00:00.000Z session-b",
+      "#8 archived session-a 2026-12-19T12:00:00.000Z",
+      "#9 unarchived session-a 2026-12-19T12:00:00.000Z",
+    ]);
+  });
+
   it("writes the log as one JSON object under --json", async () => {
     const log = [
       {
@@ -290,6 +323,19 @@ describe("board log", () => {
 });
 
 describe("board errors", () => {
+  it.each(["0", "-1", "abc"])("rejects card id %s in every card command", async (id) => {
+    for (const [command, ...args] of [
+      ["show"], ["spec", "-"], ["edit", "--title", "New"],
+      ["move", "done"], ["log"], ["note", "text"], ["archive"],
+    ]) {
+      errors = [];
+      await runProgram([command!, id, ...args, "--json"]);
+      expect(JSON.parse(errors[0]!).error.code).toBe("CARD_NOT_FOUND");
+      expect(process.exitCode).toBe(1);
+      expect(request).not.toHaveBeenCalled();
+    }
+  });
+
   it("writes the error envelope to stderr with a nonzero exit under --json", async () => {
     request.mockRejectedValue(Object.assign(new Error('Card "7" not found'), { code: "CARD_NOT_FOUND" }));
 

@@ -69,22 +69,22 @@ function reportError(error: unknown, json: boolean): void {
 
 function parseCardId(value: string): number {
   if (!/^\d+$/.test(value)) {
-    throw new BoardCommandError(`Invalid card id "${value}"`, "INVALID_CARD_ID");
+    throw new BoardCommandError(`Invalid card id "${value}"`, "CARD_NOT_FOUND");
   }
   const cardId = Number(value);
   if (!Number.isSafeInteger(cardId) || cardId <= 0) {
-    throw new BoardCommandError(`Invalid card id "${value}"`, "INVALID_CARD_ID");
+    throw new BoardCommandError(`Invalid card id "${value}"`, "CARD_NOT_FOUND");
   }
   return cardId;
 }
 
 function parseRevision(value: string): number {
   if (!/^\d+$/.test(value)) {
-    throw new BoardCommandError(`Invalid revision "${value}"`, "INVALID_REVISION");
+    throw new BoardCommandError(`Invalid revision "${value}"`, "REVISION_NOT_FOUND");
   }
   const revision = Number(value);
   if (!Number.isSafeInteger(revision) || revision <= 0) {
-    throw new BoardCommandError(`Invalid revision "${value}"`, "INVALID_REVISION");
+    throw new BoardCommandError(`Invalid revision "${value}"`, "REVISION_NOT_FOUND");
   }
   return revision;
 }
@@ -157,6 +157,24 @@ function printCard(card: BoardCardView, revision = card.revision): void {
     console.log(formatSession(session));
   }
   console.log(`revision: ${revision}`);
+}
+
+function formatLogEvent(event: CardLogResult["log"][number]): string {
+  const prefix = `#${event.seq} ${event.type} ${event.author} ${event.createdAt}`;
+  switch (event.type) {
+    case "stage_changed":
+    case "title_changed":
+    case "ref_changed":
+      return `${prefix} ${event.data.from ?? "-"} -> ${event.data.to ?? "-"}`;
+    case "spec_revised":
+      return `${prefix} revision ${event.data.revision}`;
+    case "note":
+      return `${prefix} ${event.data.text}`;
+    case "session_linked":
+      return `${prefix} ${event.data.sessionId}`;
+    default:
+      return prefix;
+  }
 }
 
 export function registerBoardCommand(program: Command): void {
@@ -357,7 +375,7 @@ export function registerBoardCommand(program: Command): void {
           return;
         }
         for (const event of result.log) {
-          console.log(`#${event.seq} ${event.type} ${event.author} ${event.createdAt}`);
+          console.log(formatLogEvent(event));
         }
       } catch (error) {
         reportError(error, options.json === true);
@@ -412,4 +430,19 @@ export function registerBoardCommand(program: Command): void {
         reportError(error, options.json === true);
       }
     });
+
+  // Commander treats a negative positional number as an unknown option.
+  // Let the card ID validator report it using the board error envelope.
+  for (const command of board.commands.filter((command) => command.registeredArguments[0]?.name() === "id")) {
+    const parseOptions = command.parseOptions.bind(command);
+    command.parseOptions = (argv) => {
+      const parsed = parseOptions(argv);
+      if (/^-\d+$/.test(parsed.unknown[0] ?? "")
+        && parsed.unknown.slice(1).every((arg) => arg === "-" || !arg.startsWith("-"))) {
+        parsed.operands.push(...parsed.unknown);
+        parsed.unknown = [];
+      }
+      return parsed;
+    };
+  }
 }

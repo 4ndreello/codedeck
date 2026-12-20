@@ -177,6 +177,14 @@ describe("board add with a spec", () => {
 });
 
 describe("board show --revision", () => {
+  it.each(["0", "-1", "abc"])("rejects revision %s with REVISION_NOT_FOUND", async (revision) => {
+    await runProgram(["show", "7", "--revision", revision, "--json"]);
+
+    expect(JSON.parse(errors[0]!).error.code).toBe("REVISION_NOT_FOUND");
+    expect(process.exitCode).toBe(1);
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it("asks for the revision and prints its text", async () => {
     request.mockResolvedValue({ card: { ...card, revision: 2 }, spec: "first text" });
 
@@ -184,6 +192,7 @@ describe("board show --revision", () => {
 
     expect(request).toHaveBeenCalledWith("board.get", { cardId: 7, revision: 1 });
     expect(logs).toContain("first text");
+    expect(logs).toContain("revision: 1");
   });
 
   it("prints the revision text under --json", async () => {
