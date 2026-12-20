@@ -211,6 +211,30 @@ describe("BoardStore spec revisions", () => {
     });
   });
 
+  it("rolls back the card and its events if the initial revision insert fails", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "board-store-spec-"));
+    const db = new Database(path.join(dir, "test.db"));
+    try {
+      const handle = db.getHandle();
+      const store = new BoardStore(handle);
+      handle.exec(`
+        CREATE TRIGGER reject_revision BEFORE INSERT ON card_revisions
+        BEGIN SELECT RAISE(ABORT, 'revision rejected'); END;
+      `);
+
+      expect(() => store.add({
+        project: "/repo", title: "Login flow", spec: "Initial spec", author: "human",
+      })).toThrow("revision rejected");
+
+      expect(handle.prepare("SELECT * FROM cards").all()).toEqual([]);
+      expect(handle.prepare("SELECT * FROM card_events").all()).toEqual([]);
+      expect(handle.prepare("SELECT * FROM card_revisions").all()).toEqual([]);
+    } finally {
+      db.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("rejects an initial spec over 262144 bytes with SPEC_TOO_LARGE and creates no card", () => {
     withStore((store) => {
       const body = "é".repeat(131073); // 262146 bytes

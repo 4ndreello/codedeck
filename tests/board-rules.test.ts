@@ -92,6 +92,11 @@ describe("checkRef", () => {
     expect(checkRef("   ")).toBeNull();
   });
 
+  it("counts the ref bound in Unicode code points", () => {
+    expect(checkRef("🚀".repeat(500))).toBe("🚀".repeat(500));
+    expectCode(() => checkRef("🚀".repeat(501)), "INVALID_REF");
+  });
+
   it("accepts 500 characters and rejects more with INVALID_REF", () => {
     expect(checkRef("r".repeat(500))).toBe("r".repeat(500));
     expectCode(() => checkRef("r".repeat(501)), "INVALID_REF");

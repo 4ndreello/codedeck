@@ -68,7 +68,7 @@ export function normalizeNote(raw: string): string {
 export function checkRef(raw: string): string | null {
   const ref = raw.trim();
   if (ref.length === 0) return null;
-  if (ref.length > MAX_REF_LENGTH) throw new InvalidRefError();
+  if (Array.from(ref).length > MAX_REF_LENGTH) throw new InvalidRefError();
   return ref;
 }
 
