@@ -1845,12 +1845,14 @@ class Daemon {
   private addSubscriber(sessionId: string, socket: net.Socket): void {
     if (!this.subscribers.has(sessionId)) this.subscribers.set(sessionId, new Set());
     this.subscribers.get(sessionId)!.add(socket);
-    socket.on("close", () => {
-      this.subscribers.get(sessionId)?.delete(socket);
-    });
-    socket.on("error", () => {
-      this.subscribers.get(sessionId)?.delete(socket);
-    });
+    const drop = () => {
+      const subs = this.subscribers.get(sessionId);
+      if (!subs) return;
+      subs.delete(socket);
+      if (subs.size === 0) this.subscribers.delete(sessionId);
+    };
+    socket.on("close", drop);
+    socket.on("error", drop);
   }
 
   private broadcast(sessionId: string, event: AgentEvent): void {
