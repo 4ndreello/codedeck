@@ -344,9 +344,29 @@ async function ipcListSessions(all = false): Promise<Session[]> {
   return result.sessions ?? [];
 }
 
+interface SessionGetResult {
+  events?: AgentEvent[];
+  fallbacks?: AgentEvent[];
+}
+
+function fallbackKey(event: AgentEvent): string {
+  return event.type === "session.fallback"
+    ? [event.sequence ?? "", event.timestamp, event.tier, event.from.harness, event.from.model, event.to.harness, event.to.model, event.reason].join("\0")
+    : "";
+}
+
 async function ipcRecentEvents(id: string): Promise<AgentEvent[]> {
-  const result = await new IpcClient().request<{ events?: AgentEvent[] }>("session.get", { id, recent: RECENT_EVENTS });
-  return result.events ?? [];
+  const result = await new IpcClient().request<SessionGetResult>("session.get", { id, recent: RECENT_EVENTS });
+  const recent = result.events ?? [];
+  const fallbacks = result.fallbacks ?? [];
+  if (fallbacks.length === 0) return recent;
+  // session.get returns the tier switches apart from the recent window, so a
+  // worker that emitted more than RECENT_EVENTS after falling back still shows
+  // every session.fallback. Everything outside the window predates it, so the
+  // missing switches lead the list in sequence order.
+  const present = new Set(recent.map(fallbackKey));
+  const missing = fallbacks.filter((event) => !present.has(fallbackKey(event)));
+  return missing.length === 0 ? recent : [...missing, ...recent];
 }
 
 export function createSessionsRoutes(options: SessionsRoutesOptions = {}): WebRoute[] {

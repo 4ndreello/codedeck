@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AgentEvent } from "../src/core/events.js";
 import type { Session } from "../src/core/session.js";
 import type { NowSnapshot } from "../src/web/now-routes.js";
+import { IpcClient } from "../src/daemon/ipc.js";
 import {
   buildSessionTree,
   createSessionsRoutes,
@@ -257,6 +258,46 @@ describe("GET /api/sessions/events", () => {
 
   it("asks the daemon for the last 12 events", () => {
     expect(RECENT_EVENTS).toBe(12);
+  });
+
+  it("keeps every session.fallback from the session.get fallbacks list outside the recent window", async () => {
+    const fallback = ev({
+      type: "session.fallback",
+      timestamp: "2026-12-18T16:00:00.000Z",
+      from: { harness: "claude", model: "claude-opus-4" },
+      to: { harness: "opencode", model: "deepseek-r1" },
+      reason: "USAGE_LIMIT",
+      tier: 1,
+    });
+    const later = Array.from({ length: RECENT_EVENTS + 1 }, (_value, index) =>
+      ev({
+        type: "tool.started",
+        timestamp: `2026-12-18T16:${String(index + 10).padStart(2, "0")}:00.000Z`,
+        tool: { name: `Tool${index}`, input: { command: `step ${index}` } },
+      }));
+    const requested: Array<Record<string, unknown>> = [];
+    vi.spyOn(IpcClient.prototype, "request").mockImplementation(async (method: string, params?: Record<string, unknown>) => {
+      requested.push({ method, params });
+      return {
+        session: session({ id: "w1" }),
+        events: later,
+        eventCount: later.length + 1,
+        fallbacks: [fallback],
+      } as never;
+    });
+
+    const result = await callRoute(createSessionsRoutes(), "/api/sessions/events?id=w1");
+
+    expect(requested).toEqual([{ method: "session.get", params: { id: "w1", recent: RECENT_EVENTS } }]);
+    expect(result.status).toBe(200);
+    const lines = result.json.events as Array<{ time: string; kind: string; argument: string }>;
+    expect(lines[0]).toEqual({
+      time: "2026-12-18T16:00:00.000Z",
+      kind: "fallback",
+      argument: "claude/claude-opus-4 -> opencode/deepseek-r1 (USAGE_LIMIT)",
+    });
+    expect(lines).toHaveLength(RECENT_EVENTS + 2);
+    expect(lines.slice(1)).toEqual(later.map((event) => describeEvent(event)));
   });
 
   it("answers 400 without an id", async () => {
