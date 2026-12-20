@@ -1,3 +1,4 @@
+import { tierModelCatalog } from "./helpers/tier-daemon.js";
 import { describe, expect, it } from "vitest";
 import {
   FALLBACK_NOTICE,
@@ -9,7 +10,7 @@ import {
   pickStartingTier,
   resolveTierStart,
 } from "../src/daemon/fallback.js";
-import { findCatalogModel, resolveModelEffort, type HarnessModels } from "../src/core/models.js";
+import { findCatalogModel, resolveModelEffort } from "../src/core/models.js";
 import type { RoleTier } from "../src/config/config.js";
 import type { Session } from "../src/core/session.js";
 import type { FailureInfo } from "../src/core/errors.js";
@@ -112,24 +113,7 @@ describe("deriveTierProgress", () => {
 describe("resolveTierStart", () => {
   // The catalog #162 reads: a level-listed model, a model that takes no
   // effort, and an opencode model with its own variants.
-  const catalog: HarnessModels[] = [
-    {
-      agent: "antigravity",
-      available: true,
-      providers: [{
-        provider: "google",
-        models: [
-          { id: "gemini-4-carbon", name: "Carbon", provider: "google", reasoningEfforts: ["low", "medium", "high"] },
-          { id: "gemini-pro-orchestrator", name: "Orchestrator", provider: "google", reasoningEfforts: [] },
-        ],
-      }],
-    },
-    {
-      agent: "opencode",
-      available: true,
-      providers: [{ provider: "prov", models: [{ id: "prov/m", name: "M", provider: "prov", reasoningEfforts: ["low", "high", "max"] }] }],
-    },
-  ];
+  const catalog = tierModelCatalog();
 
   it("fits a fallback tier through the same resolveModelEffort a primary binding uses", () => {
     const tier: RoleTier = { harness: "antigravity", model: "gemini-4-carbon", effort: "max" };
@@ -164,16 +148,16 @@ describe("resolveTierStart", () => {
   });
 });
 
+function nextTier(events: AgentEvent[], session = makeSession()) {
+  return nextFallbackTier({
+    session, failure: USAGE_LIMIT, tiers: TIERS, events,
+    shuttingDown: false, stopRequested: false,
+  });
+}
+
 describe("nextFallbackTier", () => {
   it("returns the next tier and incremented logGeneration on USAGE_LIMIT", () => {
-    const result = nextFallbackTier({
-      session: makeSession(),
-      failure: USAGE_LIMIT,
-      tiers: TIERS,
-      events: [],
-      shuttingDown: false,
-      stopRequested: false,
-    });
+    const result = nextTier([], makeSession());
     expect(result).toEqual({
       index: 1,
       from: { harness: "claude", model: "opus" },
@@ -186,14 +170,7 @@ describe("nextFallbackTier", () => {
     const events: AgentEvent[] = [
       makeFallback(1, { harness: "claude", model: "opus" }, { harness: "opencode", model: "deepseek-r1" }, "USAGE_LIMIT", 1),
     ];
-    const result = nextFallbackTier({
-      session: makeSession({ agent: "opencode", model: "deepseek-r1" }),
-      failure: USAGE_LIMIT,
-      tiers: TIERS,
-      events,
-      shuttingDown: false,
-      stopRequested: false,
-    });
+    const result = nextTier(events, makeSession({ agent: "opencode", model: "deepseek-r1" }));
     expect(result).toEqual({
       index: 2,
       from: { harness: "opencode", model: "deepseek-r1" },
@@ -206,14 +183,7 @@ describe("nextFallbackTier", () => {
     const events: AgentEvent[] = [
       makeFallback(1, { harness: "claude", model: "opus" }, { harness: "opencode", model: "deepseek-r1" }, "COOLDOWN", 1),
     ];
-    const result = nextFallbackTier({
-      session: makeSession({ agent: "opencode", model: "deepseek-r1" }),
-      failure: USAGE_LIMIT,
-      tiers: TIERS,
-      events,
-      shuttingDown: false,
-      stopRequested: false,
-    });
+    const result = nextTier(events, makeSession({ agent: "opencode", model: "deepseek-r1" }));
     expect(result).toEqual({
       index: 2,
       from: { harness: "opencode", model: "deepseek-r1" },
@@ -337,12 +307,16 @@ describe("extractOriginalPrompt", () => {
   });
 });
 
+function limitedTurnEvents(): AgentEvent[] {
+  return [
+    createEvent({ type: "turn.started", sessionId: "sess-1", sequence: 1, prompt: "go" }),
+    createEvent({ type: "session.failed", sessionId: "sess-1", sequence: 2, error: "limit", failure: USAGE_LIMIT }),
+  ];
+}
+
 describe("findPendingBootFallback", () => {
   it("returns emit_and_start for a failed USAGE_LIMIT session with an untried next tier", () => {
-    const events: AgentEvent[] = [
-      createEvent({ type: "turn.started", sessionId: "sess-1", sequence: 1, prompt: "go" }),
-      createEvent({ type: "session.failed", sessionId: "sess-1", sequence: 2, error: "limit", failure: USAGE_LIMIT }),
-    ];
+    const events = limitedTurnEvents();
     const plan = findPendingBootFallback(
       makeSession({ status: "failed", failure: USAGE_LIMIT }),
       events,
@@ -389,10 +363,7 @@ describe("findPendingBootFallback", () => {
     // Daemon died between the COMMIT of session.failed and executeFallback.
     // The row is still active with no failure recorded on it, so only the
     // last meaningful event says a tier is owed (TIER-13).
-    const events: AgentEvent[] = [
-      createEvent({ type: "turn.started", sessionId: "sess-1", sequence: 1, prompt: "go" }),
-      createEvent({ type: "session.failed", sessionId: "sess-1", sequence: 2, error: "limit", failure: USAGE_LIMIT }),
-    ];
+    const events = limitedTurnEvents();
     const plan = findPendingBootFallback(makeSession({ status: "working", failure: undefined }), events, TIERS);
     expect(plan).toEqual({
       mode: "emit_and_start",
@@ -405,8 +376,7 @@ describe("findPendingBootFallback", () => {
 
   it("returns emit_and_start for a starting row whose last meaningful event is the USAGE_LIMIT failure", () => {
     const events: AgentEvent[] = [
-      createEvent({ type: "turn.started", sessionId: "sess-1", sequence: 1, prompt: "go" }),
-      createEvent({ type: "session.failed", sessionId: "sess-1", sequence: 2, error: "limit", failure: USAGE_LIMIT }),
+      ...limitedTurnEvents(),
       createEvent({ type: "usage.updated", sessionId: "sess-1", sequence: 3, usage: { inputTokens: 10 } }),
     ];
     const plan = findPendingBootFallback(makeSession({ status: "starting" }), events, TIERS);
