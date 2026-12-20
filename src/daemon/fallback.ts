@@ -131,16 +131,17 @@ export function nextFallbackTier(input: NextFallbackTierInput): NextFallbackTier
   if (session.origin === "open" || !session.role || tiers.length === 0) return null;
   if (failure?.code !== "USAGE_LIMIT") return null;
 
-  const progress = deriveTierProgress(events, tiers[0]);
-  const nextIndex = progress.currentTierIndex + 1;
-  if (nextIndex >= tiers.length) return null;
+  const from = { harness: session.agent, model: session.model ?? tiers[0].model };
+  const progress = deriveTierProgress(events, from);
+  const nextIndex = tiers.findIndex((tier, index) =>
+    index > progress.currentTierIndex && !progress.triedTiers.some((tried) =>
+      tried.harness === tier.harness && tried.model === tier.model),
+  );
+  if (nextIndex < 0) return null;
 
   return {
     index: nextIndex,
-    from: {
-      harness: session.agent,
-      model: session.model ?? tiers[progress.currentTierIndex]?.model ?? "",
-    },
+    from,
     to: tiers[nextIndex],
     logGeneration: progress.usageLimitFallbacks + 1,
   };
@@ -230,9 +231,6 @@ export function findPendingBootFallback(
   // and executeFallback, so the row may still be failed (nothing flipped it
   // back) or already active with no failure mirrored on it.
   const owedTierPlan = (): PendingBootFallback | null => {
-    const nextIndex = progress.currentTierIndex + 1;
-    if (nextIndex >= tiers.length) return null;
-
     let lastFailedIdx = -1;
     for (let i = ordered.length - 1; i >= 0; i--) {
       if (ordered[i].type === "session.failed") {
@@ -248,16 +246,10 @@ export function findPendingBootFallback(
       .some((event) => event.type === "turn.started");
     if (startedAfterFailure) return null;
 
-    return {
-      mode: "emit_and_start",
-      index: nextIndex,
-      from: {
-        harness: session.agent,
-        model: session.model ?? tiers[progress.currentTierIndex]?.model ?? "",
-      },
-      to: tiers[nextIndex],
-      logGeneration: progress.usageLimitFallbacks + 1,
-    };
+    const plan = nextFallbackTier({
+      session, failure, tiers, events: ordered, shuttingDown: false, stopRequested: false,
+    });
+    return plan ? { mode: "emit_and_start", ...plan } : null;
   };
 
   if (session.status === "failed" && session.failure?.code === "USAGE_LIMIT") {

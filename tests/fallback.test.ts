@@ -179,6 +179,17 @@ describe("nextFallbackTier", () => {
     });
   });
 
+  it("skips a previously tried pair after the tier list is reordered, including at boot", () => {
+    const events = [
+      makeFallback(1, TIERS[0], TIERS[1], "USAGE_LIMIT", 1),
+      createEvent({ type: "session.failed", sessionId: "sess-1", error: "limit", failure: USAGE_LIMIT }),
+    ];
+    const session = makeSession({ agent: "opencode", model: "deepseek-r1" });
+    const tiers = [TIERS[2], TIERS[1], TIERS[0]];
+    expect(nextFallbackTier({ session, failure: USAGE_LIMIT, tiers, events, shuttingDown: false, stopRequested: false })).toBeNull();
+    expect(findPendingBootFallback(session, events, tiers)).toBeNull();
+  });
+
   it("does not count COOLDOWN skips in logGeneration", () => {
     const events: AgentEvent[] = [
       makeFallback(1, { harness: "claude", model: "opus" }, { harness: "opencode", model: "deepseek-r1" }, "COOLDOWN", 1),

@@ -403,6 +403,29 @@ describe("Daemon harness tier fallback (TIER-07..TIER-13)", { timeout: 15000 }, 
     expect(seam(daemon).events.listByType(sessionId, "session.fallback")).toHaveLength(1);
   });
 
+  it("does not restart a tried tier when the configuration is reordered between failures", async () => {
+    daemon = startThreeTiers();
+    const tier1 = limitedDriver("claude", "log:1:0");
+    const tier2 = makeFakeDriver("codex", {
+      eventsForStart: (start) => {
+        env.writeConfig(roleConfig({
+          harness: "opencode", model: "deepseek-r1",
+          fallbacks: [{ harness: "codex", model: "gpt-5" }, { harness: "claude", model: "claude-opus-4" }],
+        }));
+        return [usageLimitEvent(start.sessionId, "log:2:0")];
+      },
+    });
+    const tier3 = completedDriver("opencode");
+    registerDrivers(tier1, tier2, tier3);
+    const sessionId = await createSessionViaIpc(daemon, standardSession());
+    await waitForStatus(daemon, sessionId, "failed");
+    expect(seam(daemon).sessions.get(sessionId)?.failure?.code).toBe("USAGE_LIMIT");
+    expect(tier1.starts).toHaveLength(1);
+    expect(tier2.starts).toHaveLength(1);
+    expect(tier3.starts).toHaveLength(0);
+    expect(seam(daemon).events.listByType(sessionId, "session.fallback")).toHaveLength(1);
+  });
+
   it("ends with the non-USAGE_LIMIT failure on a fallback tier without trying the next tier", async () => {
     daemon = startThreeTiers();
 
