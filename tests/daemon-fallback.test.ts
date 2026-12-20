@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -857,6 +858,69 @@ describe("Daemon harness tier fallback (TIER-07..TIER-13)", { timeout: 15000 }, 
     expect(tier2.starts).toHaveLength(0);
     expect(seam(daemon).events.listByType(sessionId, "session.fallback")).toHaveLength(0);
     expect(seam(daemon).sessions.get(sessionId)?.failure).toBeUndefined();
+  });
+
+  // TIER-07 edge case: a tier limit arrives after the agent edited files. The
+  // next tier resumes in the same directory with the work exactly as it was:
+  // no reset, no stash, no clean. A git repo and a real worktree prove it.
+  it("hands the next tier the edited files and the same worktree untouched", async () => {
+    writeConfig({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus-4",
+          fallbacks: [{ harness: "opencode", model: "deepseek-r1" }],
+        },
+      },
+    });
+    const repo = makeTempDir("daemon-fallback-repo-");
+    try {
+      const run = (...args: string[]) => execFileSync("git", args, { cwd: repo, stdio: "pipe" });
+      run("init", "-q", "-b", "main");
+      run("config", "user.email", "test@example.com");
+      run("config", "user.name", "Test");
+      fs.writeFileSync(path.join(repo, "app.ts"), "export const value = 1;\n", "utf8");
+      run("add", "app.ts");
+      run("commit", "-q", "-m", "initial");
+
+      daemon = new Daemon();
+      let tier2Cwd: string | undefined;
+      const tier1 = makeFakeDriver("claude", {
+        onStart: (start) => {
+          // The agent edited a tracked file and left an untracked one behind.
+          fs.writeFileSync(path.join(start.cwd, "app.ts"), "export const value = 2;\n", "utf8");
+          fs.writeFileSync(path.join(start.cwd, "notes.txt"), "partial work\n", "utf8");
+        },
+        eventsForStart: (start) => [usageLimitEvent(start.sessionId)],
+      });
+      const tier2 = makeFakeDriver("opencode", {
+        onStart: (start) => { tier2Cwd = start.cwd; },
+        eventsForStart: (start) => [completedEvent(start.sessionId)],
+      });
+      seam(daemon).registry.register(tier1.driver);
+      seam(daemon).registry.register(tier2.driver);
+
+      const sessionId = await createSessionViaIpc(daemon, {
+        prompt: "composed",
+        rawPrompt: "edit app.ts",
+        role: "general",
+        agent: "claude",
+        model: "claude-opus-4",
+        cwd: repo,
+        worktree: true,
+      });
+
+      await vi.waitFor(() => expect(seam(daemon!).sessions.get(sessionId)?.status).toBe("completed"), { timeout: 5000 });
+
+      const row = seam(daemon).sessions.get(sessionId)!;
+      expect(row.worktree).toBeDefined();
+      expect(tier2Cwd).toBe(row.worktree);
+      expect(fs.readFileSync(path.join(row.worktree!, "app.ts"), "utf8")).toBe("export const value = 2;\n");
+      expect(fs.readFileSync(path.join(row.worktree!, "notes.txt"), "utf8")).toBe("partial work\n");
+      expect(fs.readFileSync(path.join(repo, "app.ts"), "utf8")).toBe("export const value = 1;\n");
+    } finally {
+      removeTempDir(repo);
+    }
   });
 
   it("leaves origin open, no role and unbound role untouched without fallback", async () => {

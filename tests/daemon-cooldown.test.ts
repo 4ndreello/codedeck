@@ -467,6 +467,141 @@ describe("Daemon harness cooldowns (TIER-14..TIER-16)", () => {
     expect(failure.detail).not.toContain("claude/claude-opus");
   });
 
+  // TIER-14: the existing concurrent test runs a role with no fallbacks. This
+  // one gives the role a second tier and proves each worker descends into it
+  // independently while the cooldown keeps the later resetsAt.
+  it("descends both concurrent workers into the fallback tier and keeps the later resetsAt", async () => {
+    const earlier = new Date(Date.now() + 30 * 60_000).toISOString();
+    const later = new Date(Date.now() + 120 * 60_000).toISOString();
+    let count = 0;
+
+    const claude = makeFakeDriver("claude", {
+      eventsForStart: (start) => {
+        count += 1;
+        const resetsAt = count === 1 ? later : earlier;
+        return [
+          {
+            type: "session.failed",
+            sessionId: start.sessionId,
+            timestamp: new Date().toISOString(),
+            error: "quota reached",
+            failure: { code: "USAGE_LIMIT", blame: "infra", retryable: true, resetsAt },
+          },
+        ];
+      },
+    });
+    const opencode = makeFakeDriver("opencode", {
+      eventsForStart: (start) => [
+        {
+          type: "session.completed",
+          sessionId: start.sessionId,
+          timestamp: new Date().toISOString(),
+          reason: "completed",
+        },
+      ],
+    });
+    registerDriver(claude.driver);
+    registerDriver(opencode.driver);
+    writeConfig({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus",
+          effort: "high",
+          fallbacks: [{ harness: "opencode", model: "deepseek/r1" }],
+        },
+      },
+    });
+
+    daemon = new Daemon();
+    const create = () =>
+      rpc(daemon, "session.create", {
+        prompt: "concurrent",
+        role: "general",
+        agent: "claude",
+        model: "claude-opus",
+        effort: "high",
+        cwd: workDir,
+        noWorktree: true,
+      });
+    const [first, second] = await Promise.all([create(), create()]);
+
+    await waitFor(
+      () =>
+        seam(daemon!).sessions.get(first.session.id)?.status === "completed" &&
+        seam(daemon!).sessions.get(second.session.id)?.status === "completed",
+      "both workers to complete on tier 2",
+    );
+
+    expect(claude.starts).toHaveLength(2);
+    expect(opencode.starts).toHaveLength(2);
+    for (const id of [first.session.id, second.session.id]) {
+      const row = seam(daemon).sessions.get(id)!;
+      expect(row.agent).toBe("opencode");
+      expect(row.model).toBe("deepseek/r1");
+      const fallbacks = seam(daemon).events.listByType(id, "session.fallback") as SessionFallbackEvent[];
+      expect(fallbacks).toHaveLength(1);
+      expect(fallbacks[0]).toMatchObject({ reason: "USAGE_LIMIT", tier: 1 });
+    }
+    const doc = await rpc(daemon, "doctor", {});
+    expect(doc.cooldowns).toHaveLength(1);
+    expect(doc.cooldowns[0]).toMatchObject({ harness: "claude", until: later });
+  });
+
+  // TIER-14: once the cooldown expires, a new run starts on the primary tier
+  // again with no skippedTiers and no session.fallback event.
+  it("starts on the primary tier again after the cooldown expires", async () => {
+    const claude = makeFakeDriver("claude", {
+      eventsForStart: (start) => [
+        {
+          type: "session.completed",
+          sessionId: start.sessionId,
+          timestamp: new Date().toISOString(),
+          reason: "completed",
+        },
+      ],
+    });
+    const opencode = makeFakeDriver("opencode");
+    registerDriver(claude.driver);
+    registerDriver(opencode.driver);
+    writeConfig({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus",
+          fallbacks: [{ harness: "opencode", model: "deepseek/r1" }],
+        },
+      },
+    });
+
+    daemon = new Daemon();
+    (seam(daemon) as unknown as { cooldowns: { set(h: AgentId, u: Date, r?: string): void } }).cooldowns.set(
+      "claude",
+      new Date(Date.now() - 60_000),
+      "USAGE_LIMIT",
+    );
+
+    const created = await rpc(daemon, "session.create", {
+      prompt: "expired cooldown",
+      role: "general",
+      agent: "claude",
+      model: "claude-opus",
+      cwd: workDir,
+      noWorktree: true,
+    });
+
+    await waitFor(
+      () => seam(daemon!).sessions.get(created.session.id)?.status === "completed",
+      "primary run to complete",
+    );
+
+    expect(created.session.agent).toBe("claude");
+    expect(created.skippedTiers).toBeUndefined();
+    expect(claude.starts).toHaveLength(1);
+    expect(opencode.starts).toHaveLength(0);
+    expect(seam(daemon).events.listByType(created.session.id, "session.fallback")).toHaveLength(0);
+  });
+
   it("starts from the primary tier when every tier in the role is in cooldown", async () => {
     const untilClaude = new Date(Date.now() + 60 * 60_000);
     const untilCodex = new Date(Date.now() + 90 * 60_000);
