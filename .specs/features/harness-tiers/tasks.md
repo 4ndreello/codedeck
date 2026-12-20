@@ -1008,11 +1008,11 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] `POST /api/setup/apply` salva `agents.<role>.fallbacks` na ordem enviada
-- [ ] `POST /api/setup/apply` e `dry-run` recusam (422) duplicata entre primário e fallback ou entre dois fallbacks, apontando a linha repetida
-- [ ] Remover todos os fallbacks (`fallbacks: []`) remove a chave do arquivo salvo
-- [ ] Testes adicionados em `tests/setup-web.test.ts`
-- [ ] Gate passa: `npx vitest run tests/setup-web.test.ts && npx tsc --noEmit -p .`
+- [x] `POST /api/setup/apply` salva `agents.<role>.fallbacks` na ordem enviada
+- [x] `POST /api/setup/apply` e `dry-run` recusam (422) duplicata entre primário e fallback ou entre dois fallbacks, apontando a linha repetida
+- [x] Remover todos os fallbacks (`fallbacks: []`) remove a chave do arquivo salvo
+- [x] Testes adicionados em `tests/setup-web.test.ts`
+- [x] Gate passa: `npx vitest run tests/setup-web.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: unit
 **Gate**: full

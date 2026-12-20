@@ -6,10 +6,12 @@ import { isAgentId, type AgentId } from "../core/session.js";
 import { ROLES, type Role } from "../core/roles.js";
 import {
   DEFAULT_CONFIG,
+  MAX_ROLE_TIERS,
   readConfigForSetup,
   saveConfig,
   serializeConfig,
   type RoleBinding,
+  type RoleTier,
   type CodedeckConfig,
   type SetupConfigRead,
 } from "../config/config.js";
@@ -224,7 +226,7 @@ function isRole(value: string): value is Role {
   return (ROLES as readonly string[]).includes(value);
 }
 
-function isRoleBinding(value: unknown): value is RoleBinding {
+function isRoleTier(value: unknown): value is RoleTier {
   if (
     !isObject(value) ||
     !hasOnlyKeys(value, ["harness", "model", "effort"]) ||
@@ -235,6 +237,50 @@ function isRoleBinding(value: unknown): value is RoleBinding {
     return false;
   }
   return value.effort === undefined || (REASONING_EFFORTS as readonly string[]).includes(value.effort as string);
+}
+
+function isRoleBinding(value: unknown): value is RoleBinding {
+  if (
+    !isObject(value) ||
+    !hasOnlyKeys(value, ["harness", "model", "effort", "fallbacks"]) ||
+    !isAgentId(value.harness) ||
+    typeof value.model !== "string" ||
+    !MODEL_PATTERN.test(value.model)
+  ) {
+    return false;
+  }
+  if (value.effort !== undefined && !(REASONING_EFFORTS as readonly string[]).includes(value.effort as string)) {
+    return false;
+  }
+  if (value.fallbacks !== undefined) {
+    if (!Array.isArray(value.fallbacks) || value.fallbacks.some((entry) => !isRoleTier(entry))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function validateRoleFallbacks(selection: SetupSelection): string | undefined {
+  const maxFallbacks = MAX_ROLE_TIERS - 1;
+  for (const role of ROLES) {
+    const binding = selection.agents[role];
+    const fallbacks = binding?.fallbacks;
+    if (!binding || !fallbacks || fallbacks.length === 0) continue;
+    if (fallbacks.length > maxFallbacks) {
+      return `Role "${role}" allows at most ${MAX_ROLE_TIERS} tiers (${maxFallbacks} fallbacks), got ${fallbacks.length}.`;
+    }
+    const seen = new Map<string, string>([[`${binding.harness}\0${binding.model}`, "primary"]]);
+    for (let index = 0; index < fallbacks.length; index += 1) {
+      const entry = fallbacks[index];
+      const key = `${entry.harness}\0${entry.model}`;
+      const existing = seen.get(key);
+      if (existing !== undefined) {
+        return `Role "${role}" repeats ${entry.harness}:${entry.model} in fallback #${index + 1} (already used by ${existing}).`;
+      }
+      seen.set(key, `fallback #${index + 1}`);
+    }
+  }
+  return undefined;
 }
 
 export function isSetupSelection(value: unknown): value is SetupSelection {
@@ -302,8 +348,18 @@ function changedBindings(
     const binding = selection.agents[role];
     if (!binding) return [];
     const previous = current[role];
-    if (previous?.harness === binding.harness && previous.model === binding.model) return [];
-    return [{ role, binding }];
+    const entries: SetupBinding[] = [];
+    if (previous?.harness !== binding.harness || previous.model !== binding.model) {
+      entries.push({ role, binding });
+    }
+    const previousFallbacks = previous?.fallbacks ?? [];
+    for (const fallback of binding.fallbacks ?? []) {
+      const existed = previousFallbacks.some(
+        (entry) => entry.harness === fallback.harness && entry.model === fallback.model,
+      );
+      if (!existed) entries.push({ role, binding: fallback });
+    }
+    return entries;
   });
 }
 
@@ -455,6 +511,20 @@ export function createSetupRoutes(dependencies: SetupRoutesDependencies = {}): W
 
     const { read, current } = result.loaded;
     const plan = buildSetupPlan(current, selection);
+    const fallbackError = validateRoleFallbacks(selection);
+    if (fallbackError !== undefined) {
+      jsonResponse(response, 422, {
+        proposta: plan.proposedConfig,
+        validacoes: {
+          config: configValidation(read),
+          catalogo: noCatalog(),
+          bindings: [],
+        },
+        mudancas: plan.diff,
+        resultado: { status: "error", code: 10, saved: false, message: fallbackError },
+      } satisfies SetupEnvelope);
+      return;
+    }
     const changed = changedBindings(current.agents, selection);
     let validation: BindingValidationResult;
     try {
