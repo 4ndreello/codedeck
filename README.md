@@ -270,7 +270,7 @@ Global config: `~/.config/codedeck/config.json` or `~/.codedeck/` (fallback)
 }
 ```
 
-`codedeck usage` and the Usage page break usage down by repository, named after the repository or working directory. `projectAliases` groups several of those under one name: a session whose repository, cwd or worktree path contains any `match` string is counted under `name`. Entries are tried in order and the first match wins; an entry that is not a `name` string with a list of non-empty `match` strings is ignored with a warning. Without the key, each repository keeps its own name.
+`codedeck usage` and the Usage page break usage down by repository, named after the repository or working directory. `projectAliases` groups several of those under one name: a session whose repository, cwd or worktree path contains any `match` string is counted under `name`. Each of the three is checked on its own, with `/` as the separator on Windows paths too, so `acme/` matches `C:\src\acme\web`. Entries are tried in order and the first match wins; an entry that is not a `name` string with a list of non-empty `match` strings is ignored, and `codedeck doctor` lists each one it ignored. Without the key, each repository keeps its own name.
 
 ```json
 {

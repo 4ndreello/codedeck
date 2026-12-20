@@ -343,3 +343,51 @@ describe("doctor roles section", () => {
     expect(emptyText).not.toContain("Cooldowns");
   });
 });
+
+describe("doctor config problems", () => {
+  it("reports skipped projectAliases entries in text and --json, and stays silent when they are valid", async () => {
+    const configDir = mkdtempSync(path.join(tmpdir(), "codedeck-doctor-aliases-"));
+    process.env.CODEDECK_CONFIG_DIR = configDir;
+    writeFileSync(path.join(configDir, "config.json"), JSON.stringify({
+      projectAliases: [
+        { name: "web-app", match: ["web-app"] },
+        { name: "api", match: [""] },
+        { match: ["storefront"] },
+      ],
+    }));
+    const doctorResult = mockDoctor({});
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+
+    const output = vi.spyOn(console, "log").mockImplementation(() => {});
+    await runDoctor("--json");
+    const payload = JSON.parse(String(output.mock.calls[0]?.[0]));
+    expect(payload.config.problems).toEqual([
+      'ignoring projectAliases[1]: expected { "name": string, "match": [non-empty strings] }',
+      'ignoring projectAliases[2]: expected { "name": string, "match": [non-empty strings] }',
+    ]);
+    expect(payload.config.status).toBe("ok");
+
+    output.mockClear();
+    mocks.request.mockResolvedValue(doctorResult);
+    await runDoctor();
+    const lines = strip(output.mock.calls.map((call) => String(call[0])).join("\n")).split("\n");
+    const configLine = lines.findIndex((line) => line.trimStart().startsWith("config "));
+    expect(lines[configLine + 1]).toContain("✗ ignoring projectAliases[1]");
+    expect(lines[configLine + 2]).toContain("✗ ignoring projectAliases[2]");
+    // doctor collects the problems itself instead of printing the daemon-side warning.
+    expect(stderr).not.toHaveBeenCalled();
+
+    writeFileSync(path.join(configDir, "config.json"), JSON.stringify({
+      projectAliases: [{ name: "web-app", match: ["web-app"] }],
+    }));
+    output.mockClear();
+    mocks.request.mockResolvedValue(doctorResult);
+    await runDoctor("--json");
+    expect(JSON.parse(String(output.mock.calls[0]?.[0])).config).not.toHaveProperty("problems");
+
+    output.mockClear();
+    mocks.request.mockResolvedValue(doctorResult);
+    await runDoctor();
+    expect(strip(output.mock.calls.map((call) => String(call[0])).join("\n"))).not.toContain("projectAliases");
+  });
+});

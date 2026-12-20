@@ -8,13 +8,12 @@ import { NativeLinkStore } from "../src/store/native-links.js";
 import type { Session } from "../src/core/session.js";
 import type { ProjectAlias } from "../src/core/usage-query.js";
 
-// The table that used to be hard-coded, now passed the way the daemon passes
-// the resolved `projectAliases` config.
+// A `projectAliases` config as the daemon passes it once resolved.
 const ALIASES: ProjectAlias[] = [
-  { name: "codedeck", match: ["codedeck", "3189bd7a", "orchestrator-presets"] },
-  { name: "thoth-analytics", match: ["thoth-analytics", "b56732e7"] },
-  { name: "bank-classifier-mvp", match: ["bank-classifier"] },
-  { name: "toupeira", match: ["toupeira"] },
+  { name: "codedeck", match: ["codedeck", "0a1b2c3d", "deck-presets"] },
+  { name: "web-app", match: ["web-app", "9f8e7d6c"] },
+  { name: "storefront-mvp", match: ["storefront"] },
+  { name: "api", match: ["api-server"] },
 ];
 
 let tmpDir: string;
@@ -384,14 +383,14 @@ describe("SessionStore.queryUsage", () => {
   });
 
   it("groups the by-repository breakdown with the aliases it is given", () => {
-    store.create(makeSession("s1", { repository: "/dev/bank-classifier" }));
-    store.create(makeSession("s2", { repository: "/dev/bank-classifier-v2" }));
+    store.create(makeSession("s1", { repository: "/dev/storefront" }));
+    store.create(makeSession("s2", { repository: "/dev/storefront-v2" }));
 
     const grouped = store.queryUsage({ period: "all" }, { projectAliases: ALIASES });
-    expect(grouped.byRepository.map((bucket) => [bucket.key, bucket.sessionCount])).toEqual([["bank-classifier-mvp", 2]]);
+    expect(grouped.byRepository.map((bucket) => [bucket.key, bucket.sessionCount])).toEqual([["storefront-mvp", 2]]);
 
     const plain = store.queryUsage({ period: "all" });
-    expect(plain.byRepository.map((bucket) => bucket.key).sort()).toEqual(["bank-classifier", "bank-classifier-v2"]);
+    expect(plain.byRepository.map((bucket) => bucket.key).sort()).toEqual(["storefront", "storefront-v2"]);
   });
 
   it("supports readOnly database instantiation without running migrations", () => {
@@ -424,8 +423,8 @@ describe("normalizeProjectName", () => {
   });
 
   it("keeps repo-hash aliases that only appear in the worktree path", () => {
-    const worktree = `${worktreeRoot}/b56732e7/s-9`;
-    expect(normalizeProjectName({ repository: null, cwd: worktree, worktree }, ALIASES)).toBe("thoth-analytics");
+    const worktree = `${worktreeRoot}/9f8e7d6c/s-9`;
+    expect(normalizeProjectName({ repository: null, cwd: worktree, worktree }, ALIASES)).toBe("web-app");
   });
 
   it("groups a run started inside another worktree by its repo hash", () => {
@@ -434,23 +433,36 @@ describe("normalizeProjectName", () => {
   });
 
   it("leaves non-worktree names unchanged", () => {
-    expect(normalizeProjectName({ repository: "/dev/bank-classifier", cwd: "/dev/bank-classifier" }, ALIASES)).toBe("bank-classifier-mvp");
+    expect(normalizeProjectName({ repository: "/dev/storefront", cwd: "/dev/storefront" }, ALIASES)).toBe("storefront-mvp");
     expect(normalizeProjectName({ repository: "/dev/frontend/", cwd: "/dev/frontend" }, ALIASES)).toBe("frontend");
     expect(normalizeProjectName({ repository: null, cwd: "/dev/app.worktrees/feature" }, ALIASES)).toBe("app");
-    expect(normalizeProjectName({ repository: null, cwd: "/dev/toupeira-wt/x" }, ALIASES)).toBe("toupeira");
+    expect(normalizeProjectName({ repository: null, cwd: "/dev/api-server-wt/x" }, ALIASES)).toBe("api");
   });
 
   it("falls back to the repository or cwd name with no aliases configured", () => {
-    expect(normalizeProjectName({ repository: "/dev/bank-classifier", cwd: "/dev/bank-classifier" })).toBe("bank-classifier");
-    expect(normalizeProjectName({ repository: "/x/orchestrator-presets", cwd: "/x/orchestrator-presets" })).toBe("orchestrator-presets");
-    expect(normalizeProjectName({ repository: null, cwd: `${worktreeRoot}/b56732e7/s-9`, worktree: `${worktreeRoot}/b56732e7/s-9` })).toBe("b56732e7");
-    expect(normalizeProjectName({ repository: "/home/u/src/payments-api", cwd: `${worktreeRoot}/3189bd7a/s-1` }, [])).toBe("payments-api");
+    expect(normalizeProjectName({ repository: "/dev/storefront", cwd: "/dev/storefront" })).toBe("storefront");
+    expect(normalizeProjectName({ repository: "/x/deck-presets", cwd: "/x/deck-presets" })).toBe("deck-presets");
+    expect(normalizeProjectName({ repository: null, cwd: `${worktreeRoot}/9f8e7d6c/s-9`, worktree: `${worktreeRoot}/9f8e7d6c/s-9` })).toBe("9f8e7d6c");
+    expect(normalizeProjectName({ repository: "/home/u/src/payments-api", cwd: `${worktreeRoot}/0a1b2c3d/s-1` }, [])).toBe("payments-api");
+  });
+
+  it("matches a \"/\" pattern against Windows paths", () => {
+    const aliases: ProjectAlias[] = [{ name: "acme", match: ["acme/"] }];
+    expect(normalizeProjectName({ repository: "C:\\src\\acme\\web", cwd: "C:\\src\\acme\\web" }, aliases)).toBe("acme");
+    const worktree = "C:\\Users\\u\\.codedeck\\worktrees\\9f8e7d6c\\s-9";
+    expect(normalizeProjectName({ repository: null, cwd: worktree, worktree }, [{ name: "web-app", match: ["9f8e7d6c/"] }])).toBe("web-app");
+  });
+
+  it("does not let a pattern span two fields", () => {
+    const row = { repository: "/src/foo", cwd: "bar/baz" };
+    expect(normalizeProjectName(row, [{ name: "joined", match: ["foo bar"] }])).toBe("foo");
+    expect(normalizeProjectName(row, [{ name: "cwd-only", match: ["bar/baz"] }])).toBe("cwd-only");
   });
 
   it("takes the first matching alias in list order", () => {
-    const row = { repository: "/dev/codedeck-bank-classifier", cwd: "/dev/codedeck-bank-classifier" };
+    const row = { repository: "/dev/codedeck-storefront", cwd: "/dev/codedeck-storefront" };
     expect(normalizeProjectName(row, ALIASES)).toBe("codedeck");
-    expect(normalizeProjectName(row, [ALIASES[2], ALIASES[0]])).toBe("bank-classifier-mvp");
+    expect(normalizeProjectName(row, [ALIASES[2], ALIASES[0]])).toBe("storefront-mvp");
   });
 
   describe("with CODEDECK_DIR set", () => {

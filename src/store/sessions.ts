@@ -696,21 +696,28 @@ function worktreeTail(value: string, roots: string[]): string | null {
 
 /**
  * The project a usage row is counted under. `aliases` (config
- * `projectAliases`) are tried first, in order: the first whose pattern occurs
- * in the row's repository, cwd and worktree wins. With none matching, the name
- * comes from the repository, then the cwd.
+ * `projectAliases`) are tried first, in order: the first with a pattern that
+ * occurs in the row's repository, cwd or worktree wins. Each field is checked
+ * on its own, with "/" separators on both sides, so a pattern cannot span two
+ * fields and `acme/` also matches a Windows `C:\src\acme\web`. With none
+ * matching, the name comes from the repository, then the cwd.
  */
 export function normalizeProjectName(
   row: { repository?: string | null; cwd?: string | null; worktree?: string | null },
   aliases: readonly ProjectAlias[] = [],
 ): string {
   const roots = worktreeRoots();
-  const all = [row.repository, row.cwd, row.worktree]
-    .filter((value): value is string => Boolean(value))
-    .map((value) => worktreeTail(value, roots) ?? value)
-    .join(" ");
-  for (const alias of aliases) {
-    if (alias.match.some((pattern) => all.includes(pattern))) return alias.name;
+  if (aliases.length > 0) {
+    const fields = [row.repository, row.cwd, row.worktree]
+      .filter((value): value is string => Boolean(value))
+      .map((value) => worktreeTail(value, roots) ?? value.replaceAll("\\", "/"));
+    for (const alias of aliases) {
+      const hit = alias.match.some((pattern) => {
+        const needle = pattern.replaceAll("\\", "/");
+        return fields.some((field) => field.includes(needle));
+      });
+      if (hit) return alias.name;
+    }
   }
 
   // Windows paths arrive with backslashes; the matching below speaks "/".
