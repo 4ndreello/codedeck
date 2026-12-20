@@ -127,16 +127,19 @@ to own the terminal.
 
 - WHERE `CODEDECK_PTY_DEBUG` is set to a non-empty absolute path in the environment `codedeck open` runs under, the wrapper SHALL append one JSON object per line (NDJSON) to that file.
 - WHERE `CODEDECK_PTY_DEBUG` is unset or empty, the wrapper SHALL append the trace to `<sessionsDir()>/pty-trace-<pid>-<base36 timestamp>.ndjson`.
+- WHERE `CODEDECK_PTY_DEBUG` is `raw` or `full`, the wrapper SHALL append the trace to that same default file, with input recorded raw.
 - WHERE `CODEDECK_PTY_DEBUG` is `off` or `0`, no trace file SHALL be created.
 - WHERE `CODEDECK_PTY_DEBUG` is a relative path, no trace file SHALL be created.
 - Before creating a trace file, the wrapper SHALL delete all but the nine newest `pty-trace-*.ndjson` files in `sessionsDir()`, ordered by modification time, so at most ten remain after its own trace is created. Pruning failures SHALL be swallowed.
-- WHEN the gate observes a stdin chunk, THEN the trace SHALL record `kind: "input"`, the chunk as lowercase hex, whether it was ignored as a focus report or terminal reply (`ignored: "focus" | "reply" | null`), and the gate state after it (`dirty`, `guard`, `pending`, `used`).
+- WHEN the gate observes a stdin chunk, THEN the trace SHALL record `kind: "input"`, whether it was ignored as a focus report or terminal reply (`ignored: "focus" | "reply" | null`), and the gate state after it (`dirty`, `guard`, `pending`, `used`).
+- WHERE `CODEDECK_PTY_DEBUG` is unset or empty, the input event SHALL NOT carry the typed text: it SHALL record the chunk's length as `bytes` and its content as `segments`, where escape sequences (ESC-prefixed CSI, SS3, Alt+key, and OSC/DCS/APC/PM terminated within the chunk), control bytes below 0x20 and DEL stay verbatim as lowercase hex strings, and each run of other bytes (printable text, UTF-8, bracketed-paste content) becomes `{ "printable": <byte count> }`. The default trace runs for every `open`, so it must not be a keylog.
+- WHERE `CODEDECK_PTY_DEBUG` is an absolute path, `raw` or `full`, the input event SHALL record the whole chunk as lowercase hex in `chunk`.
 - WHEN a name is offered to the gate, THEN the trace SHALL record `kind: "offer"` with the gate state.
 - WHEN the gate types the rename, THEN the trace SHALL record `kind: "inject"`.
 - WHEN a quiet timer fires and the gate declines to inject, THEN the trace SHALL record `kind: "hold"` with the reason (`dirty`, `used`, or `no-pending`).
 - WHEN the sidecar watcher delivers a name, THEN the trace SHALL record `kind: "sidecar"` with the name.
 - Every trace line SHALL carry `t`, milliseconds since the pty session started.
-- The trace file SHALL be created with mode 0600, because it holds every keystroke the user types.
+- The trace file SHALL be created with mode 0600, because it holds the user's keystroke timing and, when raw, every keystroke the user types.
 - IF writing the trace fails, THEN the session SHALL continue unaffected (a trace never costs the session).
 
 ## Out of scope

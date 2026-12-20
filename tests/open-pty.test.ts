@@ -18,6 +18,7 @@ import {
   buildScriptInvocation,
   createInputGate,
   hasBinaryOnPath,
+  redactInputChunk,
   ptyShimPath,
   ptyUnavailableReason,
   startPtySession,
@@ -279,10 +280,12 @@ describe("watchNameSidecar", () => {
 
 describe("pty input gate", () => {
   const quietMs = 300;
+  // These cases read the gate's decisions off the raw hex, so they ask for it;
+  // the redacted default has its own cases below.
   const setup = (trace?: (event: Record<string, unknown>) => void) => {
     vi.useFakeTimers();
     const inject = vi.fn();
-    const gate = createInputGate({ inject, trace });
+    const gate = createInputGate({ inject, trace, traceInput: "raw" });
     inputGates.push(gate);
     return { gate, inject };
   };
@@ -321,6 +324,52 @@ describe("pty input gate", () => {
       pending: false,
       used: false,
     }]);
+  });
+
+  it("traces input without its printable text by default", () => {
+    vi.useFakeTimers();
+    const events: Record<string, unknown>[] = [];
+    const gate = createInputGate({ inject: vi.fn(), trace: (event) => events.push(event) });
+    inputGates.push(gate);
+
+    gate.observe(Buffer.from("hunter2 s3cret\r"));
+
+    expect(events).toEqual([{
+      kind: "input",
+      bytes: 15,
+      segments: [{ printable: 14 }, "0d"],
+      ignored: null,
+      dirty: false,
+      guard: false,
+      pending: false,
+      used: false,
+    }]);
+    expect(JSON.stringify(events)).not.toContain(Buffer.from("hunter2").toString("hex"));
+  });
+
+  it.each([
+    { name: "a kitty Esc key", input: "\u001b[27u", segments: ["1b5b323775"] },
+    { name: "an SGR mouse report", input: "\u001b[<35;48;1M", segments: ["1b5b3c33353b34383b314d"] },
+    { name: "an SS3 arrow key", input: "\u001bOA", segments: ["1b4f41"] },
+    { name: "an Alt+key", input: "\u001bb", segments: ["1b62"] },
+    { name: "Alt+Enter", input: "\u001b\r", segments: ["1b0d"] },
+    { name: "an OSC reply", input: "\u001b]11;rgb:0000/0000/0000\u0007", segments: ["1b5d31313b7267623a303030302f303030302f3030303007"] },
+    { name: "an unterminated OSC", input: "\u001b]typed", segments: ["1b5d", { printable: 5 }] },
+    { name: "non-ASCII text", input: "senha ação", segments: [{ printable: 12 }] },
+    { name: "text around a control byte", input: "ab\tcd\u0015", segments: [{ printable: 2 }, "09", { printable: 2 }, "15"] },
+  ])("redacts $name", ({ input, segments }) => {
+    expect(redactInputChunk(Buffer.from(input))).toEqual(segments);
+  });
+
+  it("keeps a reply ignored by the gate verbatim in the redacted trace", () => {
+    vi.useFakeTimers();
+    const events: Record<string, unknown>[] = [];
+    const gate = createInputGate({ inject: vi.fn(), trace: (event) => events.push(event) });
+    inputGates.push(gate);
+
+    gate.observe(Buffer.from("\u001b[?1;1R"));
+
+    expect(events[0]).toMatchObject({ kind: "input", bytes: 7, segments: ["1b5b3f313b3152"], ignored: "reply" });
   });
 
   it.each([
@@ -1081,6 +1130,45 @@ describe("startPtySession", () => {
 
     expect(fs.statSync(debugFile).mode & 0o777).toBe(0o600);
     expect(fs.readFileSync(debugFile, "utf8").startsWith("{\"old\":true}\n")).toBe(true);
+  });
+
+  it("redacts typed and pasted text in the default trace but keeps escapes", () => {
+    const { session, terminal } = start();
+    terminal.stdin.emit("data", Buffer.from("sk-live-SECRET"));
+    terminal.stdin.emit("data", Buffer.from("\u001b[200~pasted-TOKEN\u001b[201~"));
+    terminal.stdin.emit("data", Buffer.from("\u001b[A\u007f\r"));
+
+    session.dispose();
+
+    const sessions = path.join(process.env.CODEDECK_DIR!, "sessions");
+    const [trace] = fs.readdirSync(sessions).filter((file) => file.startsWith("pty-trace-") && file.endsWith(".ndjson"));
+    const text = fs.readFileSync(path.join(sessions, trace), "utf8");
+    for (const secret of ["SECRET", "pasted-TOKEN"]) {
+      expect(text).not.toContain(secret);
+      expect(text).not.toContain(Buffer.from(secret).toString("hex"));
+    }
+    const inputs = text.trim().split("\n").map((line) => JSON.parse(line)).filter((event) => event.kind === "input");
+    expect(inputs.map(({ bytes, segments }) => ({ bytes, segments }))).toEqual([
+      { bytes: 14, segments: [{ printable: 14 }] },
+      { bytes: 24, segments: ["1b5b3230307e", { printable: 12 }, "1b5b3230317e"] },
+      { bytes: 5, segments: ["1b5b417f0d"] },
+    ]);
+    expect(inputs.every((event) => !("chunk" in event))).toBe(true);
+  });
+
+  it.each(["raw", "full"])("traces raw input to the default file when CODEDECK_PTY_DEBUG is %s", (value) => {
+    vi.stubEnv("CODEDECK_PTY_DEBUG", value);
+    const { session, terminal } = start();
+    terminal.stdin.emit("data", Buffer.from("typed"));
+
+    session.dispose();
+
+    const sessions = path.join(process.env.CODEDECK_DIR!, "sessions");
+    const traces = fs.readdirSync(sessions).filter((file) => file.startsWith("pty-trace-") && file.endsWith(".ndjson"));
+    expect(traces).toHaveLength(1);
+    expect(fs.existsSync(value)).toBe(false);
+    const [event] = fs.readFileSync(path.join(sessions, traces[0]), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    expect(event).toMatchObject({ kind: "input", chunk: "7479706564" });
   });
 
   it("ignores a relative CODEDECK_PTY_DEBUG path", () => {

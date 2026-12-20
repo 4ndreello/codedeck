@@ -41,9 +41,95 @@ const SGR_MOUSE_REPORT = /^\u001b\[<[0-9]+;[0-9]+;[0-9]+[Mm]$/;
 // Matching terminal replies needs ESC and BEL in the pattern.
 const TERMINAL_REPLY = /^(?:(?:\u001bP[^\u001b]*\u001b\\)|(?:\u001b\][^\u001b\u0007]*(?:\u0007|\u001b\\))|(?:\u001b\[[?>][0-?]*[ -/]*(?:c|\$y|u|R|n)))+$/; // NOSONAR
 
+/**
+ * How a traced stdin chunk is written. `raw` is the chunk as hex: a keylog of
+ * everything typed or pasted, secrets included. `redacted` keeps what the
+ * gate's decisions turn on (escape sequences and control bytes, verbatim as
+ * hex) and replaces each run of printable bytes with its length.
+ */
+export type TraceInputMode = "raw" | "redacted";
+
+export type RedactedInputSegment = string | { printable: number };
+
+const ESC = 0x1b;
+const BEL = 0x07;
+
+function isPrintableByte(byte: number): boolean {
+  // Bytes >= 0x80 are UTF-8 text in every terminal this runs under, so they
+  // count as printable: tracing them would leak non-ASCII input.
+  return byte >= 0x20 && byte !== 0x7f;
+}
+
+// Length of the ESC-prefixed sequence starting at `start`, or 1 for a bare
+// ESC whose introducer is missing or does not start a sequence we keep.
+function escapeSequenceLength(chunk: Buffer, start: number): number {
+  const introducer = chunk[start + 1];
+  if (introducer === undefined) return 1;
+  if (introducer === 0x5b) {
+    // CSI: parameter and intermediate bytes, then one final byte.
+    let end = start + 2;
+    while (end < chunk.length && chunk[end] >= 0x20 && chunk[end] <= 0x3f) end++;
+    if (end < chunk.length && chunk[end] >= 0x40 && chunk[end] <= 0x7e) end++;
+    return end - start;
+  }
+  if (introducer === 0x4f) {
+    // SS3: one final byte (keypad and function keys).
+    const final = chunk[start + 2];
+    return final !== undefined && final >= 0x40 && final <= 0x7e ? 3 : 2;
+  }
+  if (introducer === 0x5d || introducer === 0x50 || introducer === 0x5f || introducer === 0x5e) {
+    // OSC, DCS, APC, PM: a terminal reply, kept only when its terminator is in
+    // the same chunk. Unterminated, the rest may be typed text, so only the
+    // introducer is kept.
+    for (let end = start + 2; end < chunk.length; end++) {
+      if (introducer === 0x5d && chunk[end] === BEL) return end + 1 - start;
+      if (chunk[end] === ESC && chunk[end + 1] === 0x5c) return end + 2 - start;
+    }
+    return 2;
+  }
+  // Alt+key arrives as ESC and the key; a control byte or another ESC after
+  // it is handled on its own.
+  return isPrintableByte(introducer) && introducer < 0x80 ? 2 : 1;
+}
+
+/**
+ * A stdin chunk with its printable text replaced by run lengths. Escape
+ * sequences, control bytes and DEL stay verbatim (as lowercase hex): they are
+ * what the input gate's decisions depend on, and a debugging session needs to
+ * see them. Bracketed-paste content is printable, so a paste is redacted too.
+ */
+export function redactInputChunk(chunk: Buffer): RedactedInputSegment[] {
+  const segments: RedactedInputSegment[] = [];
+  const pushVerbatim = (bytes: Buffer): void => {
+    const last = segments[segments.length - 1];
+    if (typeof last === "string") segments[segments.length - 1] = last + bytes.toString("hex");
+    else segments.push(bytes.toString("hex"));
+  };
+  let index = 0;
+  while (index < chunk.length) {
+    const byte = chunk[index];
+    if (byte === ESC) {
+      const length = escapeSequenceLength(chunk, index);
+      pushVerbatim(chunk.subarray(index, index + length));
+      index += length;
+    } else if (isPrintableByte(byte)) {
+      let end = index;
+      while (end < chunk.length && chunk[end] !== ESC && isPrintableByte(chunk[end])) end++;
+      segments.push({ printable: end - index });
+      index = end;
+    } else {
+      pushVerbatim(chunk.subarray(index, index + 1));
+      index++;
+    }
+  }
+  return segments;
+}
+
 export interface InputGateOptions {
   inject: (keystrokes: string) => void;
   trace?: (event: Record<string, unknown>) => void;
+  /** How stdin chunks are traced; `redacted` unless a caller asks for `raw`. */
+  traceInput?: TraceInputMode;
   setTimeout?: typeof globalThis.setTimeout;
   clearTimeout?: typeof globalThis.clearTimeout;
   now?: () => number;
@@ -54,13 +140,16 @@ export interface InputGateOptions {
  * can arrive while someone is typing, turning "Bora tamb" into
  * "Bora tamb/rename XPto xyz" and submitting both as one prompt. Hold the
  * rename until the input is clean and the user has been quiet for 300 ms.
- * Tracing is on by default under `sessionsDir()`. Set `CODEDECK_PTY_DEBUG` to
- * an absolute path to choose another file, or to `off` or `0` to disable it.
+ * Tracing is on by default under `sessionsDir()`, with typed text redacted
+ * (see `redactInputChunk`). Set `CODEDECK_PTY_DEBUG` to an absolute path to
+ * choose another file, or to `raw` or `full` to keep the default file; both
+ * trace input raw, as hex. Set it to `off` or `0` to disable tracing.
  */
 export function createInputGate(options: InputGateOptions) {
   const schedule = options.setTimeout ?? globalThis.setTimeout;
   const cancel = options.clearTimeout ?? globalThis.clearTimeout;
   const now = options.now ?? Date.now;
+  const traceInput = options.traceInput ?? "redacted";
   const record = options.trace
     ? (event: Record<string, unknown>): void => {
         try {
@@ -97,7 +186,10 @@ export function createInputGate(options: InputGateOptions) {
 
   const recordInput = (chunk: Buffer, ignored: "focus" | "reply" | null): void => {
     if (!record) return;
-    record({ kind: "input", chunk: chunk.toString("hex"), ignored, ...state() });
+    const input = traceInput === "raw"
+      ? { chunk: chunk.toString("hex") }
+      : { bytes: chunk.length, segments: redactInputChunk(chunk) };
+    record({ kind: "input", ...input, ignored, ...state() });
   };
 
   const clearTimer = (): void => {
@@ -497,7 +589,12 @@ export function startPtySession(options: PtyStartOptions): PtySession {
   const traceSetting = options.debugFile ?? process.env.CODEDECK_PTY_DEBUG;
   const sessions = sessionsDir();
   const traceEnabled = traceSetting !== "off" && traceSetting !== "0";
-  const debugFile = traceSetting === undefined || traceSetting === ""
+  // The default trace runs for everyone, so it records input without its
+  // text. Raw input is opt-in: an explicit trace file, or `raw`/`full`.
+  const defaultTrace = traceSetting === undefined || traceSetting === "";
+  const rawDefaultTrace = traceSetting === "raw" || traceSetting === "full";
+  const traceInput: TraceInputMode = defaultTrace ? "redacted" : "raw";
+  const debugFile = defaultTrace || rawDefaultTrace
     ? path.join(sessions, `pty-trace-${process.pid}-${Date.now().toString(36)}.ndjson`)
     : traceSetting;
   let traceFd: number | undefined;
@@ -585,7 +682,7 @@ export function startPtySession(options: PtyStartOptions): PtySession {
   const inject = (keystrokes: string): void => {
     write(keystrokes);
   };
-  const gate = createInputGate({ inject, trace });
+  const gate = createInputGate({ inject, trace, traceInput });
 
   const forward = (chunk: Buffer): void => {
     gate.observe(chunk);
