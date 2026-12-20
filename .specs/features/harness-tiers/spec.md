@@ -202,13 +202,13 @@ O usuário quer declarar uma ordem por role (ex.: claude, depois deepseek via op
 | TIER-04 | P1: Tiers por role no config | Phase 2 (T8, T11) | Done |
 | TIER-05 | P1: Tiers por role no config | Phase 2 (T8) | Done |
 | TIER-06 | P1: Tiers por role no config | Phase 2 (T11) | Done |
-| TIER-07 | P1: Worker desce de tier sozinho | Phase 3 (T13, T21) | Pending |
-| TIER-08 | P1: Worker desce de tier sozinho | Phase 3 (T13, T19-T21) | Pending |
-| TIER-09 | P1: Worker desce de tier sozinho | Phase 3 (T14-T17, T21) | Pending |
-| TIER-10 | P1: Worker desce de tier sozinho | Phase 3 (T12-T13, T18, T21) | Pending |
-| TIER-11 | P1: Worker desce de tier sozinho | Phase 1 (T4), Phase 3 (T13, T18, T21) | Pending |
-| TIER-12 | P1: Worker desce de tier sozinho | Phase 3 (T13, T21) | Pending |
-| TIER-13 | P1: Worker desce de tier sozinho | Phase 3 (T13, T15-T16, T21) | Pending |
+| TIER-07 | P1: Worker desce de tier sozinho | Phase 3 (T13, T21) | Done |
+| TIER-08 | P1: Worker desce de tier sozinho | Phase 3 (T13, T19-T21) | Done |
+| TIER-09 | P1: Worker desce de tier sozinho | Phase 3 (T14-T17, T21) | Done |
+| TIER-10 | P1: Worker desce de tier sozinho | Phase 3 (T12-T13, T18, T21) | Done |
+| TIER-11 | P1: Worker desce de tier sozinho | Phase 1 (T4), Phase 3 (T13, T18, T21) | Done |
+| TIER-12 | P1: Worker desce de tier sozinho | Phase 3 (T13, T21) | Done |
+| TIER-13 | P1: Worker desce de tier sozinho | Phase 3 (T13, T15-T16, T21) | Done |
 | TIER-14 | P2: Cooldown do harness esgotado | Phase 4 (T22-T24), Phase 5 (T29) | Pending |
 | TIER-15 | P2: Cooldown do harness esgotado | Phase 3 (T13), Phase 4 (T24-T25) | Pending |
 | TIER-16 | P2: Cooldown do harness esgotado | Phase 4 (T22-T24), Phase 5 (T29) | Pending |

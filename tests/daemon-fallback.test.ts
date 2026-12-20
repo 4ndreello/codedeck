@@ -1,0 +1,1072 @@
+import fs from "node:fs";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Daemon } from "../src/daemon/daemon.js";
+import { FALLBACK_NOTICE, buildFallbackPrompt } from "../src/daemon/fallback.js";
+import { getRegistry } from "../src/drivers/registry.js";
+import { parseCodexLine } from "../src/drivers/codex/parser.js";
+import type { AgentDriver, DriverSession, StartOptions } from "../src/core/driver.js";
+import type { AgentEvent, SessionFallbackEvent } from "../src/core/events.js";
+import type { FailureInfo } from "../src/core/errors.js";
+import * as roles from "../src/core/roles.js";
+import { resolvePluginDir, resolveRolePrompt } from "../src/core/roles.js";
+import type { AgentId } from "../src/core/session.js";
+import {
+  fakeSocket,
+  makeTempDir,
+  removeTempDir,
+  restoreEnv,
+  seam,
+  seed,
+} from "./helpers/daemon-seam.js";
+
+let codedeckDir: string;
+let configDir: string;
+let workDir: string;
+let origCodedeckDir: string | undefined;
+let origConfigDir: string | undefined;
+let daemon: Daemon | undefined;
+let savedDrivers: Map<AgentId, AgentDriver>;
+
+const USAGE_LIMIT_FAILURE: FailureInfo = {
+  code: "USAGE_LIMIT",
+  blame: "infra",
+  retryable: true,
+  detail: "Individual quota reached. Resets in 1h.",
+};
+
+interface FakeDriverControls {
+  driver: AgentDriver;
+  starts: StartOptions[];
+  sends: Array<{ session: DriverSession; message: string }>;
+  stops: DriverSession[];
+  handles: Map<string, { nativeSessionId?: string; done?: boolean; drained?: boolean }>;
+}
+
+function makeFakeDriver(
+  id: AgentId,
+  opts: {
+    eventsForStart?: (start: StartOptions, attempt: number) => AsyncIterable<AgentEvent> | AgentEvent[];
+    onStart?: (start: StartOptions, attempt: number) => Promise<void> | void;
+    eventsForSend?: (session: DriverSession, message: string) => AsyncIterable<AgentEvent> | AgentEvent[];
+    nativeIdForStart?: (start: StartOptions, attempt: number) => string | undefined;
+    offsets?: { log: number; stderr: number };
+    resume?: boolean;
+  } = {},
+): FakeDriverControls {
+  const starts: StartOptions[] = [];
+  const sends: Array<{ session: DriverSession; message: string }> = [];
+  const stops: DriverSession[] = [];
+  const handles = new Map<string, { nativeSessionId?: string; done?: boolean; drained?: boolean }>();
+  const eventQueues = new Map<string, AsyncIterable<AgentEvent> | AgentEvent[]>();
+  let startCount = 0;
+
+  const driver: AgentDriver = {
+    id,
+    displayName: id,
+    capabilities: () => ({
+      resume: opts.resume ?? true,
+      streamEvents: true,
+      sandbox: id === "codex",
+    }),
+    detect: async () => ({ installed: true }),
+    start: async (start: StartOptions): Promise<DriverSession> => {
+      startCount += 1;
+      const attempt = startCount;
+      starts.push(start);
+      await opts.onStart?.(start, attempt);
+      const nativeSessionId = opts.nativeIdForStart?.(start, attempt) ?? `${id}-native-${attempt}`;
+      handles.set(start.sessionId, { nativeSessionId, done: false, drained: false });
+      const evs = opts.eventsForStart?.(start, attempt) ?? [];
+      eventQueues.set(start.sessionId, evs);
+      return {
+        id: start.sessionId,
+        nativeSessionId,
+        cwd: start.cwd,
+        runId: start.runId,
+        model: start.model,
+        effort: start.effort,
+      };
+    },
+    send: async (session: DriverSession, message: string): Promise<void> => {
+      sends.push({ session, message });
+      handles.set(session.id, { nativeSessionId: session.nativeSessionId, done: false, drained: false });
+      const evs = opts.eventsForSend?.(session, message) ?? [
+        {
+          type: "session.completed",
+          sessionId: session.id,
+          timestamp: new Date().toISOString(),
+          reason: "completed",
+        } as AgentEvent,
+      ];
+      eventQueues.set(session.id, evs);
+    },
+    stop: async (session: DriverSession): Promise<void> => {
+      stops.push(session);
+      const h = handles.get(session.id);
+      if (h) {
+        h.done = true;
+        h.drained = true;
+      }
+    },
+    getHandle: (sessionId: string) => handles.get(sessionId),
+    getOffsets: () => opts.offsets,
+    async *events(session: DriverSession): AsyncIterable<AgentEvent> {
+      const queued = eventQueues.get(session.id);
+      eventQueues.delete(session.id);
+      const queue = queued ?? opts.eventsForStart?.({ sessionId: session.id, prompt: "", cwd: session.cwd, model: session.model }, 1) ?? [];
+      try {
+        for await (const ev of queue) {
+          yield ev;
+        }
+      } finally {
+        const h = handles.get(session.id);
+        if (h) {
+          h.done = true;
+          h.drained = true;
+        }
+      }
+    },
+  };
+
+  return { driver, starts, sends, stops, handles };
+}
+
+function writeConfig(config: Record<string, unknown>): void {
+  fs.mkdirSync(configDir, { recursive: true });
+  fs.writeFileSync(path.join(configDir, "config.json"), JSON.stringify(config, null, 2), "utf8");
+}
+
+function parseJsonLines(writes: string[]): Array<Record<string, any>> {
+  return writes
+    .flatMap((chunk) => chunk.split("\n"))
+    .filter((line) => line.trim().length > 0)
+    .map((line) => JSON.parse(line) as Record<string, any>);
+}
+
+async function createSessionViaIpc(
+  d: Daemon,
+  params: Record<string, unknown>,
+): Promise<string> {
+  const { writes, socket } = fakeSocket();
+  await seam(d).handleRequest({ id: "create-1", method: "session.create", params }, socket);
+  const res = parseJsonLines(writes)[0];
+  if (res?.error) throw new Error(`session.create failed: ${JSON.stringify(res.error)}`);
+  return res.result.session.id as string;
+}
+
+async function subscribeViaIpc(d: Daemon, sessionId: string): Promise<string[]> {
+  const { writes, socket } = fakeSocket();
+  await seam(d).handleRequest({ id: "sub-1", method: "session.subscribe", params: { id: sessionId } }, socket);
+  return writes;
+}
+
+function countOccurrences(haystack: string, needle: string): number {
+  if (!needle) return 0;
+  let count = 0;
+  let pos = 0;
+  while ((pos = haystack.indexOf(needle, pos)) !== -1) {
+    count += 1;
+    pos += needle.length;
+  }
+  return count;
+}
+
+function usageLimitEvent(sessionId: string, sourceKey = "log:10:0", detail = USAGE_LIMIT_FAILURE.detail): AgentEvent {
+  return {
+    type: "session.failed",
+    sessionId,
+    timestamp: new Date().toISOString(),
+    error: detail ?? "usage limit",
+    failure: { ...USAGE_LIMIT_FAILURE, detail },
+    sourceKey,
+  } as AgentEvent;
+}
+
+function completedEvent(sessionId: string, sourceKey = "log:20:0"): AgentEvent {
+  return {
+    type: "session.completed",
+    sessionId,
+    timestamp: new Date().toISOString(),
+    reason: "completed",
+    sourceKey,
+  } as AgentEvent;
+}
+
+beforeEach(() => {
+  origCodedeckDir = process.env.CODEDECK_DIR;
+  origConfigDir = process.env.CODEDECK_CONFIG_DIR;
+  codedeckDir = makeTempDir("daemon-fallback-data-");
+  configDir = makeTempDir("daemon-fallback-cfg-");
+  workDir = makeTempDir("daemon-fallback-cwd-");
+  process.env.CODEDECK_DIR = codedeckDir;
+  process.env.CODEDECK_CONFIG_DIR = configDir;
+
+  const reg = getRegistry();
+  savedDrivers = new Map(reg.list().map((driver) => [driver.id, driver]));
+});
+
+afterEach(async () => {
+  if (daemon) {
+    const state = daemon as unknown as {
+      fallbackInFlight?: Set<string>;
+      shuttingDown: boolean;
+    };
+    if (state.fallbackInFlight && !state.shuttingDown) {
+      await vi.waitFor(() => expect(state.fallbackInFlight!.size).toBe(0), { timeout: 3000 }).catch(() => {});
+    }
+    try { seam(daemon).db.close(); } catch {}
+    daemon = undefined;
+  }
+  const reg = getRegistry();
+  for (const [, driver] of savedDrivers) reg.register(driver);
+  vi.restoreAllMocks();
+  restoreEnv("CODEDECK_DIR", origCodedeckDir);
+  restoreEnv("CODEDECK_CONFIG_DIR", origConfigDir);
+  removeTempDir(codedeckDir);
+  removeTempDir(configDir);
+  removeTempDir(workDir);
+});
+
+describe("Daemon harness tier fallback (TIER-07..TIER-13)", { timeout: 15000 }, () => {
+  it("tier 1 fails with USAGE_LIMIT and the same session id completes on tier 2 in the same cwd", async () => {
+    writeConfig({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus-4",
+          effort: "high",
+          fallbacks: [{ harness: "opencode", model: "deepseek-r1" }],
+        },
+      },
+    });
+    daemon = new Daemon();
+    const logsDir = path.join(codedeckDir, "logs");
+    fs.mkdirSync(logsDir, { recursive: true });
+
+    const tier1 = makeFakeDriver("claude", {
+      offsets: { log: 120, stderr: 40 },
+      eventsForStart: (start) => {
+        fs.writeFileSync(path.join(logsDir, `${start.sessionId}.ndjson`), '{"tier":1}\n');
+        fs.writeFileSync(path.join(logsDir, `${start.sessionId}.stderr.log`), "limit hit\n");
+        fs.writeFileSync(path.join(logsDir, `${start.sessionId}.process.json`), '{"pid":111}\n');
+        return [usageLimitEvent(start.sessionId)];
+      },
+    });
+    const tier2 = makeFakeDriver("opencode", {
+      eventsForStart: (start) => [completedEvent(start.sessionId, "log:5:0")],
+    });
+    seam(daemon).registry.register(tier1.driver);
+    seam(daemon).registry.register(tier2.driver);
+
+    const parentId = "parent-1";
+    seed(daemon, parentId, "working");
+
+    const sessionId = await createSessionViaIpc(daemon, {
+      prompt: resolveRolePrompt(resolvePluginDir(), "general", "fix the bug"),
+      rawPrompt: "fix the bug",
+      role: "general",
+      runId: "run-42",
+      parentId,
+      name: "worker-alpha",
+      agent: "claude",
+      model: "claude-opus-4",
+      effort: "high",
+      cwd: workDir,
+      noWorktree: true,
+    });
+
+    await vi.waitFor(() => expect(seam(daemon!).sessions.get(sessionId)?.status).toBe("completed"), { timeout: 5000 });
+
+    const finalSession = seam(daemon).sessions.get(sessionId)!;
+    expect(finalSession.id).toBe(sessionId);
+    expect(finalSession.runId).toBe("run-42");
+    expect(finalSession.parentId).toBe(parentId);
+    expect(finalSession.role).toBe("general");
+    expect(finalSession.name).toBe("worker-alpha");
+    expect(finalSession.cwd).toBe(workDir);
+    expect(finalSession.agent).toBe("opencode");
+    expect(finalSession.model).toBe("deepseek-r1");
+    expect(tier2.starts).toHaveLength(1);
+    expect(tier2.starts[0]!.cwd).toBe(workDir);
+    expect(tier2.starts[0]!.logGeneration).toBe(1);
+    expect(fs.existsSync(path.join(logsDir, `${sessionId}.tier-0.ndjson`))).toBe(true);
+    expect(fs.existsSync(path.join(logsDir, `${sessionId}.tier-0.stderr.log`))).toBe(true);
+    expect(fs.existsSync(path.join(logsDir, `${sessionId}.tier-0.process.json`))).toBe(true);
+  });
+
+  it("the session is never terminal in between and no done broadcast is sent for the intermediate failure", async () => {
+    writeConfig({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus-4",
+          effort: "high",
+          fallbacks: [{ harness: "codex", model: "gpt-5" }],
+        },
+      },
+    });
+    daemon = new Daemon();
+
+    const observedStatuses: string[] = [];
+    const store = seam(daemon).sessions;
+    const origSetStatus = store.setStatus.bind(store);
+    vi.spyOn(store, "setStatus").mockImplementation((id, status, extra) => {
+      observedStatuses.push(status);
+      return origSetStatus(id, status, extra);
+    });
+    const origUpdate = store.update.bind(store);
+    vi.spyOn(store, "update").mockImplementation((id, patch) => {
+      if (patch.status) observedStatuses.push(patch.status);
+      return origUpdate(id, patch);
+    });
+
+    const tier1 = makeFakeDriver("claude", {
+      eventsForStart: (start) => [usageLimitEvent(start.sessionId)],
+    });
+    let releaseTier2!: () => void;
+    const tier2Gate = new Promise<void>((resolve) => { releaseTier2 = resolve; });
+    const tier2 = makeFakeDriver("codex", {
+      eventsForStart: (start) => ({
+        async *[Symbol.asyncIterator]() {
+          await tier2Gate;
+          yield completedEvent(start.sessionId);
+        },
+      }),
+    });
+    seam(daemon).registry.register(tier1.driver);
+    seam(daemon).registry.register(tier2.driver);
+
+    const sessionId = "sess-nonterm";
+    seed(daemon, sessionId, "working", {
+      agent: "claude",
+      model: "claude-opus-4",
+      effort: "high",
+      role: "general",
+      cwd: workDir,
+    });
+    seam(daemon).events.append(sessionId, {
+      type: "turn.started",
+      sessionId,
+      timestamp: new Date().toISOString(),
+      prompt: "composed",
+      raw: { rawPrompt: "do task" },
+    } as AgentEvent);
+
+    const subWrites = await subscribeViaIpc(daemon, sessionId);
+    await (daemon as any).attachDriverEvents(sessionId, tier1.driver, { id: sessionId, cwd: workDir });
+    await vi.waitFor(() => expect(tier2.starts).toHaveLength(1), { timeout: 5000 });
+
+    const beforeDone = parseJsonLines(subWrites);
+    expect(beforeDone.some((msg) => msg.type === "done")).toBe(false);
+    expect(beforeDone.some((msg) => msg.type === "event" && msg.event.type === "session.failed")).toBe(false);
+    expect(beforeDone.some((msg) => msg.type === "event" && msg.event.type === "session.fallback")).toBe(true);
+    expect(observedStatuses).not.toContain("failed");
+    expect(seam(daemon).sessions.get(sessionId)?.status).not.toBe("failed");
+
+    releaseTier2();
+    await vi.waitFor(() => expect(seam(daemon!).sessions.get(sessionId)?.status).toBe("completed"), { timeout: 5000 });
+    expect(parseJsonLines(subWrites).filter((msg) => msg.type === "done")).toHaveLength(1);
+  });
+
+  it("emits exactly one session.fallback event with from, to, reason USAGE_LIMIT and tier index", async () => {
+    writeConfig({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus-4",
+          effort: "high",
+          fallbacks: [{ harness: "opencode", model: "deepseek-r1" }],
+        },
+      },
+    });
+    daemon = new Daemon();
+
+    const tier1 = makeFakeDriver("claude", {
+      eventsForStart: (start) => [usageLimitEvent(start.sessionId)],
+    });
+    const tier2 = makeFakeDriver("opencode", {
+      eventsForStart: (start) => [completedEvent(start.sessionId)],
+    });
+    seam(daemon).registry.register(tier1.driver);
+    seam(daemon).registry.register(tier2.driver);
+
+    const sessionId = await createSessionViaIpc(daemon, {
+      prompt: "composed",
+      rawPrompt: "task",
+      role: "general",
+      agent: "claude",
+      model: "claude-opus-4",
+      effort: "high",
+      cwd: workDir,
+      noWorktree: true,
+    });
+
+    await vi.waitFor(() => expect(seam(daemon!).sessions.get(sessionId)?.status).toBe("completed"), { timeout: 5000 });
+
+    const fallbacks = seam(daemon).events.listByType(sessionId, "session.fallback") as SessionFallbackEvent[];
+    expect(fallbacks).toHaveLength(1);
+    expect(fallbacks[0]).toMatchObject({
+      type: "session.fallback",
+      sessionId,
+      from: { harness: "claude", model: "claude-opus-4" },
+      to: { harness: "opencode", model: "deepseek-r1" },
+      reason: "USAGE_LIMIT",
+      tier: 1,
+    });
+  });
+
+  it("sends tier 2 the original raw prompt plus the partial-work notice with the role contract composed once", async () => {
+    writeConfig({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus-4",
+          effort: "high",
+          fallbacks: [
+            { harness: "codex", model: "gpt-5" },
+            { harness: "opencode", model: "deepseek-r1" },
+          ],
+        },
+      },
+    });
+    daemon = new Daemon();
+
+    const rawTask = "implement retry backoff";
+    const pluginDir = resolvePluginDir();
+    const initialComposed = resolveRolePrompt(pluginDir, "general", rawTask);
+    const expectedFallbackPrompt = resolveRolePrompt(pluginDir, "general", buildFallbackPrompt(rawTask));
+
+    const tier1 = makeFakeDriver("claude", {
+      eventsForStart: (start) => [usageLimitEvent(start.sessionId, "log:1:0")],
+    });
+    const tier2 = makeFakeDriver("codex", {
+      eventsForStart: (start) => [usageLimitEvent(start.sessionId, "log:2:0")],
+    });
+    const tier3 = makeFakeDriver("opencode", {
+      eventsForStart: (start) => [completedEvent(start.sessionId, "log:3:0")],
+    });
+    seam(daemon).registry.register(tier1.driver);
+    seam(daemon).registry.register(tier2.driver);
+    seam(daemon).registry.register(tier3.driver);
+
+    const sessionId = await createSessionViaIpc(daemon, {
+      prompt: initialComposed,
+      rawPrompt: rawTask,
+      role: "general",
+      agent: "claude",
+      model: "claude-opus-4",
+      effort: "high",
+      cwd: workDir,
+      noWorktree: true,
+    });
+
+    await vi.waitFor(() => expect(seam(daemon!).sessions.get(sessionId)?.status).toBe("completed"), { timeout: 5000 });
+
+    expect(tier2.starts[0]!.prompt).toBe(expectedFallbackPrompt);
+    expect(countOccurrences(tier2.starts[0]!.prompt, FALLBACK_NOTICE)).toBe(1);
+    expect(countOccurrences(tier2.starts[0]!.prompt, "# CodeDeck Ultra")).toBe(1);
+    expect(countOccurrences(tier2.starts[0]!.prompt, rawTask)).toBe(1);
+
+    // Tier 3 must still derive from the original rawPrompt, never double-composing.
+    expect(tier3.starts[0]!.prompt).toBe(expectedFallbackPrompt);
+    expect(countOccurrences(tier3.starts[0]!.prompt, FALLBACK_NOTICE)).toBe(1);
+    expect(countOccurrences(tier3.starts[0]!.prompt, "# CodeDeck Ultra")).toBe(1);
+  });
+
+  it("updates agent, model and effort and clears nativeSessionId on fallback", async () => {
+    writeConfig({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus-4",
+          effort: "high",
+          fallbacks: [{ harness: "opencode", model: "deepseek-r1" }],
+        },
+      },
+    });
+    daemon = new Daemon();
+
+    let observedMidSwitch: { agent?: string; model?: string; effort?: string; nativeSessionId?: string; logOffset?: number; stderrOffset?: number } | undefined;
+    const tier1 = makeFakeDriver("claude", {
+      offsets: { log: 321, stderr: 99 },
+      eventsForStart: (start) => [usageLimitEvent(start.sessionId)],
+    });
+    const tier2 = makeFakeDriver("opencode", {
+      nativeIdForStart: () => undefined,
+      onStart: (start) => {
+        const s = seam(daemon!).sessions.get(start.sessionId)!;
+        observedMidSwitch = {
+          agent: s.agent,
+          model: s.model,
+          effort: s.effort,
+          nativeSessionId: s.nativeSessionId,
+          logOffset: s.logOffset,
+          stderrOffset: s.stderrOffset,
+        };
+      },
+      eventsForStart: (start) => [completedEvent(start.sessionId)],
+    });
+    seam(daemon).registry.register(tier1.driver);
+    seam(daemon).registry.register(tier2.driver);
+
+    const sessionId = "sess-clear-native";
+    seed(daemon, sessionId, "working", {
+      agent: "claude",
+      model: "claude-opus-4",
+      effort: "high",
+      nativeSessionId: "claude-old-native",
+      logOffset: 321,
+      stderrOffset: 99,
+      role: "general",
+      cwd: workDir,
+    });
+    seam(daemon).events.append(sessionId, {
+      type: "turn.started",
+      sessionId,
+      timestamp: new Date().toISOString(),
+      prompt: "old",
+      raw: { rawPrompt: "task" },
+    } as AgentEvent);
+
+    await (daemon as any).attachDriverEvents(sessionId, tier1.driver, { id: sessionId, cwd: workDir });
+    await vi.waitFor(() => expect(seam(daemon!).sessions.get(sessionId)?.status).toBe("completed"), { timeout: 5000 });
+
+    expect(observedMidSwitch).toEqual({
+      agent: "opencode",
+      model: "deepseek-r1",
+      effort: undefined,
+      nativeSessionId: undefined,
+      logOffset: 0,
+      stderrOffset: 0,
+    });
+  });
+
+  it("steps one tier only on the codex duplicate error then turn.failed with the same text", async () => {
+    writeConfig({
+      agents: {
+        general: {
+          harness: "codex",
+          model: "gpt-5",
+          effort: "high",
+          fallbacks: [
+            { harness: "claude", model: "claude-sonnet-4" },
+            { harness: "opencode", model: "deepseek-r1" },
+          ],
+        },
+      },
+    });
+    daemon = new Daemon();
+
+    const fixturePath = path.resolve("tests/fixtures/codex/error-turn-failed.jsonl");
+    const lines = fs.readFileSync(fixturePath, "utf8").trim().split("\n");
+    const sessionId = "sess-codex-dup";
+    const parsedEvents = lines.flatMap((line) => parseCodexLine(line, sessionId));
+
+    const codex = makeFakeDriver("codex", {
+      eventsForStart: () => parsedEvents,
+    });
+    const claude = makeFakeDriver("claude", {
+      eventsForStart: (start) => [completedEvent(start.sessionId)],
+    });
+    const opencode = makeFakeDriver("opencode", {
+      eventsForStart: (start) => [completedEvent(start.sessionId)],
+    });
+    seam(daemon).registry.register(codex.driver);
+    seam(daemon).registry.register(claude.driver);
+    seam(daemon).registry.register(opencode.driver);
+
+    seed(daemon, sessionId, "working", {
+      agent: "codex",
+      model: "gpt-5",
+      effort: "high",
+      role: "general",
+      cwd: workDir,
+    });
+    seam(daemon).events.append(sessionId, {
+      type: "turn.started",
+      sessionId,
+      timestamp: new Date().toISOString(),
+      prompt: "old",
+      raw: { rawPrompt: "task" },
+    } as AgentEvent);
+
+    await (daemon as any).attachDriverEvents(sessionId, codex.driver, { id: sessionId, cwd: workDir });
+    await vi.waitFor(() => expect(seam(daemon!).sessions.get(sessionId)?.status).toBe("completed"), { timeout: 5000 });
+
+    const fallbacks = seam(daemon).events.listByType(sessionId, "session.fallback") as SessionFallbackEvent[];
+    expect(fallbacks).toHaveLength(1);
+    expect(fallbacks[0]!.to).toEqual({ harness: "claude", model: "claude-sonnet-4" });
+    expect(claude.starts).toHaveLength(1);
+    expect(opencode.starts).toHaveLength(0);
+  });
+
+  it("ends failed with the tried tiers in failure.detail when the last tier fails with USAGE_LIMIT", async () => {
+    writeConfig({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus-4",
+          effort: "high",
+          fallbacks: [{ harness: "opencode", model: "deepseek-r1" }],
+        },
+      },
+    });
+    daemon = new Daemon();
+
+    const tier1 = makeFakeDriver("claude", {
+      eventsForStart: (start) => [usageLimitEvent(start.sessionId, "log:1:0")],
+    });
+    const tier2 = makeFakeDriver("opencode", {
+      eventsForStart: (start) => [usageLimitEvent(start.sessionId, "log:2:0", "OpenCode Go weekly usage limit reached")],
+    });
+    seam(daemon).registry.register(tier1.driver);
+    seam(daemon).registry.register(tier2.driver);
+
+    const sessionId = await createSessionViaIpc(daemon, {
+      prompt: "composed",
+      rawPrompt: "task",
+      role: "general",
+      agent: "claude",
+      model: "claude-opus-4",
+      effort: "high",
+      cwd: workDir,
+      noWorktree: true,
+    });
+
+    await vi.waitFor(() => expect(seam(daemon!).sessions.get(sessionId)?.status).toBe("failed"), { timeout: 5000 });
+
+    const finalSession = seam(daemon).sessions.get(sessionId)!;
+    expect(finalSession.failure?.code).toBe("USAGE_LIMIT");
+    expect(finalSession.failure?.detail).toContain("claude/claude-opus-4");
+    expect(finalSession.failure?.detail).toContain("opencode/deepseek-r1");
+    expect(seam(daemon).events.listByType(sessionId, "session.fallback")).toHaveLength(1);
+  });
+
+  it("ends with the non-USAGE_LIMIT failure on a fallback tier without trying the next tier", async () => {
+    writeConfig({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus-4",
+          effort: "high",
+          fallbacks: [
+            { harness: "codex", model: "gpt-5" },
+            { harness: "opencode", model: "deepseek-r1" },
+          ],
+        },
+      },
+    });
+    daemon = new Daemon();
+
+    const taskError: FailureInfo = { code: "TASK_ERROR", blame: "task", retryable: false, detail: "tests failed" };
+    const tier1 = makeFakeDriver("claude", {
+      eventsForStart: (start) => [usageLimitEvent(start.sessionId)],
+    });
+    const tier2 = makeFakeDriver("codex", {
+      eventsForStart: (start) => [
+        {
+          type: "session.failed",
+          sessionId: start.sessionId,
+          timestamp: new Date().toISOString(),
+          error: "tests failed",
+          failure: taskError,
+        } as AgentEvent,
+      ],
+    });
+    const tier3 = makeFakeDriver("opencode");
+    seam(daemon).registry.register(tier1.driver);
+    seam(daemon).registry.register(tier2.driver);
+    seam(daemon).registry.register(tier3.driver);
+
+    const sessionId = await createSessionViaIpc(daemon, {
+      prompt: "composed",
+      rawPrompt: "task",
+      role: "general",
+      agent: "claude",
+      model: "claude-opus-4",
+      effort: "high",
+      cwd: workDir,
+      noWorktree: true,
+    });
+
+    await vi.waitFor(() => expect(seam(daemon!).sessions.get(sessionId)?.status).toBe("failed"), { timeout: 5000 });
+
+    const finalSession = seam(daemon).sessions.get(sessionId)!;
+    expect(finalSession.agent).toBe("codex");
+    expect(finalSession.failure).toEqual(taskError);
+    expect(tier3.starts).toHaveLength(0);
+  });
+
+  it("ends with SPAWN_FAILED when the next tier fails to spawn", async () => {
+    writeConfig({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus-4",
+          effort: "high",
+          fallbacks: [
+            { harness: "codex", model: "gpt-5" },
+            { harness: "opencode", model: "deepseek-r1" },
+          ],
+        },
+      },
+    });
+    daemon = new Daemon();
+
+    const spawnFailure: FailureInfo = {
+      code: "SPAWN_FAILED",
+      blame: "infra",
+      retryable: false,
+      detail: "spawn codex ENOENT",
+    };
+    const tier1 = makeFakeDriver("claude", {
+      eventsForStart: (start) => [usageLimitEvent(start.sessionId)],
+    });
+    const tier2 = makeFakeDriver("codex", {
+      eventsForStart: (start) => [
+        {
+          type: "session.failed",
+          sessionId: start.sessionId,
+          timestamp: new Date().toISOString(),
+          error: "spawn codex ENOENT",
+          failure: spawnFailure,
+        } as AgentEvent,
+      ],
+    });
+    const tier3 = makeFakeDriver("opencode");
+    seam(daemon).registry.register(tier1.driver);
+    seam(daemon).registry.register(tier2.driver);
+    seam(daemon).registry.register(tier3.driver);
+
+    const sessionId = await createSessionViaIpc(daemon, {
+      prompt: "composed",
+      rawPrompt: "task",
+      role: "general",
+      agent: "claude",
+      model: "claude-opus-4",
+      effort: "high",
+      cwd: workDir,
+      noWorktree: true,
+    });
+
+    await vi.waitFor(() => expect(seam(daemon!).sessions.get(sessionId)?.status).toBe("failed"), { timeout: 5000 });
+
+    const finalSession = seam(daemon).sessions.get(sessionId)!;
+    expect(finalSession.failure?.code).toBe("SPAWN_FAILED");
+    expect(finalSession.agent).toBe("codex");
+    expect(tier3.starts).toHaveLength(0);
+  });
+
+  it("leaves origin open, no role and unbound role untouched without fallback", async () => {
+    writeConfig({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus-4",
+          effort: "high",
+          fallbacks: [{ harness: "opencode", model: "deepseek-r1" }],
+        },
+      },
+    });
+    daemon = new Daemon();
+
+    const tier1 = makeFakeDriver("claude");
+    const tier2 = makeFakeDriver("opencode");
+    seam(daemon).registry.register(tier1.driver);
+    seam(daemon).registry.register(tier2.driver);
+
+    const cases: Array<{ id: string; extra: Record<string, unknown> }> = [
+      { id: "sess-open", extra: { origin: "open", role: "general", model: "claude-opus-4" } },
+      { id: "sess-norole", extra: { role: undefined, model: "claude-opus-4" } },
+      { id: "sess-unbound", extra: { role: "reviewer", model: "claude-opus-4" } },
+    ];
+
+    for (const c of cases) {
+      seed(daemon, c.id, "working", { agent: "claude", cwd: workDir, ...c.extra });
+      const drv = makeFakeDriver("claude", {
+        eventsForStart: () => [usageLimitEvent(c.id)],
+      });
+      await (daemon as any).attachDriverEvents(c.id, drv.driver, { id: c.id, cwd: workDir });
+      expect(seam(daemon).sessions.get(c.id)?.status).toBe("failed");
+      expect(seam(daemon).sessions.get(c.id)?.failure?.code).toBe("USAGE_LIMIT");
+      expect(seam(daemon).events.listByType(c.id, "session.fallback")).toHaveLength(0);
+    }
+    expect(tier2.starts).toHaveLength(0);
+  });
+
+  it("ends stopped and never starts the next tier when stop arrives during the switch", async () => {
+    writeConfig({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus-4",
+          effort: "high",
+          fallbacks: [{ harness: "opencode", model: "deepseek-r1" }],
+        },
+      },
+    });
+    daemon = new Daemon();
+
+    const tier1 = makeFakeDriver("claude", {
+      eventsForStart: (start) => [usageLimitEvent(start.sessionId)],
+    });
+    const tier2 = makeFakeDriver("opencode", {
+      eventsForStart: (start) => [completedEvent(start.sessionId)],
+    });
+    seam(daemon).registry.register(tier1.driver);
+    seam(daemon).registry.register(tier2.driver);
+
+    const sessionId = "sess-stop-switch";
+    seed(daemon, sessionId, "working", {
+      agent: "claude",
+      model: "claude-opus-4",
+      effort: "high",
+      role: "general",
+      cwd: workDir,
+    });
+    seam(daemon).events.append(sessionId, {
+      type: "turn.started",
+      sessionId,
+      timestamp: new Date().toISOString(),
+      prompt: "old",
+      raw: { rawPrompt: "task" },
+    } as AgentEvent);
+
+    const stopCalls: Promise<void>[] = [];
+    const origResolve = roles.resolveRolePrompt;
+    vi.spyOn(roles, "resolveRolePrompt").mockImplementation((pluginDir, roleInput, prompt) => {
+      const { socket } = fakeSocket();
+      stopCalls.push(seam(daemon!).handleRequest({ id: "stop-1", method: "session.stop", params: { id: sessionId } }, socket));
+      return origResolve(pluginDir, roleInput, prompt);
+    });
+
+    await (daemon as any).attachDriverEvents(sessionId, tier1.driver, { id: sessionId, cwd: workDir });
+    await Promise.all(stopCalls);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(seam(daemon).sessions.get(sessionId)?.status).toBe("stopped");
+    expect(tier2.starts).toHaveLength(0);
+  });
+
+  it("ends interrupted with SHUTDOWN when shutdown arrives during the switch", async () => {
+    writeConfig({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus-4",
+          effort: "high",
+          fallbacks: [{ harness: "opencode", model: "deepseek-r1" }],
+        },
+      },
+    });
+    daemon = new Daemon();
+
+    const tier1 = makeFakeDriver("claude", {
+      eventsForStart: (start) => [usageLimitEvent(start.sessionId)],
+    });
+    const tier2 = makeFakeDriver("opencode", {
+      eventsForStart: (start) => [completedEvent(start.sessionId)],
+    });
+    seam(daemon).registry.register(tier1.driver);
+    seam(daemon).registry.register(tier2.driver);
+
+    const sessionId = "sess-shutdown-switch";
+    seed(daemon, sessionId, "working", {
+      agent: "claude",
+      model: "claude-opus-4",
+      effort: "high",
+      role: "general",
+      cwd: workDir,
+    });
+    seam(daemon).events.append(sessionId, {
+      type: "turn.started",
+      sessionId,
+      timestamp: new Date().toISOString(),
+      prompt: "old",
+      raw: { rawPrompt: "task" },
+    } as AgentEvent);
+
+    let shutdownPromise: Promise<void> | undefined;
+    const origResolve = roles.resolveRolePrompt;
+    vi.spyOn(roles, "resolveRolePrompt").mockImplementation((pluginDir, roleInput, prompt) => {
+      shutdownPromise = seam(daemon!).handleShutdown("SIGTERM");
+      return origResolve(pluginDir, roleInput, prompt);
+    });
+
+    await (daemon as any).attachDriverEvents(sessionId, tier1.driver, { id: sessionId, cwd: workDir });
+    await shutdownPromise;
+
+    // Reopen SQLite directly because handleShutdown closed daemon.db.
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(path.join(codedeckDir, "codedeck.db"));
+    try {
+      const row = db.prepare("SELECT status, failure FROM sessions WHERE id = ?").get(sessionId) as {
+        status: string;
+        failure: string | null;
+      };
+      expect(row.status).toBe("interrupted");
+      expect(row.failure ? JSON.parse(row.failure).code : undefined).toBe("SHUTDOWN");
+    } finally {
+      db.close();
+    }
+    expect(tier2.starts).toHaveLength(0);
+  });
+
+  it("boot recovery starts the pending tier once for emit_and_start and start_only and never retries a tier already tried", async () => {
+    writeConfig({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus-4",
+          effort: "high",
+          fallbacks: [{ harness: "opencode", model: "deepseek-r1" }],
+        },
+      },
+    });
+    daemon = new Daemon();
+
+    const tier2 = makeFakeDriver("opencode", {
+      eventsForStart: (start) => [completedEvent(start.sessionId)],
+    });
+    seam(daemon).registry.register(tier2.driver);
+
+    // Case A: failed with USAGE_LIMIT before fallback started (emit_and_start).
+    seed(daemon, "sess-boot-emit", "failed", {
+      agent: "claude",
+      model: "claude-opus-4",
+      effort: "high",
+      role: "general",
+      cwd: workDir,
+      failure: USAGE_LIMIT_FAILURE,
+    });
+    seam(daemon).events.append("sess-boot-emit", {
+      type: "turn.started",
+      sessionId: "sess-boot-emit",
+      timestamp: new Date().toISOString(),
+      prompt: "old",
+      raw: { rawPrompt: "task a" },
+    } as AgentEvent);
+    seam(daemon).events.append("sess-boot-emit", usageLimitEvent("sess-boot-emit"));
+
+    // Case B: session.fallback persisted, daemon crashed before starting tier 2 (start_only).
+    seed(daemon, "sess-boot-start", "starting", {
+      agent: "claude",
+      model: "claude-opus-4",
+      effort: "high",
+      role: "general",
+      cwd: workDir,
+    });
+    seam(daemon).events.append("sess-boot-start", {
+      type: "turn.started",
+      sessionId: "sess-boot-start",
+      timestamp: new Date().toISOString(),
+      prompt: "old",
+      raw: { rawPrompt: "task b" },
+    } as AgentEvent);
+    seam(daemon).events.append("sess-boot-start", {
+      type: "session.fallback",
+      sessionId: "sess-boot-start",
+      timestamp: new Date().toISOString(),
+      from: { harness: "claude", model: "claude-opus-4" },
+      to: { harness: "opencode", model: "deepseek-r1" },
+      reason: "USAGE_LIMIT",
+      tier: 1,
+    } as SessionFallbackEvent);
+
+    // Case C: last tier already failed with USAGE_LIMIT; must never retry.
+    seed(daemon, "sess-boot-done", "failed", {
+      agent: "opencode",
+      model: "deepseek-r1",
+      role: "general",
+      cwd: workDir,
+      failure: USAGE_LIMIT_FAILURE,
+    });
+    seam(daemon).events.append("sess-boot-done", {
+      type: "turn.started",
+      sessionId: "sess-boot-done",
+      timestamp: new Date().toISOString(),
+      prompt: "old",
+      raw: { rawPrompt: "task c" },
+    } as AgentEvent);
+    seam(daemon).events.append("sess-boot-done", {
+      type: "session.fallback",
+      sessionId: "sess-boot-done",
+      timestamp: new Date().toISOString(),
+      from: { harness: "claude", model: "claude-opus-4" },
+      to: { harness: "opencode", model: "deepseek-r1" },
+      reason: "USAGE_LIMIT",
+      tier: 1,
+    } as SessionFallbackEvent);
+    seam(daemon).events.append("sess-boot-done", usageLimitEvent("sess-boot-done"));
+
+    await seam(daemon).recover();
+
+    await vi.waitFor(() => {
+      expect(seam(daemon!).sessions.get("sess-boot-emit")?.status).toBe("completed");
+      expect(seam(daemon!).sessions.get("sess-boot-start")?.status).toBe("completed");
+    }, { timeout: 5000 });
+
+    expect(seam(daemon).events.listByType("sess-boot-emit", "session.fallback")).toHaveLength(1);
+    expect(seam(daemon).events.listByType("sess-boot-start", "session.fallback")).toHaveLength(1);
+    expect(seam(daemon).sessions.get("sess-boot-done")?.status).toBe("failed");
+    expect(tier2.starts.map((s) => s.sessionId).sort()).toEqual(["sess-boot-emit", "sess-boot-start"]);
+  });
+
+  it("send after a fallback runs on the harness the session ended on", async () => {
+    writeConfig({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus-4",
+          effort: "high",
+          fallbacks: [{ harness: "codex", model: "gpt-5" }],
+        },
+      },
+    });
+    daemon = new Daemon();
+
+    const tier1 = makeFakeDriver("claude", {
+      eventsForStart: (start) => [usageLimitEvent(start.sessionId)],
+    });
+    const tier2 = makeFakeDriver("codex", {
+      nativeIdForStart: () => "codex-native-after-fallback",
+      eventsForStart: (start) => [
+        {
+          type: "session.started",
+          sessionId: start.sessionId,
+          timestamp: new Date().toISOString(),
+          nativeSessionId: "codex-native-after-fallback",
+        } as AgentEvent,
+        completedEvent(start.sessionId),
+      ],
+    });
+    seam(daemon).registry.register(tier1.driver);
+    seam(daemon).registry.register(tier2.driver);
+
+    const sessionId = await createSessionViaIpc(daemon, {
+      prompt: "composed",
+      rawPrompt: "task",
+      role: "general",
+      agent: "claude",
+      model: "claude-opus-4",
+      effort: "high",
+      cwd: workDir,
+      noWorktree: true,
+    });
+
+    await vi.waitFor(() => expect(seam(daemon!).sessions.get(sessionId)?.status).toBe("completed"), { timeout: 5000 });
+
+    const { writes, socket } = fakeSocket();
+    await seam(daemon).handleRequest(
+      { id: "send-1", method: "session.send", params: { id: sessionId, message: "follow up" } },
+      socket,
+    );
+    const res = parseJsonLines(writes)[0];
+    expect(res.result).toEqual({ ok: true, queued: false });
+    expect(tier1.sends).toHaveLength(0);
+    expect(tier2.sends).toHaveLength(1);
+    expect(tier2.sends[0]!.session.nativeSessionId).toBe("codex-native-after-fallback");
+    expect(tier2.sends[0]!.message).toBe("follow up");
+  });
+});

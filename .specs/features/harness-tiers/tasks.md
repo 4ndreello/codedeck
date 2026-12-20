@@ -672,16 +672,16 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] Sessão `run --role` que falha com `USAGE_LIMIT` desce para o próximo tier mantendo `id`, `runId`, `parentId`, `role`, `name` e diretório de trabalho (`worktree || cwd`), sem ficar terminal nem enviar `done` aos subscribers
-- [ ] Novo tier recebe `resolveRolePrompt` + `buildFallbackPrompt` com `rawPrompt`, atualiza `agent`/`model`/`effort`, reseta `nativeSessionId` e offsets, rotaciona logs e grava `session.fallback`
-- [ ] Último tier falhando com `USAGE_LIMIT` termina `failed` com tiers tentados em `failure.detail`; falha diferente de `USAGE_LIMIT` (incluindo `SPAWN_FAILED`) não desce de tier
-- [ ] Sessão `origin: open`, sem role ou sem binding nunca sofre fallback
-- [ ] `error` seguido de `turn.failed` do Codex desce apenas um tier
-- [ ] `send` após fallback usa o harness em que a sessão terminou
-- [ ] `stop` durante a troca cancela e fecha `stopped`; `SIGTERM` fecha `interrupted` com `SHUTDOWN`
-- [ ] `recover()` retoma fallback pendente (`emit_and_start` e `start_only`) sem repetir tier
-- [ ] Novo arquivo `tests/daemon-fallback.test.ts` (usando `tests/helpers/daemon-seam.ts`) cobre todos os critérios TIER-07..TIER-13
-- [ ] Gate passa: `npx vitest run tests/daemon-fallback.test.ts tests/daemon-store-busy.test.ts tests/daemon-heal-store-busy.test.ts && npx tsc --noEmit -p .`
+- [x] Sessão `run --role` que falha com `USAGE_LIMIT` desce para o próximo tier mantendo `id`, `runId`, `parentId`, `role`, `name` e diretório de trabalho (`worktree || cwd`), sem ficar terminal nem enviar `done` aos subscribers
+- [x] Novo tier recebe `resolveRolePrompt` + `buildFallbackPrompt` com `rawPrompt`, atualiza `agent`/`model`/`effort`, reseta `nativeSessionId` e offsets, rotaciona logs e grava `session.fallback`
+- [x] Último tier falhando com `USAGE_LIMIT` termina `failed` com tiers tentados em `failure.detail`; falha diferente de `USAGE_LIMIT` (incluindo `SPAWN_FAILED`) não desce de tier
+- [x] Sessão `origin: open`, sem role ou sem binding nunca sofre fallback
+- [x] `error` seguido de `turn.failed` do Codex desce apenas um tier
+- [x] `send` após fallback usa o harness em que a sessão terminou
+- [x] `stop` durante a troca cancela e fecha `stopped`; `SIGTERM` fecha `interrupted` com `SHUTDOWN`
+- [x] `recover()` retoma fallback pendente (`emit_and_start` e `start_only`) sem repetir tier
+- [x] Novo arquivo `tests/daemon-fallback.test.ts` (usando `tests/helpers/daemon-seam.ts`) cobre todos os critérios TIER-07..TIER-13
+- [x] Gate passa: `npx vitest run tests/daemon-fallback.test.ts tests/daemon-store-busy.test.ts tests/daemon-heal-store-busy.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: integration
 **Gate**: full
