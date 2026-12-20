@@ -270,6 +270,19 @@ Global config: `~/.config/codedeck/config.json` or `~/.codedeck/` (fallback)
 }
 ```
 
+`codedeck usage` and the Usage page break usage down by project: the `owner/repo` of the repository's git remote (`origin`, else its first remote), so the main checkout and every worktree of it, CodeDeck's or your own, count as one project with no configuration. A repository without a remote, or a directory outside git, is named after its repository or working directory. `projectAliases` overrides that: a session whose repository, cwd or worktree path, or its `owner/repo`, contains any `match` string is counted under `name`, which merges several repositories, or names one that has no remote. Each of those is checked on its own, with `/` as the separator on Windows paths too, so `acme/` matches `C:\src\acme\web` and every `acme/...` remote. Entries are tried in order and the first match wins; an entry that is not a `name` string with a list of non-empty `match` strings is ignored, and `codedeck doctor` lists each one it ignored. `codedeck usage --current` filters by the project of the directory it runs in, so from any worktree it shows the whole repository; a directory without a remote is filtered by its path.
+
+```json
+{
+  "projectAliases": [
+    { "name": "storefront", "match": ["storefront", "shop-web"] },
+    { "name": "billing", "match": ["billing-api"] }
+  ]
+}
+```
+
+A worktree session's path is matched without the `~/.codedeck/worktrees/` root, so its `<repo-hash>` segment can be a `match` string too.
+
 ## Web console
 
 The console supervises what the runtime is doing: it shows runs started by any caller, agent or person, and lets you answer or stop them. It adds nothing a caller needs; everything on it goes through the same daemon protocol the CLI uses.

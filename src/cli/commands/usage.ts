@@ -10,6 +10,7 @@ import { renderSnapshot } from "../usage/snapshot.js";
 import type { DashboardFetcher } from "../usage/dashboard.js";
 import type { backfillUsage } from "./usage-backfill.js";
 import type { launchWebPage } from "../web-launch.js";
+import type { RemoteProjectResolver } from "../../git/remote-project.js";
 
 export interface UsageCommandOptions {
   json?: boolean;
@@ -82,6 +83,10 @@ function renderUsageSnapshot(
   return ["Usage by origin", ...rows].join("\n");
 }
 
+// One per process, created on the first SQLite fallback, so the ticks of
+// `usage --watch` reuse its cached remotes instead of spawning git each time.
+let fallbackResolver: RemoteProjectResolver | undefined;
+
 export async function fetchUsageQuery(params: UsageQueryParams): Promise<UsageQueryResult> {
   const client = new IpcClient();
   try {
@@ -117,14 +122,42 @@ export async function fetchUsageQuery(params: UsageQueryParams): Promise<UsageQu
     }
 
     const { Database } = await import("../../store/database.js");
+    const { loadConfig, resolveProjectAliases } = await import("../../config/config.js");
+    const { queryUsageByProject } = await import("../../store/usage-projects.js");
+    if (!fallbackResolver) {
+      const { RemoteProjectResolver } = await import("../../git/remote-project.js");
+      fallbackResolver = new RemoteProjectResolver();
+    }
+    const projectAliases = resolveProjectAliases(loadConfig());
     const db = new Database(paths.db, { readOnly: true });
     try {
       const store = new SessionStore(db.getHandle());
-      return store.queryUsage(params);
+      return await queryUsageByProject(store, params, { projectAliases, resolver: fallbackResolver });
     } finally {
       db.close();
     }
   }
+}
+
+/**
+ * The repository filter for `--current`: the project the cwd's sessions are
+ * grouped under, its git remote's `owner/repo` (or the alias that files it),
+ * so a run from any worktree also counts the main checkout and every other
+ * worktree. A cwd without a remote keeps filtering by its path.
+ */
+export async function resolveCurrentRepository(cwd: string): Promise<string> {
+  const { readRemoteProject } = await import("../../git/remote-project.js");
+  const remote = await readRemoteProject(cwd);
+  if (!remote) return cwd;
+  const [{ loadConfig, resolveProjectAliases }, { normalizeProjectName }] = await Promise.all([
+    import("../../config/config.js"),
+    import("../../store/sessions.js"),
+  ]);
+  return normalizeProjectName(
+    { repository: cwd, cwd },
+    resolveProjectAliases(loadConfig()),
+    new Map([[cwd, remote]]),
+  );
 }
 
 export function registerUsageCommand(program: Command, dependencies: UsageCommandDependencies = {}): void {
@@ -143,8 +176,8 @@ export function registerUsageCommand(program: Command, dependencies: UsageComman
     .option("--since <date>", "start date (YYYY-MM-DD or ISO)")
     .option("--until <date>", "end date (YYYY-MM-DD or ISO)")
     .option("--all", "include all historical usage")
-    .option("-r, --repo <repo>", "filter by repository or working directory")
-    .option("-c, --current", "filter by current working directory repository")
+    .option("-r, --repo <repo>", "filter by project (owner/repo), repository or working directory")
+    .option("-c, --current", "filter by the current directory's project (its git remote)")
     .option("-m, --model <model>", "filter by model name")
     .option("-a, --agent <agent>", "filter by agent harness (e.g. codex, claude)")
     .option("--by <dimension>", "group by dimension: day, repo, model, agent, run, origin")
@@ -214,6 +247,7 @@ export function registerUsageCommand(program: Command, dependencies: UsageComman
       // 2. Aggregate Analytics Branch
       const cwd = process.cwd();
       const queryParams = buildUsageQueryParams(opts, cwd, new Date());
+      if (opts.current) queryParams.repository = await resolveCurrentRepository(cwd);
 
       if (opts.web) {
         const [{ parseOptionalWebPort }, { launchWebPage }] = await Promise.all([

@@ -229,6 +229,29 @@ describe("usage daemon methods", () => {
     expect(response.result.byAgent[0].key).toBe("codex");
   });
 
+  it("groups usage.query by repository with the configured projectAliases", async () => {
+    const originalConfigDir = process.env.CODEDECK_CONFIG_DIR;
+    const configDir = path.join(codedeckDir, "config");
+    fs.mkdirSync(configDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(configDir, "config.json"),
+      JSON.stringify({ projectAliases: [{ name: "grouped-project", match: [path.basename(codedeckDir)] }] }),
+    );
+    process.env.CODEDECK_CONFIG_DIR = configDir;
+    try {
+      seed(daemon!, "f00d000000000009", "completed", {
+        cwd: codedeckDir,
+        usage: { inputTokens: 10, outputTokens: 5, cost: 0.01 },
+      });
+
+      const response = await request("usage.query", { period: "all" });
+      expect(response.result.byRepository.map((bucket: { key: string }) => bucket.key)).toEqual(["grouped-project"]);
+    } finally {
+      if (originalConfigDir === undefined) delete process.env.CODEDECK_CONFIG_DIR;
+      else process.env.CODEDECK_CONFIG_DIR = originalConfigDir;
+    }
+  });
+
   it("keeps cumulative usage updates at the source high-water mark", async () => {
     const createResponse = await request("session.create", createParams("run-cumulative"));
     const created = createResponse.result.session;

@@ -5,6 +5,7 @@ import type { FailureInfo } from "../core/errors.js";
 import { cachedInInputFor, computeSessionCost, totalTokensFor } from "../core/pricing.js";
 import { getPaths } from "../config/paths.js";
 import type { UsageQueryParams, UsageQueryResult, UsageMetricBucket, UsageTotals } from "../daemon/protocol.js";
+import type { ProjectAlias } from "../core/usage-query.js";
 
 export interface SessionRow {
   id: string;
@@ -374,7 +375,42 @@ export class SessionStore {
     return rows.map(rowToSession);
   }
 
-  queryUsage(params: UsageQueryParams = {}): UsageQueryResult {
+  /**
+   * The distinct repository/cwd/worktree triples of the rows `queryUsage`
+   * would read for `params` (sessions and legacy rows in its date range), so
+   * a caller can resolve each path's git remote once before the query.
+   */
+  usageRowPaths(params: UsageQueryParams = {}): UsageRowPaths[] {
+    const { since, until } = resolveUsageDateRange(params);
+    const rows = this.db.prepare(`
+      SELECT DISTINCT repository, cwd, worktree FROM sessions
+      WHERE created_at >= ? AND created_at <= ?
+    `).all(since, until) as UsageRowPaths[];
+    const hasLegacyTable = this.db.prepare(
+      `SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'usage_legacy'`,
+    ).get() !== undefined;
+    if (hasLegacyTable) {
+      rows.push(...(this.db.prepare(`
+        SELECT DISTINCT repository, cwd, NULL AS worktree FROM usage_legacy
+        WHERE ended_at >= ? AND ended_at <= ?
+      `).all(since, until) as UsageRowPaths[]));
+    }
+    return rows.map(({ repository, cwd, worktree }) => ({ repository, cwd, worktree }));
+  }
+
+  /**
+   * `projectAliases` groups the by-repository breakdown; the caller resolves
+   * it from config once per query, so the store never reads the config.
+   * `remoteProjects` maps a row's repository, cwd or worktree path to its git
+   * remote's `owner/repo` (see `queryUsageByProject`): the store stays
+   * synchronous and never runs git.
+   */
+  queryUsage(
+    params: UsageQueryParams = {},
+    options: { projectAliases?: readonly ProjectAlias[]; remoteProjects?: ReadonlyMap<string, string | null> } = {},
+  ): UsageQueryResult {
+    const projectAliases = options.projectAliases ?? [];
+    const remoteProjects = options.remoteProjects;
     const { since, until } = resolveUsageDateRange(params);
 
     const rows = this.db.prepare(`
@@ -532,11 +568,26 @@ export class SessionStore {
       })),
     ];
 
-    for (const row of usageRows) {
+    const projects = usageRows.map((row) => normalizeProjectName(row, projectAliases, remoteProjects));
+    // A filter that is some row's project name is a bucket key (the Usage
+    // page filters by the key it shows, and an "owner/repo" or alias name need
+    // not occur in any path): match it exactly, so "acme/web" leaves out
+    // "acme/web-admin". Any other filter, such as an old basename bookmark,
+    // still matches paths and project names as a substring.
+    const exactProjectFilter = Boolean(repoFilter)
+      && projects.some((project) => project.toLowerCase() === repoFilter);
+
+    for (const [index, row] of usageRows.entries()) {
       if (runIdFilter && row.runId !== runIdFilter) continue;
       if (agentFilter && row.agent !== agentFilter) continue;
       if (modelFilter && (!row.model || !row.model.toLowerCase().includes(modelFilter))) continue;
-      if (repoFilter && !row.repoSearch.toLowerCase().includes(repoFilter)) continue;
+      const project = projects[index];
+      if (repoFilter) {
+        const matches = exactProjectFilter
+          ? project.toLowerCase() === repoFilter
+          : row.repoSearch.toLowerCase().includes(repoFilter) || project.toLowerCase().includes(repoFilter);
+        if (!matches) continue;
+      }
 
       const { inputTokens, outputTokens, cachedTokens } = row;
       const totalTokens = totalTokensFor(row.agent, { inputTokens, outputTokens, cachedTokens });
@@ -569,7 +620,7 @@ export class SessionStore {
       const dayKey = String(d.getFullYear()) + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
       accumulate(byDayMap, dayKey, inputTokens, outputTokens, cachedTokens, totalTokens, cost);
       accumulate(byHourMap, dayKey + " " + String(d.getHours()).padStart(2, "0"), inputTokens, outputTokens, cachedTokens, totalTokens, cost);
-      accumulate(byRepoMap, normalizeProjectName(row), inputTokens, outputTokens, cachedTokens, totalTokens, cost);
+      accumulate(byRepoMap, project, inputTokens, outputTokens, cachedTokens, totalTokens, cost);
       accumulate(byModelMap, row.model || "unknown", inputTokens, outputTokens, cachedTokens, totalTokens, cost);
       accumulate(byAgentMap, row.agent, inputTokens, outputTokens, cachedTokens, totalTokens, cost);
       if (row.runId) {
@@ -664,19 +715,19 @@ function stripTrailingSlashes(value: string): string {
 }
 
 // Worktrees live under <CODEDECK_DIR>/worktrees/<repo-hash>/<session>. That
-// root says nothing about the project, and its "codedeck" would match the
-// alias below for every worktree run, so drop it and keep the
-// <repo-hash>/<session> tail (a repo hash is itself an alias key). The default
-// root is matched too, for rows written before CODEDECK_DIR changed.
+// root says nothing about the project, and its "codedeck" would match a
+// configured "codedeck" alias for every worktree run, so drop it and keep the
+// <repo-hash>/<session> tail (a repo hash can itself be an alias pattern). The
+// default root is matched too, for rows written before CODEDECK_DIR changed.
 const DEFAULT_WORKTREE_ROOT = ".codedeck/worktrees/";
 
-function worktreeRoots(): string[] {
+export function worktreeRoots(): string[] {
   const configured = `${stripTrailingSlashes(getPaths().worktreesDir.replaceAll("\\", "/"))}/`;
   return [configured, DEFAULT_WORKTREE_ROOT];
 }
 
 /** The <repo-hash>/<session> tail of a path under a worktree root, or null. */
-function worktreeTail(value: string, roots: string[]): string | null {
+export function worktreeTail(value: string, roots: string[]): string | null {
   const normalized = value.replaceAll("\\", "/");
   for (const root of roots) {
     const index = normalized.indexOf(root);
@@ -685,24 +736,56 @@ function worktreeTail(value: string, roots: string[]): string | null {
   return null;
 }
 
-export function normalizeProjectName(row: { repository?: string | null; cwd?: string | null; worktree?: string | null }): string {
+export type UsageRowPaths = { repository?: string | null; cwd?: string | null; worktree?: string | null };
+
+/**
+ * The git remote project (`owner/repo`) of a usage row: the first of its
+ * repository, cwd and worktree that `remoteProjects` resolves.
+ */
+export function remoteProjectOf(
+  row: UsageRowPaths,
+  remoteProjects: ReadonlyMap<string, string | null> | undefined,
+): string | null {
+  if (!remoteProjects) return null;
+  for (const value of [row.repository, row.cwd, row.worktree]) {
+    const project = value ? remoteProjects.get(value) : undefined;
+    if (project) return project;
+  }
+  return null;
+}
+
+/**
+ * The project a usage row is counted under. `aliases` (config
+ * `projectAliases`) are tried first, in order: the first with a pattern that
+ * occurs in the row's repository, cwd, worktree or remote project wins. Each
+ * field is checked on its own, with "/" separators on both sides, so a pattern
+ * cannot span two fields and `acme/` also matches a Windows `C:\src\acme\web`.
+ * With none matching, the row's git remote (`owner/repo`, from
+ * `remoteProjects`) names it, so a main checkout and all its worktrees count
+ * as one project. Without a remote, the name comes from the repository, then
+ * the cwd.
+ */
+export function normalizeProjectName(
+  row: UsageRowPaths,
+  aliases: readonly ProjectAlias[] = [],
+  remoteProjects?: ReadonlyMap<string, string | null>,
+): string {
   const roots = worktreeRoots();
-  const all = [row.repository, row.cwd, row.worktree]
-    .filter((value): value is string => Boolean(value))
-    .map((value) => worktreeTail(value, roots) ?? value)
-    .join(" ");
-  if (all.includes("codedeck") || all.includes("3189bd7a") || all.includes("orchestrator-presets")) {
-    return "codedeck";
+  const remote = remoteProjectOf(row, remoteProjects);
+  if (aliases.length > 0) {
+    const fields = [row.repository, row.cwd, row.worktree]
+      .filter((value): value is string => Boolean(value))
+      .map((value) => worktreeTail(value, roots) ?? value.replaceAll("\\", "/"));
+    if (remote) fields.push(remote);
+    for (const alias of aliases) {
+      const hit = alias.match.some((pattern) => {
+        const needle = pattern.replaceAll("\\", "/");
+        return fields.some((field) => field.includes(needle));
+      });
+      if (hit) return alias.name;
+    }
   }
-  if (all.includes("thoth-analytics") || all.includes("b56732e7")) {
-    return "thoth-analytics";
-  }
-  if (all.includes("bank-classifier")) {
-    return "bank-classifier-mvp";
-  }
-  if (all.includes("toupeira")) {
-    return "toupeira";
-  }
+  if (remote) return remote;
 
   // Windows paths arrive with backslashes; the matching below speaks "/".
   const repository = row.repository?.replaceAll("\\", "/");

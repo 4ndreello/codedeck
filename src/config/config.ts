@@ -7,6 +7,7 @@ import type { CodexSandbox, ReasoningEffort } from "../core/driver.js";
 import type { Role } from "../core/roles.js";
 import type { OrchestratorMode } from "./orchestrator-mode.js";
 import type { AutocompactConfig } from "../core/autocompact.js";
+import type { ProjectAlias } from "../core/usage-query.js";
 
 export type { AutocompactConfig } from "../core/autocompact.js";
 
@@ -77,6 +78,14 @@ export interface CodedeckConfig {
   orchestrator?: OrchestratorMode;
   /** Web console settings; `port` is the preferred console port (default 7777). */
   web?: { port?: number };
+  /**
+   * Groups the usage "by repository" breakdown: a row whose repository, cwd
+   * or worktree contains one of an entry's `match` substrings is counted
+   * under its `name`. A list, not a name-keyed object, because the order
+   * decides overlaps (first hit wins) and setup rewrites the file with object
+   * keys sorted. Read through `resolveProjectAliases`.
+   */
+  projectAliases?: ProjectAlias[];
 }
 
 function parseOptionalEffort(value: unknown): ReasoningEffort | undefined {
@@ -209,6 +218,54 @@ export function resolveDefaultSandbox(config: CodedeckConfig = {}): CodexSandbox
   } catch {
     return undefined;
   }
+}
+
+const warnedConfigProblems = new Set<string>();
+
+/** One stderr line per distinct problem per process, like an unreadable config. */
+function warnConfigOnce(message: string): void {
+  if (warnedConfigProblems.has(message)) return;
+  warnedConfigProblems.add(message);
+  process.stderr.write(`codedeck: ${message}\n`);
+}
+
+function isAliasPattern(value: unknown): value is string {
+  // A blank pattern would match every row, so it is a typo, not a rule.
+  return typeof value === "string" && value.trim() !== "";
+}
+
+/**
+ * The usable `projectAliases` entries, in file order. The file is hand-edited
+ * JSON, so an entry that is not `{ "name": string, "match": [string, ...] }`
+ * is skipped with a warning instead of reaching the usage query; the rest
+ * still apply.
+ */
+export function resolveProjectAliases(
+  config: CodedeckConfig = {},
+  warn: (message: string) => void = warnConfigOnce,
+): ProjectAlias[] {
+  const raw: unknown = config.projectAliases;
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) {
+    warn('ignoring projectAliases: expected a list of { "name", "match" } entries');
+    return [];
+  }
+  const aliases: ProjectAlias[] = [];
+  raw.forEach((entry: unknown, index) => {
+    if (
+      isJsonObject(entry)
+      && typeof entry.name === "string"
+      && entry.name.trim() !== ""
+      && Array.isArray(entry.match)
+      && entry.match.length > 0
+      && entry.match.every(isAliasPattern)
+    ) {
+      aliases.push({ name: entry.name, match: [...entry.match] });
+    } else {
+      warn(`ignoring projectAliases[${index}]: expected { "name": string, "match": [non-empty strings] }`);
+    }
+  });
+  return aliases;
 }
 
 // Native auto-compaction is intentionally not materialized in the default

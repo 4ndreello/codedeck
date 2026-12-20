@@ -14,7 +14,8 @@ export interface WorktreeInfo {
   baseCommit: string | null;
 }
 
-function repoHash(repoRoot: string): string {
+/** The `<repo-hash>` directory a repository's worktrees live under. */
+export function repoHash(repoRoot: string): string {
   return crypto.createHash("sha1").update(repoRoot).digest("hex").slice(0, 8);
 }
 

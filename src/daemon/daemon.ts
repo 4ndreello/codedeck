@@ -19,12 +19,20 @@ import { isActiveStatus, isTerminalStatus, liveStatus, normalizeAgentId, type Ag
 import { parseSandbox, type AgentDriver, type CodexSandbox, type DriverSession } from "../core/driver.js";
 import { generateSessionId } from "../core/session.js";
 import { getGitInfo } from "../git/repository.js";
+import { RemoteProjectResolver } from "../git/remote-project.js";
+import { queryUsageByProject } from "../store/usage-projects.js";
 import { createWorktree } from "../git/worktree.js";
 import { getDiff } from "../git/diff.js";
 import { killTree, pidIdentity, processAlive, processStartTime, sleep, type PidIdentity } from "../utils/process.js";
 import { readSessionProcessMetadata, rotateSessionLogs } from "../drivers/session-runtime.js";
 import { withSchemaVersion, type AgentEvent, type SessionFallbackEvent } from "../core/events.js";
-import { loadConfig, resolveCooldownMinutes, resolveDefaultSandbox, resolveRoleTiers } from "../config/config.js";
+import {
+  loadConfig,
+  resolveCooldownMinutes,
+  resolveDefaultSandbox,
+  resolveProjectAliases,
+  resolveRoleTiers,
+} from "../config/config.js";
 import { buildAutoResumePrompt, isAutoResumeEligible } from "./auto-resume.js";
 import {
   buildFallbackPrompt,
@@ -192,6 +200,9 @@ class Daemon {
   private cooldowns: CooldownStore;
   private usageLedger: UsageLedger;
   private nativeLinks: NativeLinkStore;
+  // Git remote of each path the usage query groups by, cached for the
+  // daemon's life (10 min per answer) because the Usage page polls it.
+  private remoteProjects = new RemoteProjectResolver();
   private registry = getRegistry();
   private server?: net.Server;
   private boundPaths?: { sock: string; pid: string };
@@ -1836,7 +1847,11 @@ class Daemon {
       case "usage.query": {
         const p = (params || {}) as UsageQueryParams;
         try {
-          const result = this.sessions.queryUsage(p);
+          const projectAliases = resolveProjectAliases(loadConfig());
+          const result = await queryUsageByProject(this.sessions, p, {
+            projectAliases,
+            resolver: this.remoteProjects,
+          });
           send({ result });
         } catch (error) {
           send({ error: { code: "USAGE_QUERY_ERROR", message: errorMessage(error) } });

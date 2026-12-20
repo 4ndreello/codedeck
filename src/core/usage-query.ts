@@ -1,6 +1,16 @@
 import type { AgentId } from "./session.js";
 import type { UsagePeriod, UsageQueryParams } from "../daemon/protocol.js";
 
+/**
+ * Files usage rows under one project name: a row whose repository, cwd or
+ * worktree contains any of `match` (as a plain substring) counts as `name`.
+ * Configured as `projectAliases` and checked in list order, first hit wins.
+ */
+export interface ProjectAlias {
+  name: string;
+  match: string[];
+}
+
 export interface UsageQueryOptions {
   today?: boolean;
   days?: string;

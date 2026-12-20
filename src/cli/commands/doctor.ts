@@ -9,6 +9,7 @@ import {
   loadConfig,
   readConfigForLoad,
   resolveDroppedRoleTiers,
+  resolveProjectAliases,
   resolveRoleBinding,
   resolveRoleTiers,
   type CodedeckConfig,
@@ -120,6 +121,23 @@ export function renderCooldownsSection(cooldowns: readonly HarnessCooldown[]): s
   return lines.join("\n");
 }
 
+/**
+ * What is wrong with config entries that are skipped rather than rejected.
+ * Today that is `projectAliases`: the usage query resolves it inside the
+ * daemon, whose stderr nobody sees when it was auto-spawned, so its warnings
+ * only reach a person here.
+ */
+export function resolveConfigProblems(config: CodedeckConfig): string[] {
+  const problems: string[] = [];
+  resolveProjectAliases(config, (message) => problems.push(message));
+  return problems;
+}
+
+/** One line per problem, indented under the Paths `config` line. */
+export function renderConfigProblems(problems: readonly string[]): string[] {
+  return problems.map((problem) => `  ${"".padEnd(19)}\x1b[31m✗ ${problem}\x1b[0m`);
+}
+
 function check(label: string, ok: boolean, detail?: string): string {
   const icon = ok ? "✓" : "✗";
   const msg = detail ? `${label.padEnd(20)} ${icon} ${detail}` : `${label.padEnd(20)} ${icon}`;
@@ -149,6 +167,7 @@ export function registerDoctorCommand(program: Command): void {
       const configRead = readConfigForLoad();
       const loaded = loadConfig();
       const roles = resolveRoleReadiness(loaded);
+      const configProblems = resolveConfigProblems(loaded);
       const cooldowns: HarnessCooldown[] = Array.isArray(result.cooldowns) ? result.cooldowns : [];
 
       if (opts.json) {
@@ -156,7 +175,12 @@ export function registerDoctorCommand(program: Command): void {
           ...result,
           power: resolvePowerInfo(result),
           roles,
-          config: { path: configRead.path, source: configRead.source, status: configRead.status },
+          config: {
+            path: configRead.path,
+            source: configRead.source,
+            status: configRead.status,
+            ...(configProblems.length > 0 ? { problems: configProblems } : {}),
+          },
           ...(cooldowns.length > 0 ? { cooldowns } : {}),
         }, null, 2));
         return;
@@ -229,6 +253,7 @@ export function registerDoctorCommand(program: Command): void {
       console.log("Paths");
       console.log(`  base               ${paths.base}`);
       console.log(`  config             ${describeConfigRead(configRead)}`);
+      for (const line of renderConfigProblems(configProblems)) console.log(line);
       console.log(`  socket             ${paths.daemonSock} ${fs.existsSync(paths.daemonSock) ? "✓" : "✗"}`);
       console.log(`  worktrees          ${paths.worktreesDir}`);
       console.log("");

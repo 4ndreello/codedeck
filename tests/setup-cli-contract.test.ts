@@ -291,6 +291,7 @@ describe("setup batch execution", () => {
       defaultAgent: "claude",
       agents: { general: { harness: "claude", model: "base-model" } },
       defaultSandbox: "danger-full-access",
+      projectAliases: [{ name: "web-app", match: ["web-app"] }, { name: "api", match: ["api-server"] }],
       [pointerKey]: "x",
       [savedSetsKey]: savedSets,
     } as CodedeckConfig;
@@ -317,6 +318,7 @@ describe("setup batch execution", () => {
     });
     expect(saved[pointerKey]).toBe("x");
     expect(saved[savedSetsKey]).toEqual(savedSets);
+    expect(saved.projectAliases).toEqual(before.projectAliases);
   });
 
   it("serializes parser failures with the not-run catalog state", async () => {
