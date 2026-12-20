@@ -1064,11 +1064,11 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] `README.md` documenta `USAGE_LIMIT`, `agents.<role>.fallbacks`, `tiers.cooldownMinutes` e `session.fallback`
-- [ ] `docs/protocol.md` documenta `rawPrompt`, `skippedTiers`, `session.fallback`, `fallbacks` em `session.get`, `originAgent` em `session.list` e `cooldowns` em `doctor`
-- [ ] `skills/use-codedeck/SKILL.md` explica que `USAGE_LIMIT` sai com código 3 e é tratado automaticamente quando há fallbacks configurados
-- [ ] Checagem de texto: `tests/web-host-docs.test.ts` continua passando (se afetado, verificar) e `git diff --stat` mostra apenas os três arquivos de doc
-- [ ] Gate passa: `npx vitest run tests/web-host-docs.test.ts`
+- [x] `README.md` documenta `USAGE_LIMIT`, `agents.<role>.fallbacks`, `tiers.cooldownMinutes` e `session.fallback`
+- [x] `docs/protocol.md` documenta `rawPrompt`, `skippedTiers`, `session.fallback`, `fallbacks` em `session.get`, `originAgent` em `session.list` e `cooldowns` em `doctor`
+- [x] `skills/use-codedeck/SKILL.md` explica que `USAGE_LIMIT` sai com código 3 e é tratado automaticamente quando há fallbacks configurados
+- [x] Checagem de texto: `tests/web-host-docs.test.ts` continua passando (se afetado, verificar) e `git diff --stat` mostra apenas os três arquivos de doc
+- [x] Gate passa: `npx vitest run tests/web-host-docs.test.ts`
 
 **Tests**: none
 **Gate**: quick

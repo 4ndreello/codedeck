@@ -266,7 +266,7 @@ AgentEvent =
   | tool.started | tool.completed | file.changed
   | permission.requested | permission.resolved
   | usage.updated | turn.completed
-  | session.completed | session.failed | error
+  | session.completed | session.failed | session.fallback | error
 ```
 
 Every event is persisted with its original `raw` payload intact for debugging and future compatibility.
@@ -292,10 +292,46 @@ Codedeck is consumed by agents as a subprocess, so failures are machine-readable
 
 - `blame` separates a harness crash (`harness` → retry the session) from failed
   work (`task` → fix the code) from a setup problem (`infra`).
+- Account usage limits emit `failure.code = "USAGE_LIMIT"` with `blame: "infra"`,
+  `retryable: true`, and an optional ISO 8601 `resetsAt` when the harness reports a
+  reset countdown. Usage-limit detection currently covers `codex`, `antigravity`,
+  and `opencode` only; `claude`, `grok`, and `omp` have no captured samples yet.
 - The same object is hydrated on the session row: `codedeck show <id> --json`
   → `session.failure`.
 - A harness death without a terminal frame is reported as `session.failed`
   (blame `harness`, retryable) — never as a silent `completed`.
+
+### Role tiers and cooldowns
+
+Each role binding accepts an ordered `fallbacks` list (`{ harness, model, effort? }`),
+capped at 3 tiers per role (the primary binding plus up to 2 fallbacks; extra entries
+are ignored in file order and reported by `codedeck doctor`). When a `run --role`
+worker fails with `USAGE_LIMIT`, the daemon keeps the same session ID, working
+directory, role, and name, records a `session.fallback` event (`from`, `to`,
+`reason: "USAGE_LIMIT" | "COOLDOWN"`, `tier`), rotates the previous tier's logs, and
+continues on the next tier.
+
+A harness that hits `USAGE_LIMIT` enters a persistent cooldown until `resetsAt`, or
+for `tiers.cooldownMinutes` (default `60`) when no reset time is reported. New role
+runs skip harnesses on cooldown and emit `session.fallback` with `reason: "COOLDOWN"`.
+
+```json
+{
+  "agents": {
+    "general": {
+      "harness": "claude",
+      "model": "claude-sonnet-4-6",
+      "fallbacks": [
+        { "harness": "codex", "model": "gpt-5", "effort": "high" },
+        { "harness": "opencode", "model": "deepseek/deepseek-r1" }
+      ]
+    }
+  },
+  "tiers": {
+    "cooldownMinutes": 60
+  }
+}
+```
 
 ### Exit codes (`codedeck run` and `codedeck wait`)
 
@@ -304,7 +340,7 @@ Codedeck is consumed by agents as a subprocess, so failures are machine-readable
 | 0 | session completed or stopped |
 | 1 | task failed — the agent's work failed; retrying unchanged won't help |
 | 2 | harness crashed (EPIPE, signal, unhandled rejection) — retryable |
-| 3 | infra — daemon, worktree, spawn, or usage errors; `interrupted` sessions after power loss |
+| 3 | infra — `USAGE_LIMIT` (when no fallback remains), daemon, worktree, spawn, or usage errors; `interrupted` sessions after power loss |
 
 `run` blocks and follows events by default. `run --bg` starts the session,
 prints its session object or ID, and exits without waiting. `--detach` remains
