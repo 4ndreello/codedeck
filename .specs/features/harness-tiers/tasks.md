@@ -489,7 +489,7 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] `logGeneration?: number` declarado em `StartOptions` e `ReattachRequest`
+- [x] `logGeneration?: number` declarado em `StartOptions` e `ReattachRequest`
 - [ ] Gate passa: `npx tsc --noEmit -p . && npm run build`
 
 **Tests**: none

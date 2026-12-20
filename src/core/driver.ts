@@ -66,6 +66,9 @@ export interface StartOptions {
   branch?: string;
   resumeSessionId?: string;
   fork?: boolean;
+  // Incremented on each USAGE_LIMIT fallback so rotated logs do not collide
+  // with prior tier source keys in the event store.
+  logGeneration?: number;
 }
 
 export interface DriverSession {
@@ -127,6 +130,7 @@ export interface ReattachRequest {
   // Persisted byte offsets into the session's log files (drivers/tailer.ts).
   logOffset?: number;
   stderrOffset?: number;
+  logGeneration?: number;
 }
 
 export interface DriverRegistry {
