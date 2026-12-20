@@ -99,8 +99,9 @@ export interface RemoteProjectResolverOptions {
 /**
  * Resolves directories to their remote project, each distinct directory at
  * most once per TTL: answers, null ones included, are cached, and concurrent
- * callers share one lookup in flight. A directory that no longer exists
- * resolves to null without spawning git.
+ * callers share one lookup in flight. At most `concurrency` lookups run at
+ * once across every caller. A directory that no longer exists resolves to
+ * null without spawning git.
  */
 export class RemoteProjectResolver {
   private readonly lookup: (dir: string) => Promise<string | null>;
@@ -109,6 +110,8 @@ export class RemoteProjectResolver {
   private readonly now: () => number;
   private readonly cache = new Map<string, { value: string | null; expiresAt: number }>();
   private readonly inFlight = new Map<string, Promise<string | null>>();
+  private active = 0;
+  private readonly waiting: Array<() => void> = [];
 
   constructor(options: RemoteProjectResolverOptions = {}) {
     this.lookup = options.lookup ?? ((dir) => readRemoteProject(dir));
@@ -118,36 +121,26 @@ export class RemoteProjectResolver {
   }
 
   async resolveAll(dirs: Iterable<string>): Promise<Map<string, string | null>> {
-    const result = new Map<string, string | null>();
-    const pending: string[] = [];
-    const now = this.now();
-    for (const dir of new Set(dirs)) {
-      const cached = this.cache.get(dir);
-      if (cached && cached.expiresAt > now) result.set(dir, cached.value);
-      else pending.push(dir);
-    }
-
-    let next = 0;
-    const worker = async () => {
-      while (next < pending.length) {
-        const dir = pending[next++];
-        result.set(dir, await this.resolveOne(dir));
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(this.concurrency, pending.length) }, worker));
-    return result;
+    const unique = [...new Set(dirs)];
+    const values = await Promise.all(unique.map((dir) => this.resolveOne(dir)));
+    return new Map(unique.map((dir, index) => [dir, values[index]]));
   }
 
   private resolveOne(dir: string): Promise<string | null> {
+    const cached = this.cache.get(dir);
+    if (cached && cached.expiresAt > this.now()) return Promise.resolve(cached.value);
     const running = this.inFlight.get(dir);
     if (running) return running;
     const promise = (async () => {
       let value: string | null = null;
       if (fs.existsSync(dir)) {
+        await this.acquire();
         try {
           value = await this.lookup(dir);
         } catch {
           value = null;
+        } finally {
+          this.release();
         }
       }
       this.cache.set(dir, { value, expiresAt: this.now() + this.ttlMs });
@@ -155,5 +148,20 @@ export class RemoteProjectResolver {
     })().finally(() => this.inFlight.delete(dir));
     this.inFlight.set(dir, promise);
     return promise;
+  }
+
+  private async acquire(): Promise<void> {
+    if (this.active < this.concurrency) {
+      this.active += 1;
+      return;
+    }
+    // release() hands its slot straight to the next waiter, so active stays put.
+    await new Promise<void>((resolve) => this.waiting.push(resolve));
+  }
+
+  private release(): void {
+    const next = this.waiting.shift();
+    if (next) next();
+    else this.active -= 1;
   }
 }

@@ -256,6 +256,60 @@ describe("RemoteProjectResolver", () => {
     expect(lookup).toHaveBeenCalledOnce();
   });
 
+  it("looks each path up once and caps lookups across overlapping calls", async () => {
+    const dirs = Array.from({ length: 12 }, (_, index) => {
+      const dir = path.join(tmp, `d${index}`);
+      fs.mkdirSync(dir);
+      return dir;
+    });
+    let active = 0;
+    let maxActive = 0;
+    const lookup = vi.fn(async (dir: string) => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      active -= 1;
+      return `acme/${path.basename(dir)}`;
+    });
+    const resolver = new RemoteProjectResolver({ lookup, concurrency: 3 });
+
+    const [forward, backward, again] = await Promise.all([
+      resolver.resolveAll(dirs),
+      resolver.resolveAll([...dirs].reverse()),
+      resolver.resolveAll(dirs.slice(4, 9)),
+    ]);
+
+    expect(lookup).toHaveBeenCalledTimes(dirs.length);
+    expect(new Set(lookup.mock.calls.map(([dir]) => dir)).size).toBe(dirs.length);
+    expect(maxActive).toBe(3);
+    for (const dir of dirs) {
+      expect(forward.get(dir)).toBe(`acme/${path.basename(dir)}`);
+      expect(backward.get(dir)).toBe(`acme/${path.basename(dir)}`);
+    }
+    expect(again.size).toBe(5);
+  });
+
+  it("answers from the cache without queueing behind running lookups", async () => {
+    const a = path.join(tmp, "a");
+    const b = path.join(tmp, "b");
+    fs.mkdirSync(a);
+    fs.mkdirSync(b);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const lookup = vi.fn(async (dir: string) => {
+      if (dir === b) await gate;
+      return dir === a ? "acme/a" : "acme/b";
+    });
+    const resolver = new RemoteProjectResolver({ lookup, concurrency: 1 });
+
+    await resolver.resolveAll([a]);
+    const slow = resolver.resolveAll([b]);
+    await expect(resolver.resolveAll([a])).resolves.toEqual(new Map([[a, "acme/a"]]));
+    release();
+    await slow;
+    expect(lookup).toHaveBeenCalledTimes(2);
+  });
+
   it("looks a path up again once its answer is older than the TTL", async () => {
     let now = 1_000;
     const lookup = vi.fn(async () => "acme/a");
