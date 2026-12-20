@@ -86,7 +86,7 @@ export function buildSetupSelection(
           if (prevFb) fbEffort = prevFb.effort;
         } else if (options.efforts.includes(fbEffortValue)) {
           fbEffort = fbEffortValue;
-        } else {
+        } else if (fbEffortValue !== "clear") {
           throw new Error(`Choose a supported effort value for ${role} fallback #${index + 1}.`);
         }
         return {
@@ -686,7 +686,7 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
           ? {
             fallbacks: (current?.fallbacks ?? []).map((entry) => ({
               binding: entry.harness && entry.model ? `${entry.harness}:${entry.model}` : "",
-              effort: entry.effort || "keep",
+              effort: normalizeFallback(entry).effort || "clear",
             })),
           }
           : {}),
@@ -994,9 +994,17 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
         ? `<span class="model-body">${chip(entry.harness)}<span class="model-text">${modelText(entry.harness, entry.model, "model-title", "model-id")}</span>${off ? '<span class="tag warn">not in catalog</span>' : ""}</span>`
         : '<span class="model-body"><span class="model-empty">Choose a fallback model</span></span>';
       const expanded = ui.pickerRole === role && ui.pickerFallbackIndex === index;
+      const bound = Boolean(entry.harness && entry.model);
+      const noEffort = bound && takesNoEffort(entry.harness, entry.model);
+      const supported = supportedEfforts(entry.harness, entry.model);
+      const selected = bound && !noEffort ? entry.effort : "";
+      const level = efforts.indexOf(selected) + 1;
+      const segments = efforts.map((effort) =>
+        `<button id="fallback-effort-${role}-${index}-${effort}" class="seg" type="button" role="radio" aria-checked="${selected === effort}" aria-label="${effort}" title="${effort}" data-act="fallback-effort" data-role="${role}" data-fallback-index="${index}" data-value="${effort}"${!bound || noEffort || (supported && !supported.includes(effort)) ? " disabled" : ""}></button>`).join("");
       return `<li id="fallback-row-${role}-${index}" class="fb-row${dupMessage ? " dup" : ""}">
         <span class="fb-index mono">${index + 2}</span>
         <button id="fallback-binding-${role}-${index}" class="model-trigger fb-trigger" type="button" aria-haspopup="listbox" aria-expanded="${expanded}" data-act="open-picker" data-role="${role}" data-fallback-index="${index}">${label}${icon("chevron-down", "chev")}</button>
+        <div id="fallback-effort-${role}-${index}" class="meter lvl-${level}" role="radiogroup" aria-label="Reasoning effort for ${role} fallback ${index + 1}"><span class="meter-segs">${segments}</span><span class="meter-label">${!bound ? "" : noEffort ? "no effort" : escapeHtml(selected || "inherit")}</span></div>
         <span class="fb-controls">
           <button type="button" class="icon-btn fb-btn" data-act="move-fallback-up" data-role="${role}" data-fallback-index="${index}" aria-label="Move fallback ${index + 1} up" title="Move up"${index === 0 ? " disabled" : ""}>${icon("chevron-down", "ico-up")}</button>
           <button type="button" class="icon-btn fb-btn" data-act="move-fallback-down" data-role="${role}" data-fallback-index="${index}" aria-label="Move fallback ${index + 1} down" title="Move down"${index === fallbacks.length - 1 ? " disabled" : ""}>${icon("chevron-down")}</button>
@@ -1403,11 +1411,10 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     const previous = current.fallbacks[index]!;
     const saved = savedDraft().agents[role]?.fallbacks?.find((entry) => entry.harness === harness && entry.model === model);
     let effort = previous.effort;
-    if (saved) {
-      effort = saved.effort;
-    } else if (takesNoEffort(harness, model)) {
+    if (takesNoEffort(harness, model)) {
       effort = "";
     } else {
+      if (saved && (previous.harness !== harness || previous.model !== model)) effort = saved.effort;
       const supported = supportedEfforts(harness, model);
       if (effort && supported && !supported.includes(effort)) {
         const wanted = efforts.indexOf(effort);
@@ -1448,6 +1455,16 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     if (!current || !efforts.includes(effort)) return;
     current.effort = effort;
     update();
+  }
+
+  function setFallbackEffort(role: Role, index: number, effort: string): void {
+    const entry = draft.agents[role]?.fallbacks?.[index];
+    if (!entry?.harness || !entry.model || !efforts.includes(effort) || takesNoEffort(entry.harness, entry.model)) return;
+    const supported = supportedEfforts(entry.harness, entry.model);
+    if (supported && !supported.includes(effort)) return;
+    entry.effort = entry.effort === effort ? "" : effort;
+    update();
+    element(`fallback-effort-${role}-${index}-${effort}`)?.focus?.();
   }
 
   function revertRole(role: Role): void {
@@ -1584,6 +1601,7 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     else if (act === "remove-fallback" && role && fallbackIndex !== undefined) removeFallback(role, fallbackIndex);
     else if (act === "move-fallback-up" && role && fallbackIndex !== undefined) moveFallback(role, fallbackIndex, -1);
     else if (act === "move-fallback-down" && role && fallbackIndex !== undefined) moveFallback(role, fallbackIndex, 1);
+    else if (act === "fallback-effort" && role && fallbackIndex !== undefined) setFallbackEffort(role, fallbackIndex, value);
     else if (act === "effort" && role) setEffort(role, value);
     else if (act === "revert" && role) revertRole(role);
     else if (act === "preset") choosePreset(value);
@@ -1852,6 +1870,7 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     removeFallback,
     moveFallback,
     selectFallbackBinding,
+    setFallbackEffort,
     setEffort,
     revertRole,
     choosePreset,
@@ -2104,8 +2123,11 @@ ${LEVEL_RULES}
 .fb-list{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none}
 .fb-row{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
 .fb-index{flex:none;width:18px;color:var(--text-faint);font-size:11px;text-align:center}
-.fb-trigger{flex:1;min-width:200px;min-height:32px;padding:4px 10px}
+.fb-trigger{flex:1 1 200px;min-width:0;min-height:32px;padding:4px 10px}
 .fb-row.dup .fb-trigger{border-color:color-mix(in srgb,var(--amber) 55%,transparent)}
+.fb-row .meter{flex:none}
+.fb-row .seg{width:16px}
+.fb-row .meter-label{min-width:0;margin-left:4px}
 .fb-controls{display:inline-flex;align-items:center;gap:4px;flex:none}
 .fb-btn{width:28px;height:28px}
 .fb-btn .ico-up{transform:rotate(180deg)}
