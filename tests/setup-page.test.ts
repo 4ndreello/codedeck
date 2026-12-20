@@ -6,7 +6,8 @@ import { ROLES, type Role } from "../src/core/roles.js";
 import { AGENT_IDS } from "../src/core/session.js";
 import type { BatchModelsResult } from "../src/core/models.js";
 import { ORCHESTRATOR_PRESETS } from "../src/config/orchestrator-mode.js";
-import type { RoleBinding } from "../src/config/config.js";
+import type { CodedeckConfig, RoleBinding } from "../src/config/config.js";
+import { buildSetupState } from "../src/web/setup-routes.js";
 import {
   buildSetupSelection,
   createSetupPageController,
@@ -752,6 +753,31 @@ describe("setup page inline behavior", () => {
 });
 
 describe("setup page fallback tier editor", () => {
+  it("renders only the valid fallbacks of a hand-edited config", async () => {
+    const state = buildSetupState({
+      status: "ok",
+      source: "canonical",
+      path: "/tmp/codedeck-config.json",
+      config: {
+        agents: {
+          reviewer: {
+            harness: "claude",
+            model: "claude-sonnet-5",
+            effort: "high",
+            fallbacks: [null, "x", { harness: "codex", model: "gpt-known" }, { harness: "codex" }],
+          },
+        },
+      } as unknown as CodedeckConfig,
+      raw: null,
+      message: null,
+    });
+    const { controller, el } = makeController({}, () => undefined, state);
+    await controller.start();
+
+    expect(el("fallbacks-reviewer").innerHTML).toContain("GPT Known");
+    expect((el("fallbacks-reviewer").innerHTML.match(/class="fb-row/g) ?? [])).toHaveLength(1);
+  });
+
   it("adds, reorders, and removes fallbacks and sends them in the displayed order", async () => {
     const { controller, el } = makeController();
     await controller.start();

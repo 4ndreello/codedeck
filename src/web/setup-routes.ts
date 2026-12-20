@@ -134,7 +134,7 @@ export function buildSetupState(read: SetupConfigRead): BuiltSetupState {
     throw new Error(read.message ?? `Config file "${read.path}" could not be read.`);
   }
   const current: CodedeckConfig = { ...DEFAULT_CONFIG, ...(read.config ?? {}) };
-  const bindings = current.agents ?? {};
+  const bindings = sanitizeSetupBindings(current.agents);
   const efforts = Object.fromEntries(ROLES.flatMap((role) => {
     const effort = bindings[role]?.effort;
     return effort === undefined ? [] : [[role, effort]];
@@ -147,6 +147,43 @@ export function buildSetupState(read: SetupConfigRead): BuiltSetupState {
     ...(current.defaultSandbox === undefined ? {} : { sandbox: current.defaultSandbox }),
     ...(current.autocompact === undefined ? {} : { autocompact: current.autocompact }),
   };
+}
+
+function setupFallbackTier(value: unknown): RoleTier | undefined {
+  if (
+    !isObject(value) ||
+    !isAgentId(value.harness) ||
+    typeof value.model !== "string" ||
+    value.model.trim() === ""
+  ) {
+    return undefined;
+  }
+  const effort = typeof value.effort === "string" && (REASONING_EFFORTS as readonly string[]).includes(value.effort)
+    ? value.effort as RoleTier["effort"]
+    : undefined;
+  return {
+    harness: value.harness,
+    model: value.model,
+    ...(effort === undefined ? {} : { effort }),
+  };
+}
+
+// The file behind this state is hand-editable JSON. Expose only fallback
+// entries that resolve to a real tier, the same rule resolveRoleTiers applies,
+// so the page never reads `harness` from a null or a string.
+function sanitizeSetupBindings(
+  agents: Partial<Record<Role, RoleBinding>> | undefined,
+): Partial<Record<Role, RoleBinding>> {
+  if (!isObject(agents)) return {};
+  return Object.fromEntries(
+    Object.entries(agents)
+      .filter(([, binding]) => isObject(binding))
+      .map(([role, binding]) => {
+        if (!Array.isArray(binding.fallbacks)) return [role, binding];
+        const fallbacks = binding.fallbacks.flatMap((entry) => setupFallbackTier(entry) ?? []);
+        return [role, { ...binding, fallbacks }];
+      }),
+  ) as Partial<Record<Role, RoleBinding>>;
 }
 
 function readAndResolve(dependencies: SetupRoutesDependencies): ReadResult {
