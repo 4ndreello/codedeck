@@ -1216,7 +1216,7 @@ export interface SetupCommandDependencies extends SetupBatchDependencies {
   launch?: typeof launchWebPage;
 }
 
-function commandTokens(opts: Record<string, unknown>, command: Command): string[] {
+export function commandTokens(opts: Record<string, unknown>, command: Command): string[] {
   const tokens: string[] = [];
   if (opts.refresh) tokens.push("--refresh");
   if (opts.tui) tokens.push("--tui");
@@ -1299,27 +1299,4 @@ export async function executeSetupAction(
   return result;
 }
 
-export function registerSetupCommand(program: Command, dependencies: SetupCommandDependencies = {}): void {
-  program
-    .command("setup")
-    .description("Choose the harness and model each agent should run on")
-    .allowUnknownOption(true)
-    .allowExcessArguments(true)
-    .option("--refresh", "ignore the cached catalog and rediscover")
-    .option("--tui", "use the frozen terminal setup wizard")
-    .option("--port <n>", "port for a new console (default: web.port from config, else 7777)")
-    .option("--no-open", "print the setup URL without opening a browser")
-    .option("--non-interactive", "run setup without the picker")
-    .option("--json", "output one machine-readable envelope")
-    .option("--dry-run", "show the proposed config without writing it")
-    .option(
-      "--bind [binding]",
-      "bind a role to a harness and model",
-      (value: string | true, previous: Array<string | true> = []) => [...previous, value],
-      [],
-    )
-    .action(async (opts: Record<string, unknown>, command: Command) => {
-      const result = await executeSetupAction(commandTokens(opts, command), dependencies);
-      process.exitCode = result.code;
-    });
-}
+export { registerSetupCommand } from "../definitions/setup.js";

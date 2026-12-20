@@ -20,8 +20,10 @@ import {
   spinnerTips,
   SPINNER_VERBS,
 } from "../runtime.js";
+import { DEFAULT_MODEL } from "./claude-defaults.js";
 
-export const DEFAULT_MODEL = "claude-opus-4-8";
+export { DEFAULT_MODEL };
+
 const PLUGIN_NAME = "codedeck";
 const THEME_REF = `custom:${PLUGIN_NAME}:codedeck-ultra`;
 

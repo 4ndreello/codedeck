@@ -8,9 +8,7 @@ import { exitCodeForOutcome, type FailureInfo } from "../../core/errors.js";
 import type { AgentEvent } from "../../core/events.js";
 import { isTerminalStatus, normalizeAgentId, shortSessionId, type AgentId, type Session } from "../../core/session.js";
 import { findCatalogModel, findClosestModel, loadDiskModelsCache, modelNames, resolveModelEffort } from "../../core/models.js";
-import { withOpencodeVariant } from "../../drivers/opencode/driver.js";
 import { parseRole, resolvePluginDir, resolveRolePrompt, ROLES } from "../../core/roles.js";
-import { slugify } from "../../git/worktree.js";
 import { getCliInvocation, getCliName } from "../cli-name.js";
 
 export function runIdFromEnvironment(env: NodeJS.ProcessEnv = process.env): string | null {
@@ -79,6 +77,7 @@ Resume with: ${getCliName()} send <id> "continue"
         console.error(`[CARD_NOT_FOUND] ${e instanceof Error ? e.message : String(e)}`);
         process.exit(3); // usage error — infra class
       }
+      const { slugify } = await import("../../git/worktree.js");
       const sessionName = opts.name ?? slugify(prompt);
       const cfg: CodedeckConfig = loadConfig();
       // A bound role owns both halves. The worker dispatches the role and the
@@ -159,7 +158,9 @@ Resume with: ${getCliName()} send <id> "continue"
       }
       // Opencode takes effort as the model variant; a model that already names
       // one keeps it, and the effort is dropped rather than stored as a lie.
-      if (agent === "opencode" && effort !== undefined && model && withOpencodeVariant(model, effort).dropped) {
+      // Loaded only for opencode: a static import put the driver on every CLI start.
+      const opencode = agent === "opencode" ? await import("../../drivers/opencode/driver.js") : undefined;
+      if (opencode && effort !== undefined && model && opencode.withOpencodeVariant(model, effort).dropped) {
         console.error(`Warning: model "${model}" already names a variant; ignoring effort "${effort}".`);
         effort = undefined;
       }

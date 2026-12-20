@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { Command } from "commander";
+import { enableCompileCache } from "node:module";
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -19,12 +20,27 @@ import { registerDiffCommand } from "./commands/diff.js";
 import { registerDoctorCommand } from "./commands/doctor.js";
 import { registerServiceCommand } from "./commands/service.js";
 import { registerModelsCommand } from "./commands/models.js";
-import { registerOpenCommand } from "./commands/open.js";
-import { registerSetupCommand } from "./commands/setup.js";
+import { registerOpenCommand } from "./definitions/open.js";
+import { registerSetupCommand } from "./definitions/setup.js";
 import { registerUsageCommand } from "./commands/usage.js";
-import { registerReviewCommand } from "./commands/review.js";
-import { registerUiCommand } from "./commands/ui.js";
+import { registerReviewCommand } from "./definitions/review.js";
+import { registerUiCommand } from "./definitions/ui.js";
 import { getCliInvocation, getCliName } from "./cli-name.js";
+import { getPaths } from "../config/paths.js";
+
+// Commands load their heavy modules on demand (src/cli/definitions/), and the
+// compile cache keeps those loads cheap on the next run. The static imports
+// above are compiled before this runs, so only on-demand loads benefit. The
+// cache lives under CodeDeck's own dir rather than Node's default in the
+// shared temp directory, where another local user could plant entries that
+// this CLI would then load.
+if (isCliEntryPoint()) {
+  try {
+    enableCompileCache?.(path.join(getPaths().cacheDir, "compile"));
+  } catch {
+    // A cache that cannot be enabled only costs speed.
+  }
+}
 
 function getVersion(): string {
   try {
