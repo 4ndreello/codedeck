@@ -249,7 +249,7 @@ CodeDeck records sessions, but nothing above a session. The unit a human cares a
 | BOARD-07 | P1: Cards per project | Design | Implementing |
 | BOARD-08 | P1: Cards per project | Design | Implementing |
 | BOARD-09 | P1: Cards per project | Design | Implementing |
-| BOARD-10 | P1: Cards per project | Design | In Tasks |
+| BOARD-10 | P1: Cards per project | Design | Implementing |
 | BOARD-43 | P1: Cards per project | Design | Implementing |
 | BOARD-44 | P1: Cards per project | Design | Implementing |
 | BOARD-52 | P1: Cards per project | Design | Implementing |

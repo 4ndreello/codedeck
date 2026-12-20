@@ -2,6 +2,8 @@ import type { AgentId, Session } from "../core/session.js";
 import type { CodexSandbox, ReasoningEffort } from "../core/driver.js";
 import type { AgentEvent } from "../core/events.js";
 import type { Claim } from "../store/claims.js";
+import type { CardColumn } from "../core/board.js";
+import type { Card, CardEvent } from "../store/board.js";
 
 export type RequestMethod =
   | "session.create"
@@ -20,6 +22,16 @@ export type RequestMethod =
   | "claims.add"
   | "claims.query"
   | "claims.release"
+  | "board.add"
+  | "board.list"
+  | "board.projects"
+  | "board.get"
+  | "board.edit"
+  | "board.move"
+  | "board.spec"
+  | "board.note"
+  | "board.archive"
+  | "board.log"
   | "daemon.stop"
   | "doctor"
   | "models.list"
@@ -44,6 +56,8 @@ export interface RunOptions {
   worktree?: boolean;
   noWorktree?: boolean;
   detach?: boolean;
+  // Board card this session works on; inherited from the parent when absent.
+  cardId?: number;
 }
 
 export interface CreateSessionRequest {
@@ -284,4 +298,133 @@ export interface ClaimQueryResult {
 
 export interface ClaimReleaseResult {
   claim: Claim;
+}
+
+// ---- Board ----------------------------------------------------------------
+
+export interface BoardCardView extends Card {
+  column: CardColumn;
+  attention: boolean;
+  sessions: Array<{
+    id: string;
+    role: string | null;
+    agent: string;
+    status: string;
+    createdAt: string;
+  }>;
+}
+
+export interface BoardCardRevision {
+  cardId: number;
+  revision: number;
+  body: string;
+  author: string;
+  createdAt: string;
+}
+
+export interface AddCardRequest {
+  method: "board.add";
+  params: { project: string; title: string; ref?: string | null; spec?: string; author: string };
+}
+
+export interface ListCardsRequest {
+  method: "board.list";
+  params: { project: string; archived?: boolean };
+}
+
+export interface ListProjectsRequest {
+  method: "board.projects";
+  params?: Record<string, never>;
+}
+
+export interface GetCardRequest {
+  method: "board.get";
+  params: { cardId: number; revision?: number; revisions?: boolean; log?: boolean };
+}
+
+export interface EditCardRequest {
+  method: "board.edit";
+  params: { cardId: number; title?: string; ref?: string | null; author: string };
+}
+
+export interface MoveCardRequest {
+  method: "board.move";
+  params: { cardId: number; stage: string; author: string };
+}
+
+export interface WriteCardSpecRequest {
+  method: "board.spec";
+  params: { cardId: number; body: string; author: string };
+}
+
+export interface NoteCardRequest {
+  method: "board.note";
+  params: { cardId: number; text: string; author: string };
+}
+
+export interface ArchiveCardRequest {
+  method: "board.archive";
+  params: { cardId: number; archived: boolean; author: string };
+}
+
+export interface CardLogRequest {
+  method: "board.log";
+  params: { cardId: number };
+}
+
+export type BoardRequest =
+  | AddCardRequest
+  | ListCardsRequest
+  | ListProjectsRequest
+  | GetCardRequest
+  | EditCardRequest
+  | MoveCardRequest
+  | WriteCardSpecRequest
+  | NoteCardRequest
+  | ArchiveCardRequest
+  | CardLogRequest;
+
+export interface AddCardResult {
+  card: BoardCardView;
+}
+
+export interface ListCardsResult {
+  cards: BoardCardView[];
+}
+
+export interface ListProjectsResult {
+  projects: Array<{ project: string; cards: number; updatedAt: string }>;
+}
+
+export interface GetCardResult {
+  card: BoardCardView;
+  spec: string | null;
+  revisions?: Array<Omit<BoardCardRevision, "body">>;
+  log?: CardEvent[];
+}
+
+export interface EditCardResult {
+  card: BoardCardView;
+}
+
+export interface MoveCardResult {
+  card: BoardCardView;
+}
+
+export interface WriteCardSpecResult {
+  card: BoardCardView;
+  revision: number;
+  changed: boolean;
+}
+
+export interface NoteCardResult {
+  event: CardEvent;
+}
+
+export interface ArchiveCardResult {
+  card: BoardCardView;
+}
+
+export interface CardLogResult {
+  log: CardEvent[];
 }

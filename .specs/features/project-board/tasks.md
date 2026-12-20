@@ -217,9 +217,9 @@ T23 → T24 → T25 → T26
 
 **Done when**:
 
-- [ ] The ten methods of the design's protocol table are in `RequestMethod` with typed params and results
-- [ ] `npm run build` compiles
-- [ ] Gate check passes: `npm run build`
+- [x] The ten methods of the design's protocol table are in `RequestMethod` with typed params and results
+- [x] `npm run build` compiles
+- [x] Gate check passes: `npm run build`
 
 **Tests**: none
 **Gate**: build
