@@ -96,6 +96,8 @@ describe("resolveProjectArg", () => {
     const missing = path.join(root, "gone", "checkout");
 
     expect(await resolveProjectArg(missing, "read")).toBe(path.resolve(missing));
+    const relative = path.relative(process.cwd(), missing);
+    expect(await resolveProjectArg(relative, "read")).toBe(path.resolve(relative));
   });
 
   it("rejects a missing path for writes with INVALID_PROJECT", async () => {
