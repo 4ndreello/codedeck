@@ -1,3 +1,4 @@
+import { mockFollowProcess, followSession, followCompletedEvent, type SignalListener } from "./helpers/follow-process.js";
 import { Command } from "commander";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,22 +37,11 @@ let handlers: {
 };
 let unsubscribed: boolean;
 let configDir: string;
-let signalListeners: Array<{ event: string; listener: (...args: unknown[]) => void }>;
+let signalListeners: SignalListener[];
 const originalConfigDir = process.env.CODEDECK_CONFIG_DIR;
 
 function sessionRow(overrides: Partial<Session> = {}): Session {
-  const now = new Date();
-  return {
-    id: SESSION_ID,
-    agent: "claude",
-    model: "claude-opus-4",
-    role: "general",
-    status: "working",
-    cwd: "/tmp",
-    createdAt: now,
-    updatedAt: now,
-    ...overrides,
-  };
+  return followSession(SESSION_ID, "claude", { model: "claude-opus-4", role: "general", ...overrides });
 }
 
 function usageLimitEvent(): AgentEvent {
@@ -77,12 +67,7 @@ function fallbackEvent(): AgentEvent {
 }
 
 function completedEvent(): AgentEvent {
-  return {
-    type: "session.completed",
-    sessionId: SESSION_ID,
-    timestamp: new Date().toISOString(),
-    reason: "completed",
-  } as AgentEvent;
+  return followCompletedEvent(SESSION_ID);
 }
 
 function failedEvent(): AgentEvent {
@@ -131,16 +116,7 @@ beforeEach(() => {
     }),
     "utf-8",
   );
-  vi.spyOn(console, "log").mockImplementation(() => {});
-  vi.spyOn(console, "error").mockImplementation(() => {});
-  vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
-    exits.push(code ?? 0);
-  }) as never);
-  const originalOn = process.on.bind(process);
-  vi.spyOn(process, "on").mockImplementation(((event: string, listener: (...args: unknown[]) => void) => {
-    signalListeners.push({ event, listener });
-    return originalOn(event, listener as (...args: any[]) => void);
-  }) as typeof process.on);
+  mockFollowProcess(exits, signalListeners);
 
   request.mockReset();
   subscribe.mockReset();
