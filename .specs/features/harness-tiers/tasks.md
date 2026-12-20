@@ -791,9 +791,9 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] Com `skippedTiers` não vazio, `codedeck run` escreve em `stderr` o harness pulado e o `until` (sem poluir `stdout` em `--json`)
-- [ ] Caso adicionado em `tests/run-role.test.ts`
-- [ ] Gate passa: `npx vitest run tests/run-role.test.ts && npx tsc --noEmit -p .`
+- [x] Com `skippedTiers` não vazio, `codedeck run` escreve em `stderr` o harness pulado e o `until` (sem poluir `stdout` em `--json`)
+- [x] Caso adicionado em `tests/run-role.test.ts`
+- [x] Gate passa: `npx vitest run tests/run-role.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: unit
 **Gate**: full

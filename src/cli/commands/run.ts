@@ -223,6 +223,14 @@ Resume with: ${getCliName()} send <id> "continue"
         process.exit(3); // infra: daemon rejected session creation
       }
 
+      if (Array.isArray(result.skippedTiers)) {
+        for (const skipped of result.skippedTiers) {
+          console.error(
+            `Skipped ${skipped.harness}${skipped.model ? ` / ${skipped.model}` : ""} (cooldown until ${skipped.until}).`,
+          );
+        }
+      }
+
       const session = result.session;
       const displayId = shortSessionId(session.id);
       if (opts.json) {
