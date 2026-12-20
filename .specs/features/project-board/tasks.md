@@ -158,11 +158,11 @@ T23 → T24 → T25 → T26
 
 **Done when**:
 
-- [ ] A new database has the three tables and the `card_id` column
-- [ ] A database file created without the board gains them on open, with its session rows unchanged
-- [ ] `UPDATE` and `DELETE` on `card_events` and `card_revisions`, and `DELETE` on `cards`, abort with the append-only message
-- [ ] Tests live in `tests/board-schema.test.ts` and assert the outcomes the spec states for the requirements above
-- [ ] Gate check passes: `npx vitest run tests/board-schema.test.ts`
+- [x] A new database has the three tables and the `card_id` column
+- [x] A database file created without the board gains them on open, with its session rows unchanged
+- [x] `UPDATE` and `DELETE` on `card_events` and `card_revisions`, and `DELETE` on `cards`, abort with the append-only message
+- [x] Tests live in `tests/board-schema.test.ts` and assert the outcomes the spec states for the requirements above
+- [x] Gate check passes: `npx vitest run tests/board-schema.test.ts`
 
 **Tests**: unit
 **Gate**: quick
