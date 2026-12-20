@@ -93,6 +93,8 @@ const REVIEW_CSS = `
     border: 1px solid color-mix(in srgb, var(--text) 15%, transparent); border-radius: 10px; padding: 8px 16px; font-size: 12.5px;
     display: none; z-index: 50; }
   @media (max-width: 800px) { #files { display: none; } }
+  /* On a phone the console bar holds the top 57px; the header sticks under it. */
+  @media (max-width: 767px) { .review-head { top: 57px; } }
 `;
 
 const REVIEW_BODY = `<header class="review-head">

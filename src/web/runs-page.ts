@@ -1,6 +1,7 @@
 import { CONSOLE_CLIENT_JS } from "./console-client.js";
 import { RETRY_MESSAGE } from "./now-page.js";
 import { renderHarnessSprite } from "./setup-icons.js";
+import { SESSIONS_PAGE, SESSIONS_PAGE_MAX } from "./sessions-routes.js";
 import { renderShell, skeletonDetail, skeletonList } from "./shell.js";
 
 export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
@@ -10,7 +11,7 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
   var subEl = document.getElementById("runs-sub");
   var query = new URLSearchParams(location.search);
   var state = {
-    data: null, all: false, run: query.get("run"), session: query.get("session"), missing: false,
+    data: null, all: false, limit: 0, run: query.get("run"), session: query.get("session"), missing: false,
     events: null, busy: {}, notes: {}, drafts: {}, failed: false, shown: "", entered: "", enteredAt: 0, enterFrom: 0, workerAt: 0
   };
 
@@ -78,7 +79,7 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     var kind = runKind(run);
     return h("button", {
       class: "row", type: "button", "aria-selected": state.run === run.runId ? "true" : "false", "data-run": run.runId, "data-kind": kind.label,
-      on: { click: function () { choose(run.runId, null); } }
+      on: { click: function () { choose(run.runId, null); revealDetail(detailEl.parentNode || detailEl); } }
     }, [
       tile(kind.icon, kind.color),
       h("span", { class: "text" }, [
@@ -109,11 +110,21 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
       state.all = true;
       load();
     } } }, [h("span", { text: "Show older" })])]));
+    // Older runs come a page of sessions at a time; the next page adds to the list.
+    // The route reads at most ${SESSIONS_PAGE_MAX} sessions; past that, say where the list stops.
+    // A folded Older group hides its paging too.
+    else if (data.more && !isFolded("runs:older") && (data.limit || 0) >= ${SESSIONS_PAGE_MAX}) children.push(h("p", { class: "empty", "data-cap": "1", text: "Showing the newest " + ${SESSIONS_PAGE_MAX} + " sessions." }));
+    else if (data.more && !isFolded("runs:older")) children.push(h("div", { class: "actions empty" }, [h("button", { class: "btn", type: "button", "data-more": "1", disabled: state.loadingMore, on: { click: function () {
+      state.limit = (data.limit || ${SESSIONS_PAGE}) + ${SESSIONS_PAGE};
+      state.loadingMore = true;
+      render();
+      load().then(function () { state.loadingMore = false; render(); });
+    } } }, [h("span", { text: state.loadingMore ? "Loading" : "Show more" })])]));
     // Rows are replaced only when what they show changed, so a poll does not
     // take the keyboard focus or the hover off the row under the user.
     var listed = JSON.stringify([data.runs.map(function (run) {
       return [run.runId, run.active, run.total, run.updatedAt, runTitle(run), runKind(run).label];
-    }), state.all, state.run, String(data.generatedAt).slice(0, 16), isFolded("runs:running"), isFolded("runs:today"), isFolded("runs:older")]);
+    }), state.all, !!data.more, !!state.loadingMore, state.run, String(data.generatedAt).slice(0, 16), isFolded("runs:running"), isFolded("runs:today"), isFolded("runs:older")]);
     if (listed !== state.listed) {
       var first = !state.listed;
       state.listed = listed;
@@ -323,7 +334,8 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
   }
 
   function load() {
-    return getJson("/api/sessions" + (state.all ? "?all=1" : "")).then(function (data) {
+    var query = state.all ? "?all=1" + (state.limit ? "&limit=" + state.limit : "") : "";
+    return getJson("/api/sessions" + query).then(function (data) {
       state.data = data;
       state.failed = false;
       select();

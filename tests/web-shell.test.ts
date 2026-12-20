@@ -148,6 +148,12 @@ describe("renderShell", () => {
 
   it("stacks the columns below 768 px", () => {
     expect(SHELL_CSS).toMatch(/@media \(max-width: 767px\) \{\s*\.shell, \.shell\.no-list \{ grid-template-columns: minmax\(0, 1fr\);/);
+    // On a phone the sidebar is one sticky bar with the destinations in a row.
+    const phone = SHELL_CSS.slice(SHELL_CSS.indexOf("@media (max-width: 767px)"));
+    expect(phone).toContain(".sidebar { position: sticky; top: 0;");
+    expect(phone).toContain(".sidebar nav { flex: 1; flex-direction: row;");
+    expect(phone).toContain(".sidebar .brand span, .sidebar .new-run, .sidebar .sidebar-foot { display: none; }");
+    expect(SHELL_SCRIPT).toContain(`current.scrollIntoView({ block: "nearest", inline: "center" })`);
   });
 
   it("references no other origin", () => {

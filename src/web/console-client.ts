@@ -269,4 +269,12 @@ var KINDS = {
   running: { label: "Running", icon: "spin", color: "blue" },
   done: { label: "Done", icon: "check", color: "grey" }
 };
+// On a phone the detail sits under the list, so picking a row brings it into
+// view. On a wide screen both columns show and nothing moves.
+function revealDetail(element) {
+  if (!element || !element.scrollIntoView || !window.matchMedia) return;
+  if (!window.matchMedia("(max-width: 767px)").matches) return;
+  var still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  element.scrollIntoView({ block: "start", behavior: still ? "auto" : "smooth" });
+}
 `;
