@@ -217,6 +217,19 @@ describe("BoardStore spec revisions", () => {
     });
   });
 
+  it("creates revision 1 and logs it for an empty initial spec", () => {
+    withStore((store) => {
+      const card = store.add({ project: "/repo", title: "Login flow", spec: "", author: "human" });
+
+      expect(card.revision).toBe(1);
+      expect(store.revision(card.id)?.body).toBe("");
+      expect(store.log(card.id).map(({ type, data }) => ({ type, data }))).toEqual([
+        { type: "created", data: {} },
+        { type: "spec_revised", data: { revision: 1 } },
+      ]);
+    });
+  });
+
   it("rolls back the card and its events if the initial revision insert fails", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "board-store-spec-"));
     const db = new Database(path.join(dir, "test.db"));
