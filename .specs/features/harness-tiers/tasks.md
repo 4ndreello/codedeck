@@ -846,10 +846,10 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] Sessão com `fallbacks` mostra cada par `from -> to` e o motivo na saída humana e no `--json`
-- [ ] Sessão sem `fallbacks` mantém a saída inalterada
-- [ ] Novo arquivo `tests/show-tiers.test.ts` cobre ambos os casos
-- [ ] Gate passa: `npx vitest run tests/show-tiers.test.ts && npx tsc --noEmit -p .`
+- [x] Sessão com `fallbacks` mostra cada par `from -> to` e o motivo na saída humana e no `--json`
+- [x] Sessão sem `fallbacks` mantém a saída inalterada
+- [x] Novo arquivo `tests/show-tiers.test.ts` cobre ambos os casos
+- [x] Gate passa: `npx vitest run tests/show-tiers.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: unit
 **Gate**: full
