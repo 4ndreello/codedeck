@@ -155,11 +155,11 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] Fixture `tests/fixtures/antigravity/usage-limit.jsonl` contém a amostra real `"Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h57m10s."`
-- [ ] `src/drivers/antigravity/parser.ts` (linhas 77, 189, 236) repassa `{ now: new Date(ts) }` para `classifyFailure`
-- [ ] Mensagem comum de assistente contendo `"Individual quota reached"` não emite `session.failed`
-- [ ] Caso de teste adicionado em `tests/antigravity-driver.test.ts` validando `USAGE_LIMIT` e `resetsAt` a partir da fixture
-- [ ] Gate passa: `npx vitest run tests/antigravity-driver.test.ts && npx tsc --noEmit -p .`
+- [x] Fixture `tests/fixtures/antigravity/usage-limit.jsonl` contém a amostra real `"Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h57m10s."`
+- [x] `src/drivers/antigravity/parser.ts` (linhas 77, 189, 236) repassa `{ now: new Date(ts) }` para `classifyFailure`
+- [x] Mensagem comum de assistente contendo `"Individual quota reached"` não emite `session.failed`
+- [x] Caso de teste adicionado em `tests/antigravity-driver.test.ts` validando `USAGE_LIMIT` e `resetsAt` a partir da fixture
+- [x] Gate passa: `npx vitest run tests/antigravity-driver.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: unit
 **Gate**: full
