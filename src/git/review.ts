@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
+import { isOutputOverflow } from "./exec.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -356,7 +357,9 @@ export async function getLocalReview(
     // Forced prefixes: user-level diff.srcPrefix/dstPrefix/noprefix config
     // must not leak into the parse (seen in the wild as c//w/ prefixes).
     patch = await sh("git", ["-c", "diff.noprefix=false", "diff", "--no-color", "--no-ext-diff", "--unified=3", "--src-prefix=a/", "--dst-prefix=b/", ref, ...fileArgs], root);
-  } catch {
+  } catch (error) {
+    // Past sh's buffer the patch is over the cap too, not empty.
+    if (isOutputOverflow(error)) return { root, ref, base, files: [], truncated: true };
     patch = "";
   }
   if (patch.length > REVIEW_PATCH_MAX_BYTES) {

@@ -1,13 +1,12 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-
-const execFileAsync = promisify(execFile);
+import { GIT_MAX_BUFFER, git, isOutputOverflow } from "./exec.js";
 
 export interface DiffResult {
   base: string | null;
   diff: string;
   stat: string;
   files: string[];
+  /** The patch outgrew GIT_MAX_BUFFER: `diff` holds what was read up to it. */
+  truncated: boolean;
 }
 
 export async function getDiff(options: {
@@ -22,19 +21,27 @@ export async function getDiff(options: {
   let base = options.baseCommit ?? null;
   if (!base) {
     try {
-      const { stdout } = await execFileAsync("git", ["merge-base", "HEAD", "HEAD"], { cwd });
-      base = stdout.trim();
-    } catch {
-      try {
-        const { stdout } = await execFileAsync("git", ["rev-parse", "HEAD"], { cwd });
-        base = stdout.trim();
-      } catch { base = null; }
-    }
+      base = (await git(["rev-parse", "HEAD"], cwd)).trim();
+    } catch { base = null; }
   }
 
   let diff = "";
   let stat = "";
   let files: string[] = [];
+  let truncated = false;
+
+  // A patch past the buffer keeps what was read up to it, and the patches
+  // after it are skipped: the diff is cut either way.
+  const readPatch = async (args: string[]): Promise<string> => {
+    if (truncated) return "";
+    try {
+      return await git(args, cwd);
+    } catch (error) {
+      if (!isOutputOverflow(error)) throw error;
+      truncated = true;
+      return error.stdout;
+    }
+  };
 
   // Try diff against baseCommit if available in original repo
   // In worktree case, diff against origin branch or HEAD of base?
@@ -43,10 +50,10 @@ export async function getDiff(options: {
     if (base) {
       // diff between base and current worktree HEAD plus unstaged
       // For worktree, base is the commit at creation time, so diff base -> HEAD + working dir
-      const { stdout } = await execFileAsync("git", ["diff", `${base}...HEAD`, "--patch"], { cwd });
-      const { stdout: wd } = await execFileAsync("git", ["diff", "--patch"], { cwd });
-      const { stdout: staged } = await execFileAsync("git", ["diff", "--cached", "--patch"], { cwd });
-      const { stdout: untracked } = await execFileAsync("git", ["ls-files", "--others", "--exclude-standard"], { cwd });
+      const stdout = await readPatch(["diff", `${base}...HEAD`, "--patch"]);
+      const wd = await readPatch(["diff", "--patch"]);
+      const staged = await readPatch(["diff", "--cached", "--patch"]);
+      const untracked = await git(["ls-files", "--others", "--exclude-standard"], cwd);
       diff = [stdout, wd, staged].filter(Boolean).join("\n");
       // also include untracked files content via git diff --no-index? simpler list
       if (untracked.trim()) {
@@ -54,12 +61,14 @@ export async function getDiff(options: {
         diff += `\n# Untracked files:\n# ${untracked.trim().split("\n").join("\n# ")}`;
       }
     } else {
-      const { stdout } = await execFileAsync("git", ["diff", "HEAD", "--patch"], { cwd });
-      diff = stdout;
+      diff = await readPatch(["diff", "HEAD", "--patch"]);
+    }
+    if (truncated) {
+      diff += `\n# Diff truncated: the patch exceeds ${GIT_MAX_BUFFER / (1024 * 1024)} MB`;
     }
   } catch (e) {
     try {
-      const { stdout } = await execFileAsync("git", ["status", "--porcelain"], { cwd });
+      const stdout = await git(["status", "--porcelain"], cwd);
       diff = stdout ? `# git status:\n${stdout}` : "";
     } catch { diff = "No diff available"; }
   }
@@ -75,7 +84,7 @@ export async function getDiff(options: {
   let untrackedFiles = "";
   if (base) {
     try {
-      const { stdout } = await execFileAsync("git", untrackedFilesArgs, { cwd });
+      const stdout = await git(untrackedFilesArgs, cwd);
       untrackedFiles = stdout;
     } catch {}
   }
@@ -83,46 +92,22 @@ export async function getDiff(options: {
 
   try {
     if (base) {
-      const { stdout } = await execFileAsync(
-        "git",
-        ["diff", "--stat", `${base}...HEAD`],
-        { cwd },
-      );
-      const { stdout: wdStat } = await execFileAsync(
-        "git",
-        ["diff", "--stat"],
-        { cwd },
-      );
-      const { stdout: stagedStat } = await execFileAsync(
-        "git",
-        ["diff", "--cached", "--stat"],
-        { cwd },
-      );
+      const stdout = await git(["diff", "--stat", `${base}...HEAD`], cwd);
+      const wdStat = await git(["diff", "--stat"], cwd);
+      const stagedStat = await git(["diff", "--cached", "--stat"], cwd);
       const untrackedStat = untrackedPaths.map((file) => `${file} | untracked`).join("\n");
       stat = [stdout, wdStat, stagedStat, untrackedStat].filter(Boolean).join("\n");
     } else {
-      const { stdout } = await execFileAsync("git", ["diff", "--stat", "HEAD"], { cwd });
+      const stdout = await git(["diff", "--stat", "HEAD"], cwd);
       stat = stdout;
     }
   } catch { stat = ""; }
 
   try {
     if (base) {
-      const { stdout } = await execFileAsync(
-        "git",
-        ["diff", "--name-only", "-z", `${base}...HEAD`],
-        { cwd },
-      );
-      const { stdout: wd } = await execFileAsync(
-        "git",
-        ["diff", "--name-only", "-z"],
-        { cwd },
-      );
-      const { stdout: staged } = await execFileAsync(
-        "git",
-        ["diff", "--cached", "--name-only", "-z"],
-        { cwd },
-      );
+      const stdout = await git(["diff", "--name-only", "-z", `${base}...HEAD`], cwd);
+      const wd = await git(["diff", "--name-only", "-z"], cwd);
+      const staged = await git(["diff", "--cached", "--name-only", "-z"], cwd);
       const all = new Set([
         ...stdout.split("\0").filter(Boolean),
         ...wd.split("\0").filter(Boolean),
@@ -131,7 +116,7 @@ export async function getDiff(options: {
       ]);
       files = [...all];
     } else {
-      const { stdout } = await execFileAsync("git", ["diff", "--name-only", "HEAD"], { cwd });
+      const stdout = await git(["diff", "--name-only", "HEAD"], cwd);
       files = stdout.split("\n").filter(Boolean);
     }
   } catch { files = []; }
@@ -139,7 +124,7 @@ export async function getDiff(options: {
   // Fallback: if diff empty, show untracked diff via git status
   if (!diff.trim() && files.length === 0) {
     try {
-      const { stdout } = await execFileAsync("git", ["status", "--short"], { cwd });
+      const stdout = await git(["status", "--short"], cwd);
       if (stdout.trim()) {
         diff = `# Working tree status:\n${stdout}`;
         stat = stdout;
@@ -147,5 +132,5 @@ export async function getDiff(options: {
     } catch {}
   }
 
-  return { base, diff, stat, files };
+  return { base, diff, stat, files, truncated };
 }
