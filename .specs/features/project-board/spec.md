@@ -56,6 +56,7 @@ CodeDeck records sessions, but nothing above a session. The unit a human cares a
 | Size limits | Title 1 to 200 characters, spec up to 262144 UTF-8 bytes, note 1 to 16384 UTF-8 bytes, ref up to 500 characters | The socket has no cap of its own, so the board sets one to bound memory and row size | n |
 | A board request over the socket with no `author`, or an `add` or `list` with no `project` | Answered with `INVALID_REQUEST`, nothing written | The CLI always sends both; another client must not be able to store an empty author | n |
 | A `dead` session and archiving | Does not block: only a live `starting`, `working`, `needs_input` or `idle` session does | A process that is gone is not running work; found as a gap by the Verifier | n |
+| A write that would change nothing, on an archived card or under the archive guard | Succeeds silently and logs nothing | Two spec rules asked for opposite outcomes; the no-op rule wins because it cannot alter the record | n |
 | Archiving a card with running work | Refused while any linked session is active | A child that inherits its parent's card can then never meet an archived card | n |
 | The web page | A new page `/board`, listed as "Board" in the console navigation. The Board tab inside Sessions keeps its meaning | Sessions answers "what is running", Board answers "what work exists" | n |
 | Spec rendering on the page | Escaped plain text in a preformatted block | No Markdown renderer ships in the console today | n |
@@ -124,7 +125,7 @@ CodeDeck records sessions, but nothing above a session. The unit a human cares a
 7. WHERE `--revision <n>` is given the system SHALL print revision `n` instead of the current one. (BOARD-21)
 8. IF `--revision` is not the number of an existing revision of that card, including zero, a negative value or a non-number, THEN the system SHALL fail with code `REVISION_NOT_FOUND`. (BOARD-45)
 9. IF the spec text is larger than 262144 UTF-8 bytes THEN the system SHALL fail with code `SPEC_TOO_LARGE` and store nothing. (BOARD-18)
-10. IF the file given to `--file` cannot be read THEN the system SHALL fail with code `SPEC_UNREADABLE` before contacting the daemon. (BOARD-20)
+10. IF the file given to `--file`, or to `--spec-file` on `board add`, cannot be read THEN the system SHALL fail with code `SPEC_UNREADABLE` before contacting the daemon. (BOARD-20)
 11. WHERE `board add` is given `--spec-file <path>` or `--spec -` the system SHALL create the card and revision 1 in one transaction and log both a `created` and a `spec_revised` entry. (BOARD-23)
 
 **Independent Test**: Write a spec from a file, overwrite it from stdin, then read `board show 1 --revision 1` and `board show 1`; both texts come back exactly as written, from a second worktree.
@@ -218,8 +219,8 @@ CodeDeck records sessions, but nothing above a session. The unit a human cares a
 
 1. WHEN `codedeck board archive <id>` runs THEN the system SHALL hide the card from `board list` and from the page, while `board show` and `board log` keep working; `--undo` SHALL restore it. (BOARD-31)
 2. WHEN `archive` runs on an archived card, or `archive --undo` on one that is not, THEN the system SHALL succeed, change nothing and add no log entry. (BOARD-54)
-3. IF `archive` runs while any linked session has a live status of `starting`, `working`, `needs_input` or `idle` (a `dead` session does not count) THEN the system SHALL fail with code `CARD_HAS_ACTIVE_SESSIONS` and change nothing. (BOARD-49)
-4. WHILE a card is archived the system SHALL reject `edit`, `move`, `spec` and `note` on it with code `CARD_ARCHIVED`. (BOARD-40)
+3. IF `archive` runs on a card that is not archived while any linked session has a live status of `starting`, `working`, `needs_input` or `idle` (a `dead` session does not count) THEN the system SHALL fail with code `CARD_HAS_ACTIVE_SESSIONS` and change nothing. (BOARD-49)
+4. WHILE a card is archived the system SHALL reject with code `CARD_ARCHIVED` every `edit`, `move`, `spec` and `note` that would change it; a `move`, `edit` or `spec` that would change nothing SHALL succeed silently, as on any card. (BOARD-40)
 5. WHERE `--ref <text>` is given to `board add` or `board edit` the system SHALL store it and show it on the card. (BOARD-41)
 6. IF a ref is longer than 500 Unicode code points THEN the system SHALL fail with code `INVALID_REF` and change nothing. (BOARD-53)
 7. WHERE `board list --archived` is given the system SHALL include archived cards, each marked as such. (BOARD-42)
