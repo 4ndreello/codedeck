@@ -27,6 +27,7 @@ import { startLinkWatcher } from "../../open/link-watcher.js";
 
 import { ROLES, parseRole, resolvePluginDir, type Role } from "../../core/roles.js";
 import { getCliName } from "../cli-name.js";
+import { DEFAULT_ROLE } from "../definitions/open.js";
 import { effectiveModel, resolveOpenModel, type OpenFlags } from "../../open/contract.js";
 import { spawnTarget } from "../../utils/command.js";
 import {
@@ -95,8 +96,6 @@ export {
   withCodedeckOnPath,
   writeStdoutSync,
 } from "../../open/runtime.js";
-
-const DEFAULT_ROLE: Role = "orchestrator";
 
 export function launchClaude(
   claudeBin: string,
@@ -578,385 +577,364 @@ function getInvocation(command: Command, roleArg: string | undefined): OpenInvoc
   return { roleInput: roleArg, passthrough: [] };
 }
 
+export { registerOpenCommand } from "../definitions/open.js";
 
+/** The body of `open`, loaded only when the command runs (see src/cli/definitions/open.ts). */
+export async function runOpenCommand(roleArg: string | undefined, opts: OpenFlags, command: Command): Promise<void> {
+  const invocation = getInvocation(command, roleArg);
+  const autocompact = parseAutocompact(opts.autocompact);
+  // Launching does not open the wizard. `codedeck setup` is where users
+  // choose models. Bindings, models and effort come from top-level setup.
+  const config = loadConfig();
+  const orchestratorMode = resolveOrchestratorMode(config);
 
+  // The print-flag check is harness-specific (-p is --profile on codex),
+  // so peek at the launcher through the requested role before deciding.
+  // An unparseable role falls back to claude semantics; the real refusal
+  // still happens below, from the same launcherFor.
+  const hintRole = invocation.roleInput !== undefined ? parseRole(invocation.roleInput) : DEFAULT_ROLE;
+  let hintLauncher: OpenHarness = "claude";
+  try {
+    if (hintRole !== undefined) hintLauncher = launcherFor(hintRole, resolveRoleBinding(hintRole, config));
+  } catch {
+    hintLauncher = "claude";
+  }
+  const interactive = !isNonInteractiveLaunch(invocation.passthrough, hintLauncher);
+  const role = await resolveRole(invocation.roleInput, interactive);
+  const cwd = currentWorkingDirectory();
+  opts.worktree = await resolveOpenWorktree(opts.worktree, {
+    interactive: interactive && isInteractiveTerminal(),
+    resume: opts.resume,
+    cwd,
+  });
+  const pluginDir = resolvePluginDir();
+  assertPluginDirectory(pluginDir);
 
+  const client = new IpcClient();
+  await client.ensureDaemonStarted();
 
+  const binding = resolveRoleBinding(role, config);
+  const launcher = launcherFor(role, binding);
 
+  const passthroughModel = effectiveModel(invocation.passthrough);
+  const { model: boundModel, fromConfig } = resolveOpenModel(
+    role,
+    { model: opts.model, passthroughModel },
+    config,
+  );
 
+  // Not the shared temp directory: `open` types the name it finds beside
+  // this file into a live session, and on Linux anyone on the box can put
+  // a file in /tmp under a name that is only a pid.
+  const sessionFile = path.join(sessionsDir(), `codedeck-session-${process.pid}`);
 
+  if (launcher === "opencode" && boundModel === undefined) {
+    throw new Error(
+      `Agent "${role}" has no model bound. Run \`${getCliName()} setup\` to bind one.`,
+    );
+  }
 
-export function registerOpenCommand(program: Command): void {
-  program
-    .command("open [role]")
-    .description(`Open a configured agent session (roles: ${ROLES.join(" | ")}, default: ${DEFAULT_ROLE}, 3-letter prefixes accepted)`)
-    .option("--model <model>", `model to use (default: ${DEFAULT_MODEL})`)
-    .option("--effort <level>", `reasoning effort (${REASONING_EFFORTS.join(" | ")}, required unless the role binds one; opencode ignores)`)
-    .option("--autocompact [value]", "native auto-compact: Claude window size is auto or 100000-1000000 tokens; OpenCode toggles its native setting")
-    .option("--no-autocompact", "disable native auto-compaction in Claude and OpenCode")
-    .option("--resume <session>", "resume an interactive session")
-    .option("--worktree", "open the session in an isolated git worktree")
-    .option("--no-worktree", "open in the current directory without asking")
-    .option("--no-bypass", "do not skip Claude Code permission prompts")
-    .option("--no-theme", "keep only the CodeDeck status line, without the theme or the renderer")
-    .option("--no-pty", "do not run the session under a pty, which also drops the automatic rename")
-    .allowUnknownOption()
-    .action(async (roleArg: string | undefined, opts: OpenFlags, command: Command) => {
-      const invocation = getInvocation(command, roleArg);
-      const autocompact = parseAutocompact(opts.autocompact);
-      // Launching does not open the wizard. `codedeck setup` is where users
-      // choose models. Bindings, models and effort come from top-level setup.
-      const config = loadConfig();
-      const orchestratorMode = resolveOrchestratorMode(config);
+  const initialModel = passthroughModel ?? boundModel ?? (launcher === "claude" ? DEFAULT_MODEL : undefined);
+  // Claude and codex always launch with an explicit level -- --effort
+  // wins, then the role binding. Opencode takes effort as the model
+  // variant and may launch without one; a model that already names a
+  // variant keeps it and the effort is dropped, so the session row never
+  // claims a level that was not applied.
+  let openEffort = launcher === "opencode"
+    ? resolveOpencodeEffort(role, opts.effort, config)
+    : resolveOpenEffort(role, opts.effort, config);
+  if (launcher === "opencode" && openEffort !== undefined && withOpencodeVariant(initialModel!, openEffort).dropped) {
+    console.error(
+      `Warning: model "${initialModel}" already names a variant; ignoring effort "${openEffort}".`,
+    );
+    openEffort = undefined;
+  }
+  const adoptRes = await client.request<SessionAdoptResult>("session.adopt", {
+    agent: launcher,
+    model: initialModel,
+    ...(openEffort !== undefined ? { effort: openEffort } : {}),
+    cwd,
+    name: role,
+    role,
+    ...(opts.resume !== undefined ? { resume: opts.resume } : {}),
+  });
+  const runId = adoptRes.session.id;
+  let linkWatcher: ReturnType<typeof startLinkWatcher> | undefined;
+  let linkWatcherFlush: Promise<void> | undefined;
+  const flushLinkWatcher = async () => {
+    if (linkWatcherFlush !== undefined) {
+      await linkWatcherFlush;
+      return;
+    }
+    if (linkWatcher === undefined) return;
 
-      // The print-flag check is harness-specific (-p is --profile on codex),
-      // so peek at the launcher through the requested role before deciding.
-      // An unparseable role falls back to claude semantics; the real refusal
-      // still happens below, from the same launcherFor.
-      const hintRole = invocation.roleInput !== undefined ? parseRole(invocation.roleInput) : DEFAULT_ROLE;
-      let hintLauncher: OpenHarness = "claude";
+    const watcher = linkWatcher;
+    linkWatcherFlush = (async () => {
       try {
-        if (hintRole !== undefined) hintLauncher = launcherFor(hintRole, resolveRoleBinding(hintRole, config));
-      } catch {
-        hintLauncher = "claude";
-      }
-      const interactive = !isNonInteractiveLaunch(invocation.passthrough, hintLauncher);
-      const role = await resolveRole(invocation.roleInput, interactive);
-      const cwd = currentWorkingDirectory();
-      opts.worktree = await resolveOpenWorktree(opts.worktree, {
-        interactive: interactive && isInteractiveTerminal(),
-        resume: opts.resume,
-        cwd,
-      });
-      const pluginDir = resolvePluginDir();
-      assertPluginDirectory(pluginDir);
+        await watcher.flush();
+      } catch {}
+      try {
+        watcher.stop();
+      } catch {}
+      linkWatcher = undefined;
+    })();
+    await linkWatcherFlush;
+  };
 
-      const client = new IpcClient();
-      await client.ensureDaemonStarted();
+  let patchPromise: Promise<unknown> | undefined;
+  try {
+    if (launcher === "opencode") {
+      const { openCwd, wtInfo } = await prepareOpenWorktree(cwd, opts.worktree, runId, role);
+      const model = passthroughModel ?? boundModel!;
+      await preflightOpencode(model, fromConfig);
+      const opencodeBin = await resolveOpencodeBinary();
+      const effort = openEffort ?? "default";
 
-      const binding = resolveRoleBinding(role, config);
-      const launcher = launcherFor(role, binding);
-
-      const passthroughModel = effectiveModel(invocation.passthrough);
-      const { model: boundModel, fromConfig } = resolveOpenModel(
-        role,
-        { model: opts.model, passthroughModel },
-        config,
-      );
-
-      // Not the shared temp directory: `open` types the name it finds beside
-      // this file into a live session, and on Linux anyone on the box can put
-      // a file in /tmp under a name that is only a pid.
-      const sessionFile = path.join(sessionsDir(), `codedeck-session-${process.pid}`);
-
-      if (launcher === "opencode" && boundModel === undefined) {
-        throw new Error(
-          `Agent "${role}" has no model bound. Run \`${getCliName()} setup\` to bind one.`,
-        );
+      // --no-theme asks for no CodeDeck styling, and an animation is styling.
+      if (opts.theme === false) {
+        process.stdout.write(renderBanner(role, model, effort));
+      } else {
+        await playBoot(role, model, effort);
       }
 
-      const initialModel = passthroughModel ?? boundModel ?? (launcher === "claude" ? DEFAULT_MODEL : undefined);
-      // Claude and codex always launch with an explicit level -- --effort
-      // wins, then the role binding. Opencode takes effort as the model
-      // variant and may launch without one; a model that already names a
-      // variant keeps it and the effort is dropped, so the session row never
-      // claims a level that was not applied.
-      let openEffort = launcher === "opencode"
-        ? resolveOpencodeEffort(role, opts.effort, config)
-        : resolveOpenEffort(role, opts.effort, config);
-      if (launcher === "opencode" && openEffort !== undefined && withOpencodeVariant(initialModel!, openEffort).dropped) {
-        console.error(
-          `Warning: model "${initialModel}" already names a variant; ignoring effort "${openEffort}".`,
-        );
-        openEffort = undefined;
-      }
-      const adoptRes = await client.request<SessionAdoptResult>("session.adopt", {
-        agent: launcher,
-        model: initialModel,
-        ...(openEffort !== undefined ? { effort: openEffort } : {}),
-        cwd,
-        name: role,
-        role,
-        ...(opts.resume !== undefined ? { resume: opts.resume } : {}),
-      });
-      const runId = adoptRes.session.id;
-      let linkWatcher: ReturnType<typeof startLinkWatcher> | undefined;
-      let linkWatcherFlush: Promise<void> | undefined;
-      const flushLinkWatcher = async () => {
-        if (linkWatcherFlush !== undefined) {
-          await linkWatcherFlush;
-          return;
+      // --no-theme leaves the user's own opencode theme alone. Otherwise the
+      // managed rage theme is ensured once and selected through an ephemeral
+      // config dir, so the user's tui.json is never rewritten.
+      const tuiDir = opts.theme === false || !ensureOpencodeTheme(pluginDir)
+        ? undefined
+        : createEphemeralTuiDir();
+      // Snapshot before the spawn so the close path can tell which
+      // session this launch created or continued (probe-session-id-2026-09-07).
+      const sessionsBefore = readOpencodeSessions(opencodeBin, openCwd);
+      const closeOpencode = async () => {
+        if (tuiDir !== undefined) removeEphemeralTuiDir(tuiDir);
+        const after = readOpencodeSessions(opencodeBin, openCwd);
+        const diffedId = after === undefined || sessionsBefore === undefined
+          ? undefined
+          : diffOpencodeSession(sessionsBefore, after);
+        const id = diffedId ?? (opts.resume && SESSION_ID_PATTERN.test(opts.resume) ? opts.resume : undefined);
+        if (id !== undefined) {
+          try {
+            fs.writeFileSync(sessionFile, id);
+          } catch {}
         }
-        if (linkWatcher === undefined) return;
-
-        const watcher = linkWatcher;
-        linkWatcherFlush = (async () => {
-          try {
-            await watcher.flush();
-          } catch {}
-          try {
-            watcher.stop();
-          } catch {}
-          linkWatcher = undefined;
-        })();
-        await linkWatcherFlush;
+        if (linkWatcher !== undefined || linkWatcherFlush !== undefined) await flushLinkWatcher();
+        const nativeSessionId = finishOpenSession(role, sessionFile);
+        try {
+          if (patchPromise) await patchPromise;
+        } catch {}
+        try {
+          await client.request("session.release", {
+            id: runId,
+            nativeSessionId,
+          });
+        } catch {}
       };
 
-      let patchPromise: Promise<unknown> | undefined;
-      try {
-        if (launcher === "opencode") {
-          const { openCwd, wtInfo } = await prepareOpenWorktree(cwd, opts.worktree, runId, role);
-          const model = passthroughModel ?? boundModel!;
-          await preflightOpencode(model, fromConfig);
-          const opencodeBin = await resolveOpencodeBinary();
-          const effort = openEffort ?? "default";
-
-          // --no-theme asks for no CodeDeck styling, and an animation is styling.
-          if (opts.theme === false) {
-            process.stdout.write(renderBanner(role, model, effort));
-          } else {
-            await playBoot(role, model, effort);
-          }
-
-          // --no-theme leaves the user's own opencode theme alone. Otherwise the
-          // managed rage theme is ensured once and selected through an ephemeral
-          // config dir, so the user's tui.json is never rewritten.
-          const tuiDir = opts.theme === false || !ensureOpencodeTheme(pluginDir)
-            ? undefined
-            : createEphemeralTuiDir();
-          // Snapshot before the spawn so the close path can tell which
-          // session this launch created or continued (probe-session-id-2026-09-07).
-          const sessionsBefore = readOpencodeSessions(opencodeBin, openCwd);
-          const closeOpencode = async () => {
-            if (tuiDir !== undefined) removeEphemeralTuiDir(tuiDir);
-            const after = readOpencodeSessions(opencodeBin, openCwd);
-            const diffedId = after === undefined || sessionsBefore === undefined
-              ? undefined
-              : diffOpencodeSession(sessionsBefore, after);
-            const id = diffedId ?? (opts.resume && SESSION_ID_PATTERN.test(opts.resume) ? opts.resume : undefined);
-            if (id !== undefined) {
-              try {
-                fs.writeFileSync(sessionFile, id);
-              } catch {}
-            }
-            if (linkWatcher !== undefined || linkWatcherFlush !== undefined) await flushLinkWatcher();
-            const nativeSessionId = finishOpenSession(role, sessionFile);
-            try {
-              if (patchPromise) await patchPromise;
-            } catch {}
-            try {
-              await client.request("session.release", {
-                id: runId,
-                nativeSessionId,
-              });
-            } catch {}
-          };
-
-          await spawnHarness(
-            opencodeBin,
-            buildOpencodeArgs(role, { ...opts, model: boundModel!, effort: openEffort }, invocation.passthrough),
-            {
-              cwd: openCwd,
-              envExtra: {
-                CODEDECK_RUN_ID: runId,
-                CODEDECK_SESSION_ID: runId,
-                OPENCODE_CONFIG_CONTENT: buildInlineConfig(
-                  pluginDir,
-                  role,
-                  orchestratorMode,
-                  { config, explicit: autocompact },
-                ),
-                ...(tuiDir !== undefined ? { OPENCODE_CONFIG_DIR: tuiDir } : {}),
-              },
-              sessionFile,
-              model,
-              notFoundMessage: OPENCODE_NOT_FOUND,
-              onClose: closeOpencode,
-              onSpawn: (child) => {
-                if (child.pid) {
-                  patchPromise = client.request("session.patch", {
-                    id: runId,
-                    pid: child.pid,
-                    ...(wtInfo ? { worktree: wtInfo.path, branch: wtInfo.branch, baseCommit: wtInfo.baseCommit ?? undefined, cwd: wtInfo.path } : {}),
-                  });
-                }
-              },
-            },
-          );
-          return;
-        }
-
-        if (launcher === "codex") {
-          const { openCwd, wtInfo } = await prepareOpenWorktree(cwd, opts.worktree, runId, role);
-          // No CodeDeck-side model default: without an explicit model the
-          // flag is omitted and the codex config.toml answers, so there is
-          // nothing to preflight either.
-          const model = passthroughModel ?? boundModel;
-          if (model !== undefined) await preflightCodex(model, fromConfig);
-          const codexBin = await resolveCodexBinary();
-          // Resolved before adopt: the banner, the -c override and the session
-          // row all carry the same explicit level.
-          const effort = openEffort ?? resolveOpenEffort(role, opts.effort, config);
-          const modelLabel = model ?? "default";
-
-          // Codex has no mapped autocompact channel; an explicit flag warns
-          // instead of dying silently, mirroring --effort on opencode.
-          if (opts.autocompact !== undefined) {
-            console.error(
-              'Warning: --autocompact has no effect on codex (no mapped channel); continuing without it.',
-            );
-          }
-
-          // --no-theme asks for no CodeDeck styling, and an animation is styling.
-          if (opts.theme === false) {
-            process.stdout.write(renderBanner(role, modelLabel, effort));
-          } else {
-            await playBoot(role, modelLabel, effort);
-          }
-
-          // Snapshot before the spawn so the close path can tell which
-          // rollout this launch created. A resumed thread appends to its
-          // existing file, so resumes fall back to the --resume value.
-          const codexDir = codexSessionsDir();
-          const rolloutsBefore = readCodexRollouts(codexDir);
-          const closeCodex = async () => {
-            // The day directory is re-resolved at close: a session crossing
-            // midnight writes its rollout into the new day.
-            const afterDir = codexSessionsDir();
-            const snapshots = [
-              { dir: codexDir, files: readCodexRollouts(codexDir) ?? [] },
-              ...(afterDir !== codexDir
-                ? [{ dir: afterDir, files: readCodexRollouts(afterDir) ?? [] }]
-                : []),
-            ];
-            const diffedId = rolloutsBefore === undefined
-              ? undefined
-              : diffCodexRolloutsAcross(rolloutsBefore, snapshots, openCwd);
-            // Codex resumes by UUID or session name, so the raw value is
-            // preserved even when it fails the id pattern (which still gates
-            // the printed hint, never the stored native id).
-            const id = diffedId ?? opts.resume;
-            if (id !== undefined) {
-              try {
-                fs.writeFileSync(sessionFile, id);
-              } catch {}
-            }
-            if (linkWatcher !== undefined || linkWatcherFlush !== undefined) await flushLinkWatcher();
-            const nativeSessionId = finishOpenSession(role, sessionFile);
-            try {
-              if (patchPromise) await patchPromise;
-            } catch {}
-            try {
-              await client.request("session.release", {
-                id: runId,
-                nativeSessionId,
-              });
-            } catch {}
-          };
-          await spawnHarness(
-            codexBin,
-            buildCodexOpenArgs(role, { ...opts, model, effort }, pluginDir, invocation.passthrough, openCwd, orchestratorMode),
-            {
-              cwd: openCwd,
-              envExtra: { CODEDECK_RUN_ID: runId, CODEDECK_SESSION_ID: runId },
-              sessionFile,
-              model,
-              notFoundMessage: CODEX_NOT_FOUND,
-              onClose: closeCodex,
-              onSpawn: (child) => {
-                if (child.pid) {
-                  patchPromise = client.request("session.patch", {
-                    id: runId,
-                    pid: child.pid,
-                    ...(wtInfo ? { worktree: wtInfo.path, branch: wtInfo.branch, baseCommit: wtInfo.baseCommit ?? undefined, cwd: wtInfo.path } : {}),
-                  });
-                }
-              },
-            },
-          );
-          return;
-        }
-
-        const resolved = boundModel ?? DEFAULT_MODEL;
-        // Same level in the banner, the --effort flag and the session row.
-        const effort = openEffort ?? resolveOpenEffort(role, opts.effort, config);
-        const args = buildOpenArgs(
-          role,
-          { ...opts, model: resolved, effort, remoteControl: config.remoteControl, autocompact },
-          pluginDir,
-          invocation.passthrough,
-          cwd,
-          orchestratorMode,
-          config,
-        );
-        const model = passthroughModel ?? resolved;
-
-        await preflightModel(model, fromConfig);
-        const claudeBin = await resolveBinary();
-        await assertSupport(claudeBin, cwd);
-
-        // --no-theme asks for no CodeDeck styling, and an animation is styling.
-        if (opts.theme === false) {
-          process.stdout.write(renderBanner(role, model, effort));
-        } else {
-          await playBoot(role, model, effort);
-        }
-
-        linkWatcher = startLinkWatcher({
+      await spawnHarness(
+        opencodeBin,
+        buildOpencodeArgs(role, { ...opts, model: boundModel!, effort: openEffort }, invocation.passthrough),
+        {
+          cwd: openCwd,
+          envExtra: {
+            CODEDECK_RUN_ID: runId,
+            CODEDECK_SESSION_ID: runId,
+            OPENCODE_CONFIG_CONTENT: buildInlineConfig(
+              pluginDir,
+              role,
+              orchestratorMode,
+              { config, explicit: autocompact },
+            ),
+            ...(tuiDir !== undefined ? { OPENCODE_CONFIG_DIR: tuiDir } : {}),
+          },
           sessionFile,
-          runId,
-          link: (id, nativeId) => client.request("session.linkNative", { id, nativeId }),
-        });
-
-        const closeClaude = async () => {
-          if (!fs.existsSync(sessionFile) && opts.resume && SESSION_ID_PATTERN.test(opts.resume)) {
-            try {
-              fs.writeFileSync(sessionFile, opts.resume);
-            } catch {}
-          }
-          if (linkWatcher !== undefined || linkWatcherFlush !== undefined) await flushLinkWatcher();
-          const nativeSessionId = finishOpenSession(role, sessionFile);
-          try {
-            if (patchPromise) await patchPromise;
-          } catch {}
-          try {
-            await client.request("session.release", {
-              id: runId,
-              nativeSessionId,
-            });
-          } catch {}
-        };
-
-        await launchClaude(
-          claudeBin,
           model,
-          args,
-          cwd,
-          sessionFile,
-          closeClaude,
-          undefined,
-          undefined,
-          { CODEDECK_RUN_ID: runId, CODEDECK_SESSION_ID: runId },
-          ptyLaunchForHarness("claude", pluginDir, sessionFile, opts, config, interactive),
-          (child) => {
+          notFoundMessage: OPENCODE_NOT_FOUND,
+          onClose: closeOpencode,
+          onSpawn: (child) => {
             if (child.pid) {
               patchPromise = client.request("session.patch", {
                 id: runId,
                 pid: child.pid,
+                ...(wtInfo ? { worktree: wtInfo.path, branch: wtInfo.branch, baseCommit: wtInfo.baseCommit ?? undefined, cwd: wtInfo.path } : {}),
               });
             }
           },
+        },
+      );
+      return;
+    }
+
+    if (launcher === "codex") {
+      const { openCwd, wtInfo } = await prepareOpenWorktree(cwd, opts.worktree, runId, role);
+      // No CodeDeck-side model default: without an explicit model the
+      // flag is omitted and the codex config.toml answers, so there is
+      // nothing to preflight either.
+      const model = passthroughModel ?? boundModel;
+      if (model !== undefined) await preflightCodex(model, fromConfig);
+      const codexBin = await resolveCodexBinary();
+      // Resolved before adopt: the banner, the -c override and the session
+      // row all carry the same explicit level.
+      const effort = openEffort ?? resolveOpenEffort(role, opts.effort, config);
+      const modelLabel = model ?? "default";
+
+      // Codex has no mapped autocompact channel; an explicit flag warns
+      // instead of dying silently, mirroring --effort on opencode.
+      if (opts.autocompact !== undefined) {
+        console.error(
+          'Warning: --autocompact has no effect on codex (no mapped channel); continuing without it.',
         );
-      } catch (err: unknown) {
+      }
+
+      // --no-theme asks for no CodeDeck styling, and an animation is styling.
+      if (opts.theme === false) {
+        process.stdout.write(renderBanner(role, modelLabel, effort));
+      } else {
+        await playBoot(role, modelLabel, effort);
+      }
+
+      // Snapshot before the spawn so the close path can tell which
+      // rollout this launch created. A resumed thread appends to its
+      // existing file, so resumes fall back to the --resume value.
+      const codexDir = codexSessionsDir();
+      const rolloutsBefore = readCodexRollouts(codexDir);
+      const closeCodex = async () => {
+        // The day directory is re-resolved at close: a session crossing
+        // midnight writes its rollout into the new day.
+        const afterDir = codexSessionsDir();
+        const snapshots = [
+          { dir: codexDir, files: readCodexRollouts(codexDir) ?? [] },
+          ...(afterDir !== codexDir
+            ? [{ dir: afterDir, files: readCodexRollouts(afterDir) ?? [] }]
+            : []),
+        ];
+        const diffedId = rolloutsBefore === undefined
+          ? undefined
+          : diffCodexRolloutsAcross(rolloutsBefore, snapshots, openCwd);
+        // Codex resumes by UUID or session name, so the raw value is
+        // preserved even when it fails the id pattern (which still gates
+        // the printed hint, never the stored native id).
+        const id = diffedId ?? opts.resume;
+        if (id !== undefined) {
+          try {
+            fs.writeFileSync(sessionFile, id);
+          } catch {}
+        }
         if (linkWatcher !== undefined || linkWatcherFlush !== undefined) await flushLinkWatcher();
+        const nativeSessionId = finishOpenSession(role, sessionFile);
+        try {
+          if (patchPromise) await patchPromise;
+        } catch {}
         try {
           await client.request("session.release", {
             id: runId,
-            status: "failed",
-            error: err instanceof Error ? err.message : String(err),
+            nativeSessionId,
           });
         } catch {}
-        throw err;
-      }
+      };
+      await spawnHarness(
+        codexBin,
+        buildCodexOpenArgs(role, { ...opts, model, effort }, pluginDir, invocation.passthrough, openCwd, orchestratorMode),
+        {
+          cwd: openCwd,
+          envExtra: { CODEDECK_RUN_ID: runId, CODEDECK_SESSION_ID: runId },
+          sessionFile,
+          model,
+          notFoundMessage: CODEX_NOT_FOUND,
+          onClose: closeCodex,
+          onSpawn: (child) => {
+            if (child.pid) {
+              patchPromise = client.request("session.patch", {
+                id: runId,
+                pid: child.pid,
+                ...(wtInfo ? { worktree: wtInfo.path, branch: wtInfo.branch, baseCommit: wtInfo.baseCommit ?? undefined, cwd: wtInfo.path } : {}),
+              });
+            }
+          },
+        },
+      );
+      return;
+    }
+
+    const resolved = boundModel ?? DEFAULT_MODEL;
+    // Same level in the banner, the --effort flag and the session row.
+    const effort = openEffort ?? resolveOpenEffort(role, opts.effort, config);
+    const args = buildOpenArgs(
+      role,
+      { ...opts, model: resolved, effort, remoteControl: config.remoteControl, autocompact },
+      pluginDir,
+      invocation.passthrough,
+      cwd,
+      orchestratorMode,
+      config,
+    );
+    const model = passthroughModel ?? resolved;
+
+    await preflightModel(model, fromConfig);
+    const claudeBin = await resolveBinary();
+    await assertSupport(claudeBin, cwd);
+
+    // --no-theme asks for no CodeDeck styling, and an animation is styling.
+    if (opts.theme === false) {
+      process.stdout.write(renderBanner(role, model, effort));
+    } else {
+      await playBoot(role, model, effort);
+    }
+
+    linkWatcher = startLinkWatcher({
+      sessionFile,
+      runId,
+      link: (id, nativeId) => client.request("session.linkNative", { id, nativeId }),
     });
+
+    const closeClaude = async () => {
+      if (!fs.existsSync(sessionFile) && opts.resume && SESSION_ID_PATTERN.test(opts.resume)) {
+        try {
+          fs.writeFileSync(sessionFile, opts.resume);
+        } catch {}
+      }
+      if (linkWatcher !== undefined || linkWatcherFlush !== undefined) await flushLinkWatcher();
+      const nativeSessionId = finishOpenSession(role, sessionFile);
+      try {
+        if (patchPromise) await patchPromise;
+      } catch {}
+      try {
+        await client.request("session.release", {
+          id: runId,
+          nativeSessionId,
+        });
+      } catch {}
+    };
+
+    await launchClaude(
+      claudeBin,
+      model,
+      args,
+      cwd,
+      sessionFile,
+      closeClaude,
+      undefined,
+      undefined,
+      { CODEDECK_RUN_ID: runId, CODEDECK_SESSION_ID: runId },
+      ptyLaunchForHarness("claude", pluginDir, sessionFile, opts, config, interactive),
+      (child) => {
+        if (child.pid) {
+          patchPromise = client.request("session.patch", {
+            id: runId,
+            pid: child.pid,
+          });
+        }
+      },
+    );
+  } catch (err: unknown) {
+    if (linkWatcher !== undefined || linkWatcherFlush !== undefined) await flushLinkWatcher();
+    try {
+      await client.request("session.release", {
+        id: runId,
+        status: "failed",
+        error: err instanceof Error ? err.message : String(err),
+      });
+    } catch {}
+    throw err;
+  }
 }
