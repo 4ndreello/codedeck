@@ -769,6 +769,28 @@ describe("setup role fallbacks", () => {
     }
   });
 
+  it("persists an off-catalog fallback after explicit confirmation", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "setup-confirmed-fallback-"));
+    vi.stubEnv("CODEDECK_CONFIG_DIR", dir);
+    const file = path.join(dir, "config.json");
+    try {
+      fs.writeFileSync(file, JSON.stringify({ agents: { general: { harness: "claude", model: "sonnet" } } }));
+      const handle = await makeServer({ getBatchModels: async () => multiHarnessCatalog() });
+      const fallbacks = [{ harness: "codex", model: "gpt-missing" }];
+      const payload = { agents: { general: { harness: "claude", model: "sonnet", fallbacks } } };
+      const rejected = await post(handle, "/api/setup/apply", payload);
+      expect(rejected.status).toBe(422);
+      expect(JSON.parse(fs.readFileSync(file, "utf8")).agents.general.fallbacks).toBeUndefined();
+      const confirmed = await post(handle, "/api/setup/apply", { ...payload, offCatalogConfirmed: { general: true } });
+      expect(confirmed.status).toBe(200);
+      expect(resultOf(confirmed)).toMatchObject({ saved: true });
+      expect(JSON.parse(fs.readFileSync(file, "utf8")).agents.general.fallbacks).toEqual(fallbacks);
+    } finally {
+      vi.unstubAllEnvs();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("skips catalog validation when reordering existing fallbacks and rejects unknown new fallbacks", async () => {
     const config: CodedeckConfig = {
       agents: {
