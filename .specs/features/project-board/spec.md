@@ -241,18 +241,18 @@ CodeDeck records sessions, but nothing above a session. The unit a human cares a
 | Requirement ID | Story | Phase | Status |
 | -------------- | ----- | ----- | ------ |
 | BOARD-01 | P1: Cards per project | Design | In Tasks |
-| BOARD-02 | P1: Cards per project | Design | In Tasks |
+| BOARD-02 | P1: Cards per project | Design | Implementing |
 | BOARD-03 | P1: Cards per project | Design | Implementing |
 | BOARD-04 | P1: Cards per project | Design | In Tasks |
 | BOARD-05 | P1: Cards per project | Design | In Tasks |
 | BOARD-06 | P1: Cards per project | Design | In Tasks |
-| BOARD-07 | P1: Cards per project | Design | In Tasks |
+| BOARD-07 | P1: Cards per project | Design | Implementing |
 | BOARD-08 | P1: Cards per project | Design | Implementing |
 | BOARD-09 | P1: Cards per project | Design | In Tasks |
 | BOARD-10 | P1: Cards per project | Design | In Tasks |
 | BOARD-43 | P1: Cards per project | Design | In Tasks |
 | BOARD-44 | P1: Cards per project | Design | Implementing |
-| BOARD-52 | P1: Cards per project | Design | In Tasks |
+| BOARD-52 | P1: Cards per project | Design | Implementing |
 | BOARD-57 | P1: Cards per project | Design | In Tasks |
 | BOARD-11 | P1: Spec on the card | Design | In Tasks |
 | BOARD-12 | P1: Spec on the card | Design | In Tasks |

@@ -129,12 +129,12 @@ T23 → T24 → T25 → T26
 
 **Done when**:
 
-- [ ] A main checkout, one of its worktrees and a symlink to either resolve to the same real path
-- [ ] A bare repo and a worktree of it resolve to the bare directory, and two bare repos in one folder resolve to different keys
-- [ ] A non-git directory resolves to its real path
-- [ ] A missing path returns its absolute form for `read` and throws `INVALID_PROJECT` for `write`
-- [ ] Tests live in `tests/board-project.test.ts` and assert the outcomes the spec states for the requirements above
-- [ ] Gate check passes: `npx vitest run tests/board-project.test.ts`
+- [x] A main checkout, one of its worktrees and a symlink to either resolve to the same real path
+- [x] A bare repo and a worktree of it resolve to the bare directory, and two bare repos in one folder resolve to different keys
+- [x] A non-git directory resolves to its real path
+- [x] A missing path returns its absolute form for `read` and throws `INVALID_PROJECT` for `write`
+- [x] Tests live in `tests/board-project.test.ts` and assert the outcomes the spec states for the requirements above
+- [x] Gate check passes: `npx vitest run tests/board-project.test.ts`
 
 **Tests**: unit
 **Gate**: quick
