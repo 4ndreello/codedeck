@@ -7,8 +7,9 @@ import {
   findPendingBootFallback,
   nextFallbackTier,
   pickStartingTier,
-  resolveFallbackEffort,
+  resolveTierStart,
 } from "../src/daemon/fallback.js";
+import { findCatalogModel, resolveModelEffort, type HarnessModels } from "../src/core/models.js";
 import type { RoleTier } from "../src/config/config.js";
 import type { Session } from "../src/core/session.js";
 import type { FailureInfo } from "../src/core/errors.js";
@@ -108,12 +109,58 @@ describe("deriveTierProgress", () => {
   });
 });
 
-describe("resolveFallbackEffort", () => {
-  it("uses tier effort when set, falls back to session effort, and omits effort for opencode", () => {
-    expect(resolveFallbackEffort({ harness: "claude", model: "sonnet", effort: "high" }, "low")).toBe("high");
-    expect(resolveFallbackEffort({ harness: "codex", model: "gpt-5" }, "medium")).toBe("medium");
-    expect(resolveFallbackEffort({ harness: "codex", model: "gpt-5" }, undefined)).toBeUndefined();
-    expect(resolveFallbackEffort({ harness: "opencode", model: "deepseek-r1", effort: "high" }, "medium")).toBeUndefined();
+describe("resolveTierStart", () => {
+  // The catalog #162 reads: a level-listed model, a model that takes no
+  // effort, and an opencode model with its own variants.
+  const catalog: HarnessModels[] = [
+    {
+      agent: "antigravity",
+      available: true,
+      providers: [{
+        provider: "google",
+        models: [
+          { id: "gemini-4-carbon", name: "Carbon", provider: "google", reasoningEfforts: ["low", "medium", "high"] },
+          { id: "gemini-pro-orchestrator", name: "Orchestrator", provider: "google", reasoningEfforts: [] },
+        ],
+      }],
+    },
+    {
+      agent: "opencode",
+      available: true,
+      providers: [{ provider: "prov", models: [{ id: "prov/m", name: "M", provider: "prov", reasoningEfforts: ["low", "high", "max"] }] }],
+    },
+  ];
+
+  it("fits a fallback tier through the same resolveModelEffort a primary binding uses", () => {
+    const tier: RoleTier = { harness: "antigravity", model: "gemini-4-carbon", effort: "max" };
+    const expected = resolveModelEffort(
+      findCatalogModel(catalog, "antigravity", "gemini-4-carbon"),
+      "gemini-4-carbon",
+      "max",
+    );
+    const result = resolveTierStart(tier, undefined, catalog);
+    expect(result).toEqual({ model: expected.model, effort: expected.effort, warning: expected.warning });
+    expect(result).toMatchObject({ model: "gemini-4-carbon", effort: "high" });
+  });
+
+  it("keeps the session effort when the tier has none, and drops it for a model that takes none", () => {
+    expect(resolveTierStart({ harness: "codex", model: "gpt-5" }, "medium", catalog))
+      .toEqual({ model: "gpt-5", effort: "medium" });
+    expect(resolveTierStart({ harness: "antigravity", model: "gemini-pro-orchestrator" }, "medium", catalog))
+      .toMatchObject({ model: "gemini-pro-orchestrator" });
+    expect(resolveTierStart({ harness: "antigravity", model: "gemini-pro-orchestrator" }, "medium", catalog).effort)
+      .toBeUndefined();
+    expect(resolveTierStart({ harness: "antigravity", model: "gemini-pro-orchestrator", effort: "high" }, undefined, catalog))
+      .toMatchObject({ model: "gemini-pro-orchestrator" });
+  });
+
+  it("keeps an opencode effort as the model variant, as run does, and drops it from a model that names one", () => {
+    expect(resolveTierStart({ harness: "opencode", model: "prov/m", effort: "max" }, undefined, catalog))
+      .toEqual({ model: "prov/m", effort: "max" });
+    const named = resolveTierStart({ harness: "opencode", model: "prov/m#low", effort: "high" }, undefined, catalog);
+    expect(named).toMatchObject({ model: "prov/m#low" });
+    expect(named.effort).toBeUndefined();
+    expect(named.warning).toContain('"prov/m#low"');
   });
 });
 

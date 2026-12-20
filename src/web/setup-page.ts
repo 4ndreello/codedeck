@@ -82,9 +82,7 @@ export function buildSetupSelection(
         const prevFb = previous?.fallbacks?.find((candidate) => candidate.harness === fbHarness && candidate.model === fbModel);
         let fbEffort: string | undefined;
         const fbEffortValue = entry.effort.trim();
-        if (fbHarness === "opencode") {
-          fbEffort = undefined;
-        } else if (fbEffortValue === "" || fbEffortValue === "keep") {
+        if (fbEffortValue === "" || fbEffortValue === "keep") {
           if (prevFb) fbEffort = prevFb.effort;
         } else if (options.efforts.includes(fbEffortValue)) {
           fbEffort = fbEffortValue;
@@ -541,7 +539,7 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     return {
       harness: entry.harness,
       model: entry.model,
-      effort: entry.harness === "opencode" ? "" : entry.effort,
+      effort: takesNoEffort(entry.harness, entry.model) ? "" : entry.effort,
     };
   }
 
@@ -1404,16 +1402,16 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     if (!current?.fallbacks || index < 0 || index >= current.fallbacks.length) return;
     const previous = current.fallbacks[index]!;
     const saved = savedDraft().agents[role]?.fallbacks?.find((entry) => entry.harness === harness && entry.model === model);
-    let effort = harness === "opencode" ? "" : previous.effort;
-    if (harness !== "opencode") {
-      if (saved) {
-        effort = saved.effort;
-      } else {
-        const supported = supportedEfforts(harness, model);
-        if (effort && supported && !supported.includes(effort)) {
-          const wanted = efforts.indexOf(effort);
-          effort = [...supported].reverse().find((level) => efforts.indexOf(level) <= wanted) ?? supported[0] ?? "";
-        }
+    let effort = previous.effort;
+    if (saved) {
+      effort = saved.effort;
+    } else if (takesNoEffort(harness, model)) {
+      effort = "";
+    } else {
+      const supported = supportedEfforts(harness, model);
+      if (effort && supported && !supported.includes(effort)) {
+        const wanted = efforts.indexOf(effort);
+        effort = [...supported].reverse().find((level) => efforts.indexOf(level) <= wanted) ?? supported[0] ?? "";
       }
     }
     const next = [...current.fallbacks];

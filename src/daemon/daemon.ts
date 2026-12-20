@@ -31,7 +31,7 @@ import {
   findPendingBootFallback,
   nextFallbackTier,
   pickStartingTier,
-  resolveFallbackEffort,
+  resolveTierStart,
   type NextFallbackTierPlan,
   type PendingBootFallback,
   type SkippedTier,
@@ -929,10 +929,12 @@ class Daemon {
           : p.agent || cfg.defaultAgent || "claude";
         const { agent, registered } = this.resolveRegisteredAgent(rawAgent);
         if (!registered) { send({ error: { code: "AGENT_NOT_FOUND", message: `Unknown agent ${agent}` } }); return; }
-        const model = startingTier && startingTier.index > 0 ? startingTier.tier.model : p.model;
-        const effort = startingTier && startingTier.index > 0
-          ? resolveFallbackEffort(startingTier.tier, p.effort)
-          : p.effort;
+        const cooldownStart = startingTier && startingTier.index > 0
+          ? resolveTierStart(startingTier.tier, p.effort)
+          : undefined;
+        const model = cooldownStart ? cooldownStart.model : p.model;
+        const effort = cooldownStart ? cooldownStart.effort : p.effort;
+        if (cooldownStart?.warning) appendDaemonLog(`cooldown start ${cooldownStart.warning}`);
         const fast = startingTier && startingTier.index > 0 && agent === "claude" ? false : !!p.fast;
         const requestSandbox = resolveRequestSandbox(p.sandbox);
         const configuredSandbox = resolveDefaultSandbox(cfg);
@@ -1925,7 +1927,10 @@ class Daemon {
       if (this.shuttingDown || this.cancellingFallback.has(sessionId)) return;
 
       const cfg = loadConfig();
-      const nextEffort = resolveFallbackEffort(plan.to, current.effort);
+      const tierStart = resolveTierStart(plan.to, current.effort);
+      if (tierStart.warning) appendDaemonLog(`fallback ${sessionId} ${tierStart.warning}`);
+      const nextEffort = tierStart.effort;
+      const nextModel = tierStart.model;
       const nextSandbox = plan.to.harness === "codex"
         ? current.sandbox ?? resolveDefaultSandbox(cfg)
         : undefined;
@@ -1955,7 +1960,7 @@ class Daemon {
           sessionId,
           timestamp: new Date().toISOString(),
           from: { harness: from.harness, model: from.model },
-          to: { harness: plan.to.harness, model: plan.to.model },
+          to: { harness: plan.to.harness, model: nextModel },
           reason: "USAGE_LIMIT",
           tier: plan.index,
         };
@@ -1966,7 +1971,7 @@ class Daemon {
 
       this.sessions.update(sessionId, {
         agent: plan.to.harness,
-        model: plan.to.model,
+        model: nextModel,
         effort: nextEffort ?? null,
         sandbox: (nextSandbox ?? null) as unknown as CodexSandbox | undefined,
         dangerouslyBypassApprovalsAndSandbox: nextBypass,
@@ -1978,11 +1983,11 @@ class Daemon {
         stderrOffset: 0,
         status: "starting",
         failure: null,
-        lastEvent: `fallback: ${plan.to.harness}/${plan.to.model}`.slice(0, 200),
+        lastEvent: `fallback: ${plan.to.harness}/${nextModel}`.slice(0, 200),
         updatedAt: new Date(),
       });
 
-      await this.startDriverForSession(sessionId, nextPrompt, plan.to.model, {
+      await this.startDriverForSession(sessionId, nextPrompt, nextModel, {
         logGeneration: plan.logGeneration,
         isFallbackStart: true,
         onStarted: () => {

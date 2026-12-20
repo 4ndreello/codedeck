@@ -391,10 +391,10 @@ describe("Daemon harness cooldowns (TIER-14..TIER-16)", () => {
     expect(claude.starts).toHaveLength(1);
     expect(opencode.starts).toHaveLength(2);
     expect(opencode.starts[1].model).toBe("deepseek/r1");
-    expect(opencode.starts[1].effort).toBeUndefined();
+    expect(opencode.starts[1].effort).toBe("high");
     expect(second.session.agent).toBe("opencode");
     expect(second.session.model).toBe("deepseek/r1");
-    expect(second.session.effort).toBeUndefined();
+    expect(second.session.effort).toBe("high");
     expect(second.skippedTiers).toEqual([
       { harness: "claude", model: "claude-opus", until: resetsAt },
     ]);

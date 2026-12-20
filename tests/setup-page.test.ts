@@ -959,8 +959,54 @@ describe("setup page fallback tier editor", () => {
     expect(el("role-state-reviewer").innerHTML).toContain("1 fallback");
   });
 
-  it("detects duplicate tier rows and ignores empty fallback placeholders", () => {
-    const dups = findDuplicateTierRows(
+  it("uses the same no-effort predicate for a fallback row as for the primary", async () => {
+    const catalog: BatchModelsResult = {
+      ...CATALOG,
+      models: [
+        ...CATALOG.models.map((harness) => harness.agent === "opencode"
+          ? {
+            ...harness,
+            providers: [{ provider: "x", models: [
+              { id: "qwen", name: "Qwen", provider: "x", reasoningEfforts: ["low", "high"] },
+              { id: "plain", name: "Plain", provider: "x", reasoningEfforts: [] },
+            ] }],
+          }
+          : harness),
+      ],
+    };
+    const state: SetupPageTargetState = {
+      ...STATE,
+      bindings: {
+        ...STATE.bindings,
+        reviewer: {
+          harness: "claude",
+          model: "claude-sonnet-5",
+          effort: "high",
+          fallbacks: [{ harness: "opencode", model: "qwen", effort: "high" }],
+        },
+      },
+    };
+    const handler: Handler = (path) => (path === "/api/setup/catalog" ? response(catalog) : undefined);
+    const { controller } = makeController({}, handler, state);
+    await controller.start();
+
+    // opencode qwen lists levels, so the fallback row carries the effort like
+    // any other harness. The old `harness === "opencode"` special case blanked it.
+    controller.selectFallbackBinding("reviewer", 0, "opencode", "qwen");
+    expect(controller.draft.agents.reviewer?.fallbacks).toEqual([
+      { harness: "opencode", model: "qwen", effort: "high" },
+    ]);
+
+    // A model that takes no effort drops it, the same rule primary rows use.
+    controller.removeFallback("reviewer", 0);
+    controller.addFallback("reviewer");
+    controller.selectFallbackBinding("reviewer", 0, "opencode", "plain");
+    expect(controller.draft.agents.reviewer?.fallbacks).toEqual([
+      { harness: "opencode", model: "plain", effort: "" },
+    ]);
+  });
+
+  it("detects duplicate tier rows and ignores empty fallback placeholders", () => {    const dups = findDuplicateTierRows(
       { harness: "claude", model: "sonnet" },
       [
         { harness: "", model: "" },
@@ -996,7 +1042,7 @@ describe("setup page fallback tier editor", () => {
       effort: "high",
       fallbacks: [
         { harness: "codex", model: "gpt-known", effort: "medium" },
-        { harness: "opencode", model: "qwen" },
+        { harness: "opencode", model: "qwen", effort: "high" },
       ],
     });
 

@@ -6,6 +6,10 @@ import { Daemon } from "../src/daemon/daemon.js";
 import { FALLBACK_NOTICE, buildFallbackPrompt } from "../src/daemon/fallback.js";
 import { getRegistry } from "../src/drivers/registry.js";
 import { parseCodexLine } from "../src/drivers/codex/parser.js";
+import { withOpencodeVariant } from "../src/drivers/opencode/driver.js";
+import { findCatalogModel, resolveModelEffort, type HarnessModels } from "../src/core/models.js";
+import type { ReasoningEffort } from "../src/core/driver.js";
+import type { RoleTier } from "../src/config/config.js";
 import type { AgentDriver, DriverSession, StartOptions } from "../src/core/driver.js";
 import type { AgentEvent, SessionFallbackEvent } from "../src/core/events.js";
 import type { FailureInfo } from "../src/core/errors.js";
@@ -537,7 +541,7 @@ describe("Daemon harness tier fallback (TIER-07..TIER-13)", { timeout: 15000 }, 
     expect(observedMidSwitch).toEqual({
       agent: "opencode",
       model: "deepseek-r1",
-      effort: undefined,
+      effort: "high",
       nativeSessionId: undefined,
       logOffset: 0,
       stderrOffset: 0,
@@ -1794,8 +1798,7 @@ describe("Daemon harness tier fallback (TIER-07..TIER-13)", { timeout: 15000 }, 
     expect(plainRes.result.fallbacks).toBeUndefined();
   });
 
-  it("enriches session.list with originAgent in a single listFirstFallbackBySession query", async () => {
-    daemon = new Daemon();
+  it("enriches session.list with originAgent in a single listFirstFallbackBySession query", async () => {    daemon = new Daemon();
     seed(daemon, "sess-list-fb", "completed", { agent: "opencode", model: "deepseek-r1", role: "general", cwd: workDir });
     seed(daemon, "sess-list-plain", "completed", { agent: "claude", model: "claude-opus-4", role: "general", cwd: workDir });
 
@@ -1829,5 +1832,154 @@ describe("Daemon harness tier fallback (TIER-07..TIER-13)", { timeout: 15000 }, 
     const byId = new Map<string, any>(res.result.sessions.map((s: any) => [s.id, s]));
     expect(byId.get("sess-list-fb")?.originAgent).toBe("claude");
     expect(byId.get("sess-list-plain")?.originAgent).toBeUndefined();
+  });
+
+  // TIER + #162: a tier reached by fallback or cooldown must hand the driver
+  // the same model and effort a direct run on that binding produces, for every
+  // kind of harness #162 distinguishes: a level-listed model, a model that
+  // takes none, and opencode with its variant channel.
+  describe("resolveTierStart parity with a direct run", () => {
+    const CATALOG: HarnessModels[] = [
+      {
+        agent: "antigravity",
+        available: true,
+        providers: [{
+          provider: "google",
+          models: [
+            { id: "gemini-4-carbon", name: "Carbon", provider: "google", reasoningEfforts: ["low", "medium", "high"] },
+            { id: "gemini-pro-orchestrator", name: "Orchestrator", provider: "google", reasoningEfforts: [] },
+          ],
+        }],
+      },
+      {
+        agent: "opencode",
+        available: true,
+        providers: [{ provider: "prov", models: [{ id: "prov/m", name: "M", provider: "prov", reasoningEfforts: ["low", "high", "max"] }] }],
+      },
+    ];
+
+    function writeModelsCache(): void {
+      fs.mkdirSync(path.join(codedeckDir, "cache"), { recursive: true });
+      fs.writeFileSync(path.join(codedeckDir, "cache", "models.json"), JSON.stringify(CATALOG), "utf8");
+    }
+
+    // The pair a direct run stores for a binding, computed by the same shared
+    // function run uses (src/cli/commands/run.ts:126-143).
+    function directRunPair(harness: RoleTier["harness"], model: string, effort: ReasoningEffort | undefined) {
+      const fitted = resolveModelEffort(findCatalogModel(CATALOG, harness, model), model, effort);
+      return { model: fitted.model, effort: fitted.effort };
+    }
+
+    async function startOnTier(
+      harness: RoleTier["harness"],
+      fallback: RoleTier,
+      params: { model: string; effort?: ReasoningEffort; cooldown?: boolean },
+    ): Promise<StartOptions> {
+      daemon = new Daemon();
+      const tier1 = makeFakeDriver(harness, {
+        eventsForStart: (start) => [usageLimitEvent(start.sessionId)],
+      });
+      const tier2 = makeFakeDriver(fallback.harness, {
+        eventsForStart: (start) => [completedEvent(start.sessionId)],
+      });
+      seam(daemon).registry.register(tier1.driver);
+      seam(daemon).registry.register(tier2.driver);
+      const sessionId = await createSessionViaIpc(daemon, {
+        prompt: "composed",
+        rawPrompt: "task",
+        role: "general",
+        agent: harness,
+        model: params.model,
+        ...(params.effort === undefined ? {} : { effort: params.effort }),
+        cwd: workDir,
+        noWorktree: true,
+      });
+      await vi.waitFor(() => expect(seam(daemon!).sessions.get(sessionId)?.status).toBe("completed"), { timeout: 5000 });
+      expect(tier2.starts).toHaveLength(1);
+      return tier2.starts[0]!;
+    }
+
+    it("antigravity level pass: a cooldown start on gemini-4-carbon clamps max to high like a direct run", async () => {
+      writeConfig({
+        tiers: { cooldownMinutes: 60 },
+        agents: {
+          general: {
+            harness: "claude",
+            model: "claude-opus-4",
+            effort: "high",
+            fallbacks: [{ harness: "antigravity", model: "gemini-4-carbon", effort: "max" }],
+          },
+        },
+      });
+      writeModelsCache();
+      daemon = new Daemon();
+      (seam(daemon) as unknown as { cooldowns: { set(h: AgentId, u: Date, r?: string): void } }).cooldowns.set(
+        "claude",
+        new Date(Date.now() + 60 * 60_000),
+        "USAGE_LIMIT",
+      );
+      const tier2 = makeFakeDriver("antigravity", { eventsForStart: (start) => [completedEvent(start.sessionId)] });
+      seam(daemon).registry.register(tier2.driver);
+
+      const created = await createSessionViaIpc(daemon, {
+        prompt: "cooldown",
+        role: "general",
+        agent: "claude",
+        model: "claude-opus-4",
+        effort: "high",
+        cwd: workDir,
+        noWorktree: true,
+      });
+      await vi.waitFor(() => expect(seam(daemon!).sessions.get(created)?.status).toBe("completed"), { timeout: 5000 });
+
+      expect(tier2.starts).toHaveLength(1);
+      expect(tier2.starts[0]).toMatchObject({ model: "gemini-4-carbon", effort: "high" });
+      expect(tier2.starts[0]?.effort).toBe(directRunPair("antigravity", "gemini-4-carbon", "max").effort);
+    });
+
+    it("antigravity no-effort model: a fallback drops the inherited effort like a direct run", async () => {
+      writeConfig({
+        agents: {
+          general: {
+            harness: "claude",
+            model: "claude-opus-4",
+            effort: "high",
+            fallbacks: [{ harness: "antigravity", model: "gemini-pro-orchestrator" }],
+          },
+        },
+      });
+      writeModelsCache();
+      const start = await startOnTier("claude", { harness: "antigravity", model: "gemini-pro-orchestrator" }, {
+        model: "claude-opus-4",
+        effort: "high",
+      });
+
+      expect(start.model).toBe("gemini-pro-orchestrator");
+      expect(start.effort).toBeUndefined();
+      expect(start.effort).toBe(directRunPair("antigravity", "gemini-pro-orchestrator", "high").effort);
+    });
+
+    it("opencode variant: a fallback stores the base model and the effort, and the driver appends the variant", async () => {
+      writeConfig({
+        agents: {
+          general: {
+            harness: "claude",
+            model: "claude-opus-4",
+            effort: "high",
+            fallbacks: [{ harness: "opencode", model: "prov/m", effort: "max" }],
+          },
+        },
+      });
+      writeModelsCache();
+      const start = await startOnTier("claude", { harness: "opencode", model: "prov/m", effort: "max" }, {
+        model: "claude-opus-4",
+        effort: "high",
+      });
+
+      expect(start.model).toBe("prov/m");
+      expect(start.effort).toBe("max");
+      expect(start).toMatchObject(directRunPair("opencode", "prov/m", "max"));
+      expect(withOpencodeVariant(start.model!, start.effort)).toEqual({ model: "prov/m#max", dropped: false });
+    });
   });
 });

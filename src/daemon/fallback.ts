@@ -3,6 +3,8 @@ import type { ReasoningEffort } from "../core/driver.js";
 import type { FailureInfo } from "../core/errors.js";
 import type { AgentEvent, SessionFallbackEvent, SessionFailedEvent, TurnStartedEvent } from "../core/events.js";
 import type { AgentId, Session } from "../core/session.js";
+import { findCatalogModel, loadDiskModelsCache, resolveModelEffort, type HarnessModels } from "../core/models.js";
+import { withOpencodeVariant } from "../drivers/opencode/driver.js";
 
 export const FALLBACK_NOTICE =
   "The previous tier hit its account usage limit before finishing. Inspect `git status` and `git diff` first because the directory may contain partial work, then continue the task below.";
@@ -68,12 +70,43 @@ export function deriveTierProgress(events: readonly AgentEvent[], primary?: Role
   };
 }
 
-export function resolveFallbackEffort(
+export interface TierStart {
+  model: string;
+  effort?: ReasoningEffort;
+  warning?: string;
+}
+
+/**
+ * Resolve the model and effort a run gets when it starts on `tier`, through
+ * the same fit `run` applies to a primary binding before the session row
+ * exists (EFF-01..EFF-11): an effort alias becomes its base id, an unlisted
+ * level is clamped, a model that takes no effort gets none, and an opencode
+ * model that already names a variant keeps it with the effort dropped. The
+ * session stores the same pair a direct run on that binding stores, so the
+ * driver appends the opencode variant exactly once, at start.
+ */
+export function resolveTierStart(
   tier: RoleTier,
-  sessionEffort: ReasoningEffort | undefined,
-): ReasoningEffort | undefined {
-  if (tier.harness === "opencode") return undefined;
-  return tier.effort ?? sessionEffort;
+  requestedEffort: ReasoningEffort | undefined,
+  catalog: readonly HarnessModels[] | null | undefined = loadDiskModelsCache(),
+): TierStart {
+  const fitted = resolveModelEffort(
+    findCatalogModel(catalog, tier.harness, tier.model),
+    tier.model,
+    tier.effort ?? requestedEffort,
+  );
+  const model = fitted.model;
+  const fitWarning = fitted.warning;
+  if (tier.harness === "opencode" && fitted.effort !== undefined && withOpencodeVariant(model, fitted.effort).dropped) {
+    const dropped = `Warning: model "${model}" already names a variant; ignoring effort "${fitted.effort}".`;
+    const warning = [fitWarning, dropped].filter((line): line is string => line !== undefined).join(" ");
+    return { model, warning };
+  }
+  return {
+    model,
+    ...(fitted.effort === undefined ? {} : { effort: fitted.effort }),
+    ...(fitWarning === undefined ? {} : { warning: fitWarning }),
+  };
 }
 
 export interface NextFallbackTierInput {
