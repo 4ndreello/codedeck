@@ -37,6 +37,7 @@ export const BRAND_CSS = `
   --blue-4: #60a5fa;
   --blue-5: #bfdbfe;
   --blue-6: #1e3a8a;
+  --purple-chart: #a78bfa;
   --neutral: #737373;
   --neutral-dark: #404040;
   --success: #62c073;
