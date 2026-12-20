@@ -1,3 +1,4 @@
+import { restoreEnv } from "./helpers/daemon-seam.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -21,10 +22,8 @@ process.env.CODEDECK_DIR = logDir;
 process.env.CODEDECK_NO_SCOPE = "1";
 
 afterAll(() => {
-  if (previousCodedeckDir === undefined) delete process.env.CODEDECK_DIR;
-  else process.env.CODEDECK_DIR = previousCodedeckDir;
-  if (previousNoScope === undefined) delete process.env.CODEDECK_NO_SCOPE;
-  else process.env.CODEDECK_NO_SCOPE = previousNoScope;
+  restoreEnv("CODEDECK_DIR", previousCodedeckDir);
+  restoreEnv("CODEDECK_NO_SCOPE", previousNoScope);
   fs.rmSync(logDir, { recursive: true, force: true });
 });
 
