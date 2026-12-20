@@ -7,11 +7,13 @@ import { getPaths } from "../../config/paths.js";
 import {
   MAX_ROLE_TIERS,
   loadConfig,
+  readConfigForLoad,
   resolveDroppedRoleTiers,
   resolveRoleBinding,
   resolveRoleTiers,
   type CodedeckConfig,
   type RoleTier,
+  type SetupConfigRead,
 } from "../../config/config.js";
 import { ROLES, type Role } from "../../core/roles.js";
 import type { AgentId } from "../../core/session.js";
@@ -144,6 +146,7 @@ export function registerDoctorCommand(program: Command): void {
         process.exit(1);
       }
 
+      const configRead = readConfigForLoad();
       const loaded = loadConfig();
       const roles = resolveRoleReadiness(loaded);
       const cooldowns: HarnessCooldown[] = Array.isArray(result.cooldowns) ? result.cooldowns : [];
@@ -153,6 +156,7 @@ export function registerDoctorCommand(program: Command): void {
           ...result,
           power: resolvePowerInfo(result),
           roles,
+          config: { path: configRead.path, source: configRead.source, status: configRead.status },
           ...(cooldowns.length > 0 ? { cooldowns } : {}),
         }, null, 2));
         return;
@@ -224,8 +228,15 @@ export function registerDoctorCommand(program: Command): void {
       const paths = getPaths();
       console.log("Paths");
       console.log(`  base               ${paths.base}`);
+      console.log(`  config             ${describeConfigRead(configRead)}`);
       console.log(`  socket             ${paths.daemonSock} ${fs.existsSync(paths.daemonSock) ? "✓" : "✗"}`);
       console.log(`  worktrees          ${paths.worktreesDir}`);
       console.log("");
     });
+}
+
+export function describeConfigRead(read: Pick<SetupConfigRead, "path" | "source" | "status">): string {
+  if (read.status === "missing") return `${read.path} (not found, using defaults)`;
+  if (read.status === "invalid") return `${read.path} ✗ invalid, using defaults`;
+  return `${read.path} ✓${read.source === "legacy" ? " (legacy location)" : ""}`;
 }
