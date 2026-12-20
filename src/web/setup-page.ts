@@ -2,7 +2,7 @@ import { REASONING_EFFORTS } from "../core/driver.js";
 import { ROLES, type Role } from "../core/roles.js";
 import { AGENT_IDS } from "../core/session.js";
 import { CATALOG_DISCOVERY_TIMEOUT_MS, type BatchModelsResult } from "../core/models.js";
-import type { RoleBinding, CodedeckConfig } from "../config/config.js";
+import { MAX_ROLE_TIERS, type RoleBinding, type CodedeckConfig } from "../config/config.js";
 import { ORCHESTRATOR_PRESETS, type OrchestratorMode } from "../config/orchestrator-mode.js";
 import type { SetupSelection } from "../config/setup.js";
 import type { WebPageLink } from "./brand.js";
@@ -13,10 +13,16 @@ import { renderSetupSprite, type SetupIconName } from "./setup-icons.js";
 export const SETUP_SESSION_EXPIRED_MESSAGE =
   "This CodeDeck session has expired. Reload the page. If it still fails, restart the command and open its new URL.";
 
+export interface SetupRoleFallbackFormValue {
+  binding: string;
+  effort: string;
+}
+
 export interface SetupRoleFormValue {
   skip: boolean;
   binding: string;
   effort: string;
+  fallbacks?: SetupRoleFallbackFormValue[];
 }
 
 export interface SetupPageFormValues {
@@ -66,10 +72,40 @@ export function buildSetupSelection(
       throw new Error(`Choose a supported effort value for ${role}.`);
     }
 
+    let fallbacks: RoleBinding["fallbacks"];
+    if (selected.fallbacks !== undefined) {
+      fallbacks = selected.fallbacks.map((entry, index) => {
+        const fbSep = entry.binding.indexOf(":");
+        const fbHarness = fbSep < 0 ? "" : entry.binding.slice(0, fbSep).trim();
+        const fbModel = fbSep < 0 ? "" : entry.binding.slice(fbSep + 1).trim();
+        if (!fbHarness || !fbModel) {
+          throw new Error(`Enter a harness:model value for ${role} fallback #${index + 1}.`);
+        }
+        const prevFb = previous?.fallbacks?.find((candidate) => candidate.harness === fbHarness && candidate.model === fbModel);
+        let fbEffort: string | undefined;
+        const fbEffortValue = entry.effort.trim();
+        if (fbHarness === "opencode") {
+          fbEffort = undefined;
+        } else if (fbEffortValue === "" || fbEffortValue === "keep") {
+          if (prevFb) fbEffort = prevFb.effort;
+        } else if (options.efforts.includes(fbEffortValue)) {
+          fbEffort = fbEffortValue;
+        } else {
+          throw new Error(`Choose a supported effort value for ${role} fallback #${index + 1}.`);
+        }
+        return {
+          harness: fbHarness as RoleBinding["harness"],
+          model: fbModel,
+          ...(fbEffort === undefined ? {} : { effort: fbEffort as RoleBinding["effort"] }),
+        };
+      });
+    }
+
     agents[role] = {
       harness: harness as RoleBinding["harness"],
       model,
       ...(effort === undefined ? {} : { effort: effort as RoleBinding["effort"] }),
+      ...(fallbacks === undefined ? {} : { fallbacks }),
     };
   }
 
@@ -226,6 +262,7 @@ export interface SetupPageControllerOptions {
   ) => ReturnType<typeof buildSetupSelection>;
   roles: readonly Role[];
   expiredMessage: string;
+  maxTiers?: number;
   presets?: Record<string, OrchestratorMode>;
   efforts?: readonly string[];
   harnesses?: readonly string[];
@@ -258,10 +295,41 @@ export interface SetupPageClientState {
   envelope?: unknown;
 }
 
+export interface SetupDraftTier {
+  harness: string;
+  model: string;
+  effort: string;
+}
+
 export interface SetupDraftBinding {
   harness: string;
   model: string;
   effort: string;
+  fallbacks?: SetupDraftTier[];
+}
+
+export function findDuplicateTierRows(
+  primary: { harness: string; model: string } | undefined,
+  fallbacks: ReadonlyArray<{ harness: string; model: string }> | undefined,
+): Map<number, string> {
+  const duplicates = new Map<number, string>();
+  if (!primary || !fallbacks || fallbacks.length === 0) return duplicates;
+  const seen = new Map<string, string>();
+  if (primary.harness && primary.model) {
+    seen.set(`${primary.harness}\0${primary.model}`, "primary");
+  }
+  for (let index = 0; index < fallbacks.length; index += 1) {
+    const entry = fallbacks[index]!;
+    if (!entry.harness || !entry.model) continue;
+    const key = `${entry.harness}\0${entry.model}`;
+    const existing = seen.get(key);
+    if (existing !== undefined) {
+      duplicates.set(index, `Duplicates ${existing}`);
+    } else {
+      seen.set(key, `fallback #${index + 1}`);
+    }
+  }
+  return duplicates;
 }
 
 export interface SetupDraftPolicy {
@@ -288,9 +356,12 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
   const presetNames = Object.keys(presets);
   const columns = [...presetNames, "custom"];
   const axes = options.axes ?? [];
+  const maxTiers = options.maxTiers ?? 3;
+  const maxFallbacks = Math.max(0, maxTiers - 1);
   const ui = {
     drawer: false,
     pickerRole: undefined as Role | undefined,
+    pickerFallbackIndex: undefined as number | undefined,
     pickerQuery: "",
     pickerIndex: 0,
     confirmOff: {} as Partial<Record<Role, boolean>>,
@@ -405,10 +476,18 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     for (const role of roles) {
       const binding = target?.bindings?.[role];
       if (binding) {
+        const fallbacks = Array.isArray(binding.fallbacks) && binding.fallbacks.length > 0
+          ? binding.fallbacks.map((entry) => ({
+            harness: entry.harness,
+            model: entry.model,
+            effort: entry.effort ?? "",
+          }))
+          : undefined;
         agents[role] = {
           harness: binding.harness,
           model: binding.model,
           effort: target?.efforts?.[role] ?? binding.effort ?? "",
+          ...(fallbacks ? { fallbacks } : {}),
         };
       }
     }
@@ -446,8 +525,39 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     return Boolean(current && previous) && effortOf(current) !== effortOf(previous);
   }
 
+  function normalizeFallback(entry: SetupDraftTier): SetupDraftTier {
+    return {
+      harness: entry.harness,
+      model: entry.model,
+      effort: entry.harness === "opencode" ? "" : entry.effort,
+    };
+  }
+
+  function fallbacksChanged(role: Role, saved: SetupDraft): boolean {
+    const current = (draft.agents[role]?.fallbacks ?? []).map(normalizeFallback);
+    const previous = (saved.agents[role]?.fallbacks ?? []).map(normalizeFallback);
+    if (current.length !== previous.length) return true;
+    return current.some((entry, index) => {
+      const prev = previous[index]!;
+      return entry.harness !== prev.harness || entry.model !== prev.model || entry.effort !== prev.effort;
+    });
+  }
+
   function roleChanged(role: Role, saved: SetupDraft): boolean {
-    return modelChanged(role, saved) || effortChanged(role, saved);
+    return modelChanged(role, saved) || effortChanged(role, saved) || fallbacksChanged(role, saved);
+  }
+
+  function firstDuplicateError(): string | undefined {
+    for (const role of roles) {
+      const current = draft.agents[role];
+      const duplicates = findDuplicateTierRows(current, current?.fallbacks);
+      const first = duplicates.entries().next();
+      if (!first.done) {
+        const [index, detail] = first.value;
+        return `${capitalize(role)} fallback #${index + 1}: ${detail.toLowerCase()}.`;
+      }
+    }
+    return undefined;
   }
 
   function policyChanged(saved: SetupDraft): boolean {
@@ -523,10 +633,19 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     const roleValues: SetupPageFormValues["roles"] = {};
     for (const role of roles) {
       const current = draft.agents[role];
+      const changedFallbacks = fallbacksChanged(role, saved);
       roleValues[role] = {
         skip: !roleChanged(role, saved),
         binding: current ? `${current.harness}:${current.model}` : "",
         effort: current?.effort || "keep",
+        ...(changedFallbacks
+          ? {
+            fallbacks: (current?.fallbacks ?? []).map((entry) => ({
+              binding: entry.harness && entry.model ? `${entry.harness}:${entry.model}` : "",
+              effort: entry.effort || "keep",
+            })),
+          }
+          : {}),
       };
     }
     const policy = draft.policy;
@@ -584,6 +703,7 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
       harness: "harness",
       model: "model",
       effort: "effort",
+      fallbacks: "fallbacks",
       orchestrator: "orchestrator",
       investigate: "investigation",
       selfWork: "self work",
@@ -815,25 +935,68 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     return `<span class="model-body">${chip(current.harness)}<span class="model-text">${modelText(current.harness, current.model, "model-title", "model-id")}</span>${off ? '<span class="tag warn">not in catalog</span>' : ""}</span>${icon("chevron-down", "chev")}`;
   }
 
+  function fallbacksHtml(role: Role, ready: boolean): string {
+    if (!ready) return "";
+    const current = draft.agents[role];
+    if (!current) return "";
+    const fallbacks = current.fallbacks ?? [];
+    const duplicates = findDuplicateTierRows(current, fallbacks);
+    const items = fallbacks.map((entry, index) => {
+      const dupMessage = duplicates.get(index);
+      const off = Boolean(entry.harness && entry.model) && isOffCatalog(entry.harness, entry.model);
+      const label = entry.harness && entry.model
+        ? `<span class="model-body">${chip(entry.harness)}<span class="model-text">${modelText(entry.harness, entry.model, "model-title", "model-id")}</span>${off ? '<span class="tag warn">not in catalog</span>' : ""}</span>`
+        : '<span class="model-body"><span class="model-empty">Choose a fallback model</span></span>';
+      const expanded = ui.pickerRole === role && ui.pickerFallbackIndex === index;
+      return `<li id="fallback-row-${role}-${index}" class="fb-row${dupMessage ? " dup" : ""}">
+        <span class="fb-index mono">${index + 2}</span>
+        <button id="fallback-binding-${role}-${index}" class="model-trigger fb-trigger" type="button" aria-haspopup="listbox" aria-expanded="${expanded}" data-act="open-picker" data-role="${role}" data-fallback-index="${index}">${label}${icon("chevron-down", "chev")}</button>
+        <span class="fb-controls">
+          <button type="button" class="icon-btn fb-btn" data-act="move-fallback-up" data-role="${role}" data-fallback-index="${index}" aria-label="Move fallback ${index + 1} up" title="Move up"${index === 0 ? " disabled" : ""}>${icon("chevron-down", "ico-up")}</button>
+          <button type="button" class="icon-btn fb-btn" data-act="move-fallback-down" data-role="${role}" data-fallback-index="${index}" aria-label="Move fallback ${index + 1} down" title="Move down"${index === fallbacks.length - 1 ? " disabled" : ""}>${icon("chevron-down")}</button>
+          <button type="button" class="icon-btn fb-btn" data-act="remove-fallback" data-role="${role}" data-fallback-index="${index}" aria-label="Remove fallback ${index + 1}" title="Remove fallback">${icon("x")}</button>
+        </span>
+        ${dupMessage ? `<span class="tag warn fb-dup" role="alert">${escapeHtml(dupMessage)}</span>` : ""}
+      </li>`;
+    }).join("");
+    const list = items ? `<ol class="fb-list" aria-label="Fallback tiers for ${role}">${items}</ol>` : "";
+    const addBtn = 1 + fallbacks.length < maxTiers
+      ? `<button id="add-fallback-${role}" type="button" class="link-btn fb-add" data-act="add-fallback" data-role="${role}">+ Add fallback</button>`
+      : "";
+    return `${list}${addBtn}`;
+  }
+
   function roleStateHtml(role: Role, saved: SetupDraft): string {
     if (state.loading || !state.target) return "";
     const current = draft.agents[role];
     const previous = saved.agents[role];
     if (!current) return '<span class="state-note">Not set</span>';
     if (!roleChanged(role, saved)) return `<span class="state-note">${icon("check")}Saved</span>`;
+    const previousFallbackCount = previous?.fallbacks?.length ?? 0;
     const was = !previous
       ? "not set"
       : modelChanged(role, saved)
         ? catalogModel(previous.harness, previous.model)?.name || previous.model
-        : `${previous.effort || "default"} effort`;
+        : effortChanged(role, saved)
+          ? `${previous.effort || "default"} effort`
+          : `${previousFallbackCount} ${previousFallbackCount === 1 ? "fallback" : "fallbacks"}`;
     return `<span class="was">was <span class="was-value">${escapeHtml(was)}</span></span><button type="button" class="link-btn" data-act="revert" data-role="${role}">${icon("undo-2")}Undo</button>`;
   }
 
   function pickerEntries() {
     const role = ui.pickerRole;
     const query = ui.pickerQuery.trim().toLowerCase();
-    const current = role ? draft.agents[role] : undefined;
-    const saved = role ? savedDraft().agents[role] : undefined;
+    const fallbackIndex = ui.pickerFallbackIndex;
+    const current = role
+      ? fallbackIndex !== undefined
+        ? draft.agents[role]?.fallbacks?.[fallbackIndex]
+        : draft.agents[role]
+      : undefined;
+    const saved = role
+      ? fallbackIndex !== undefined
+        ? savedDraft().agents[role]?.fallbacks?.[fallbackIndex]
+        : savedDraft().agents[role]
+      : undefined;
     const groups: Array<{ harness: string; note: string; off: boolean; items: Array<{ harness: string; model: string; saved: boolean; selected: boolean; custom: boolean }> }> = [];
     for (const harness of harnesses) {
       const entry = harnessEntry(harness);
@@ -945,7 +1108,7 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
       setClass(`role-row-${role}`, `r-row${changed ? " changed" : ""}${ready && !current ? " unbound" : ""}`);
       setHtml(`binding-${role}`, bindingHtml(role));
       setDisabled(`binding-${role}`, !ready);
-      setAttr(`binding-${role}`, "aria-expanded", String(ui.pickerRole === role));
+      setAttr(`binding-${role}`, "aria-expanded", String(ui.pickerRole === role && ui.pickerFallbackIndex === undefined));
 
       const noEffort = current?.harness === "opencode";
       const supported = current ? supportedEfforts(current.harness, current.model) : undefined;
@@ -959,6 +1122,7 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
       swapText(`effort-label-${role}`, "meter-label", !ready || !current || noEffort ? "" : current.effort || "default");
       swapText(`effort-note-${role}`, "meter-note", !ready ? "" : !current ? "No model yet" : noEffort ? "opencode sets its own effort" : "");
       setHtml(`role-state-${role}`, roleStateHtml(role, saved));
+      setHtml(`fallbacks-${role}`, fallbacksHtml(role, ready));
     }
 
     const mode = policyMode();
@@ -1016,7 +1180,8 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     swapText("autocompact-copy", "rt-copy", autocompactCopy);
 
     const names = ready ? changeNames(saved) : [];
-    const barError = state.error && !ui.drawer && state.target ? state.error : "";
+    const dupError = ready ? firstDuplicateError() : undefined;
+    const barError = !ui.drawer && state.target ? (dupError ?? state.error ?? "") : "";
     setClass("setup-bar", `savebar${names.length > 0 ? " dirty" : ""}${barError ? " has-error" : ""}`);
     const status = barError
       || (state.loading
@@ -1031,7 +1196,7 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     swapText("setup-action-status", "sb-status", status);
     swapText("setup-change-list", "sb-list", barError ? "" : names.join(", "));
     setDisabled("setup-discard", names.length === 0 || busy || !ready);
-    setDisabled("setup-review", names.length === 0 || busy || !ready);
+    setDisabled("setup-review", names.length === 0 || busy || !ready || Boolean(dupError));
 
     setClass("setup-scrim", `scrim${ui.drawer ? " open" : ""}`);
     setClass("setup-drawer", `drawer${ui.drawer ? " open" : ""}`);
@@ -1046,7 +1211,7 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     }).join("");
     if (setHtml("setup-confirmations", confirmHtml)) ui.confirmOff = {};
     const pending = offRoles.filter((role) => !ui.confirmOff[role]);
-    setDisabled("setup-apply", actionInFlight || !ui.reviewOk || pending.length > 0);
+    setDisabled("setup-apply", actionInFlight || !ui.reviewOk || pending.length > 0 || Boolean(dupError));
 
     setClass("setup-picker", `picker${ui.pickerRole ? " open" : ""}`);
     setAttr("setup-picker", "aria-hidden", String(!ui.pickerRole));
@@ -1059,10 +1224,14 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     options.onChange?.(state);
   }
 
+  function pickerAnchorId(role: Role, fallbackIndex?: number): string {
+    return fallbackIndex !== undefined ? `fallback-binding-${role}-${fallbackIndex}` : `binding-${role}`;
+  }
+
   function placePicker(): void {
     const role = ui.pickerRole;
     const picker = element("setup-picker");
-    const rect = role ? element(`binding-${role}`)?.getBoundingClientRect?.() : undefined;
+    const rect = role ? element(pickerAnchorId(role, ui.pickerFallbackIndex))?.getBoundingClientRect?.() : undefined;
     if (!picker?.style || !rect) return;
     const view = globalThis as { innerWidth?: number; innerHeight?: number };
     const width = Math.min(Math.max(rect.width, 380), (view.innerWidth ?? 1024) - 32);
@@ -1078,9 +1247,10 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     picker.style.transformOrigin = up ? "bottom left" : "top left";
   }
 
-  function openPicker(role: Role): void {
+  function openPicker(role: Role, fallbackIndex?: number): void {
     if (!state.target || state.loading) return;
     ui.pickerRole = role;
+    ui.pickerFallbackIndex = fallbackIndex;
     ui.pickerQuery = "";
     const search = element("setup-picker-search");
     if (search) search.value = "";
@@ -1094,10 +1264,12 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
 
   function closePicker(restoreFocus = true): void {
     const role = ui.pickerRole;
+    const fallbackIndex = ui.pickerFallbackIndex;
     if (!role) return;
     ui.pickerRole = undefined;
+    ui.pickerFallbackIndex = undefined;
     update();
-    if (restoreFocus) element(`binding-${role}`)?.focus?.();
+    if (restoreFocus) element(pickerAnchorId(role, fallbackIndex))?.focus?.();
   }
 
   function setPickerQuery(value: string): void {
@@ -1129,9 +1301,72 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
         effort = [...supported].reverse().find((level) => efforts.indexOf(level) <= wanted) ?? supported[0] ?? "";
       }
     }
-    draft.agents[role] = { harness, model, effort };
+    draft.agents[role] = {
+      harness,
+      model,
+      effort,
+      ...(previous?.fallbacks ? { fallbacks: previous.fallbacks } : {}),
+    };
     delete ui.confirmOff[role];
-    if (ui.pickerRole === role) closePicker(true);
+    if (ui.pickerRole === role && ui.pickerFallbackIndex === undefined) closePicker(true);
+    else update();
+  }
+
+  function addFallback(role: Role): void {
+    const current = draft.agents[role];
+    if (!current) return;
+    const fallbacks = current.fallbacks ?? [];
+    if (1 + fallbacks.length >= maxTiers) return;
+    current.fallbacks = [...fallbacks, { harness: "", model: "", effort: "" }];
+    update();
+  }
+
+  function removeFallback(role: Role, index: number): void {
+    const current = draft.agents[role];
+    if (!current?.fallbacks || index < 0 || index >= current.fallbacks.length) return;
+    const next = [...current.fallbacks];
+    next.splice(index, 1);
+    current.fallbacks = next;
+    if (ui.pickerRole === role && ui.pickerFallbackIndex !== undefined) {
+      closePicker(false);
+      return;
+    }
+    update();
+  }
+
+  function moveFallback(role: Role, index: number, delta: -1 | 1): void {
+    const current = draft.agents[role];
+    if (!current?.fallbacks) return;
+    const target = index + delta;
+    if (index < 0 || index >= current.fallbacks.length || target < 0 || target >= current.fallbacks.length) return;
+    const next = [...current.fallbacks];
+    const [item] = next.splice(index, 1);
+    next.splice(target, 0, item!);
+    current.fallbacks = next;
+    update();
+  }
+
+  function selectFallbackBinding(role: Role, index: number, harness: string, model: string): void {
+    const current = draft.agents[role];
+    if (!current?.fallbacks || index < 0 || index >= current.fallbacks.length) return;
+    const previous = current.fallbacks[index]!;
+    const saved = savedDraft().agents[role]?.fallbacks?.find((entry) => entry.harness === harness && entry.model === model);
+    let effort = harness === "opencode" ? "" : previous.effort;
+    if (harness !== "opencode") {
+      if (saved) {
+        effort = saved.effort;
+      } else {
+        const supported = supportedEfforts(harness, model);
+        if (effort && supported && !supported.includes(effort)) {
+          const wanted = efforts.indexOf(effort);
+          effort = [...supported].reverse().find((level) => efforts.indexOf(level) <= wanted) ?? supported[0] ?? "";
+        }
+      }
+    }
+    const next = [...current.fallbacks];
+    next[index] = { harness, model, effort };
+    current.fallbacks = next;
+    if (ui.pickerRole === role && ui.pickerFallbackIndex === index) closePicker(true);
     else update();
   }
 
@@ -1144,7 +1379,10 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
       } else if (key === "Enter") {
         event?.preventDefault?.();
         const item = pickerEntries().items[ui.pickerIndex];
-        if (item) selectBinding(ui.pickerRole, item.harness, item.model);
+        if (item) {
+          if (ui.pickerFallbackIndex !== undefined) selectFallbackBinding(ui.pickerRole, ui.pickerFallbackIndex, item.harness, item.model);
+          else selectBinding(ui.pickerRole, item.harness, item.model);
+        }
       } else if (key === "Escape") {
         event?.preventDefault?.();
         closePicker(true);
@@ -1232,6 +1470,12 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
 
   async function openReview(): Promise<{ ok: boolean; status: number; payload: unknown } | undefined> {
     if (changeNames().length === 0 || actionInFlight) return;
+    const dupError = firstDuplicateError();
+    if (dupError) {
+      state.error = dupError;
+      update();
+      return;
+    }
     try {
       buildSelection();
     } catch (error) {
@@ -1275,12 +1519,21 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     if (!actor || !act) return;
     const role = actor.getAttribute("data-role") as Role | null;
     const value = actor.getAttribute("data-value") ?? "";
+    const fallbackIndexAttr = actor.getAttribute("data-fallback-index");
+    const fallbackIndex = fallbackIndexAttr !== null && fallbackIndexAttr !== "" ? Number(fallbackIndexAttr) : undefined;
     if (act === "open-picker" && role) {
-      if (ui.pickerRole === role) closePicker(true);
-      else openPicker(role);
+      if (ui.pickerRole === role && ui.pickerFallbackIndex === fallbackIndex) closePicker(true);
+      else openPicker(role, fallbackIndex);
     } else if (act === "pick" && ui.pickerRole) {
-      selectBinding(ui.pickerRole, actor.getAttribute("data-harness") ?? "", actor.getAttribute("data-model") ?? "");
-    } else if (act === "effort" && role) setEffort(role, value);
+      const pickedHarness = actor.getAttribute("data-harness") ?? "";
+      const pickedModel = actor.getAttribute("data-model") ?? "";
+      if (ui.pickerFallbackIndex !== undefined) selectFallbackBinding(ui.pickerRole, ui.pickerFallbackIndex, pickedHarness, pickedModel);
+      else selectBinding(ui.pickerRole, pickedHarness, pickedModel);
+    } else if (act === "add-fallback" && role) addFallback(role);
+    else if (act === "remove-fallback" && role && fallbackIndex !== undefined) removeFallback(role, fallbackIndex);
+    else if (act === "move-fallback-up" && role && fallbackIndex !== undefined) moveFallback(role, fallbackIndex, -1);
+    else if (act === "move-fallback-down" && role && fallbackIndex !== undefined) moveFallback(role, fallbackIndex, 1);
+    else if (act === "effort" && role) setEffort(role, value);
     else if (act === "revert" && role) revertRole(role);
     else if (act === "preset") choosePreset(value);
     else if (act === "custom") chooseCustom();
@@ -1478,6 +1731,12 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
   }
 
   async function apply(values: SetupPageFormValues = readForm()): Promise<{ ok: boolean; status: number; payload: unknown } | undefined> {
+    const dupError = firstDuplicateError();
+    if (dupError) {
+      state.error = dupError;
+      update();
+      return;
+    }
     let selection: ReturnType<typeof buildSetupSelection>;
     try {
       selection = buildSelection(values);
@@ -1538,6 +1797,10 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     setPickerQuery,
     handleKey,
     selectBinding,
+    addFallback,
+    removeFallback,
+    moveFallback,
+    selectFallbackBinding,
     setEffort,
     revertRole,
     choosePreset,
@@ -1582,6 +1845,7 @@ function renderRoleRow(role: Role): string {
         <div class="r-model" role="cell"><button id="binding-${role}" class="model-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" data-act="open-picker" data-role="${role}" disabled><span class="model-sk"><span class="sr-only">Loading</span></span>${icon("chevron-down", "chev")}</button></div>
         <div class="r-effort" role="cell"><div id="effort-${role}" class="meter lvl-0" role="radiogroup" aria-label="Reasoning effort for ${role}"><span class="meter-segs">${segments}</span><span id="effort-label-${role}" class="meter-label"></span><span id="effort-note-${role}" class="meter-note"></span></div></div>
         <div id="role-state-${role}" class="r-state" role="cell"></div>
+        <div id="fallbacks-${role}" class="r-fallbacks" role="cell"></div>
       </div>`;
 }
 
@@ -1669,6 +1933,7 @@ export function renderSetupPage(_options: SetupPageOptions = {}): string {
   <div id="setup-toast" class="toast" role="status" aria-live="polite"></div>
   </div>`;
   const script = `
+    ${findDuplicateTierRows.toString()}
     ${buildSetupSelection.toString()}
     ${createSetupPageController.toString()}
     globalThis.setupPage = createSetupPageController({
@@ -1679,6 +1944,7 @@ export function renderSetupPage(_options: SetupPageOptions = {}): string {
         presets: ${JSON.stringify(ORCHESTRATOR_PRESETS)},
       }),
       roles: ${JSON.stringify(SETUP_ROLE_ORDER)},
+      maxTiers: ${MAX_ROLE_TIERS},
       presets: ${JSON.stringify(ORCHESTRATOR_PRESETS)},
       efforts: ${JSON.stringify(REASONING_EFFORTS)},
       harnesses: ${JSON.stringify(AGENT_IDS)},
@@ -1782,6 +2048,18 @@ ${LEVEL_RULES}
 .was{color:var(--text-faint);overflow-wrap:anywhere}.was-value{color:var(--text-muted);text-decoration:line-through;text-decoration-color:var(--text-faint)}
 .link-btn{display:inline-flex;align-items:center;gap:4px;padding:2px 4px;margin-left:-4px;border:0;border-radius:4px;background:none;color:var(--text-muted);font-size:12px}
 .link-btn .ico{width:13px;height:13px}.link-btn:hover{color:var(--text)}
+.r-fallbacks{grid-column:2/-1;display:flex;flex-direction:column;gap:6px;min-width:0}
+.r-fallbacks:empty{display:none}
+.fb-list{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none}
+.fb-row{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+.fb-index{flex:none;width:18px;color:var(--text-faint);font-size:11px;text-align:center}
+.fb-trigger{flex:1;min-width:200px;min-height:32px;padding:4px 10px}
+.fb-row.dup .fb-trigger{border-color:color-mix(in srgb,var(--amber) 55%,transparent)}
+.fb-controls{display:inline-flex;align-items:center;gap:4px;flex:none}
+.fb-btn{width:28px;height:28px}
+.fb-btn .ico-up{transform:rotate(180deg)}
+.fb-add{align-self:flex-start;margin-left:26px;font-size:11.5px}
+.fb-dup{flex:none}
 .bottom{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:48px}
 .cmp-wrap{overflow-x:auto;margin-inline:-4px;padding:0 4px 2px}
 .cmp{position:relative;display:grid;grid-template-columns:minmax(118px,.9fr) repeat(4,minmax(112px,1fr));grid-template-rows:repeat(4,auto);min-width:590px}
@@ -1927,6 +2205,7 @@ ${PICK_RULES}
   .r-row{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:10px 20px}
   .r-head{display:none}
   .r-state{flex-direction:row;align-items:center;flex-wrap:wrap;gap:10px}
+  .r-fallbacks{grid-column:1/-1}
   .bottom{grid-template-columns:minmax(0,1fr);gap:0}
 }
 @media (max-width:640px){

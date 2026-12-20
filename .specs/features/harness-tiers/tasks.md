@@ -1036,11 +1036,11 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] Usuário consegue adicionar, remover e mover fallbacks para cima/baixo na role e salvar na ordem exibida
-- [ ] Escolher `(harness, model)` duplicado em outro tier da role marca a linha repetida e bloqueia `setup-review`/`setup-apply`
-- [ ] Remover o último fallback envia `fallbacks: []` quando havia fallbacks salvos
-- [ ] Testes adicionados em `tests/setup-page.test.ts`
-- [ ] Gate passa: `npx vitest run tests/setup-page.test.ts && npx tsc --noEmit -p .`
+- [x] Usuário consegue adicionar, remover e mover fallbacks para cima/baixo na role e salvar na ordem exibida
+- [x] Escolher `(harness, model)` duplicado em outro tier da role marca a linha repetida e bloqueia `setup-review`/`setup-apply`
+- [x] Remover o último fallback envia `fallbacks: []` quando havia fallbacks salvos
+- [x] Testes adicionados em `tests/setup-page.test.ts`
+- [x] Gate passa: `npx vitest run tests/setup-page.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: unit
 **Gate**: full

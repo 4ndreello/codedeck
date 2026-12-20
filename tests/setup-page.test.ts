@@ -10,6 +10,7 @@ import type { RoleBinding } from "../src/config/config.js";
 import {
   buildSetupSelection,
   createSetupPageController,
+  findDuplicateTierRows,
   SETUP_PAGE,
   SETUP_POLICY_AXES,
   SETUP_ROLE_ORDER,
@@ -681,5 +682,195 @@ describe("setup page inline behavior", () => {
 
     await page.refreshCatalog();
     expect(calls).toEqual(["/api/setup/state", "/api/setup/catalog", "POST /api/setup/catalog/refresh"]);
+  });
+});
+
+describe("setup page fallback tier editor", () => {
+  it("adds, reorders, and removes fallbacks and sends them in the displayed order", async () => {
+    const { controller, el } = makeController();
+    await controller.start();
+
+    expect(el("fallbacks-reviewer").innerHTML).toContain('id="add-fallback-reviewer"');
+    expect(el("fallbacks-general").innerHTML).toBe("");
+
+    controller.addFallback("reviewer");
+    controller.selectFallbackBinding("reviewer", 0, "codex", "gpt-known");
+    controller.addFallback("reviewer");
+    controller.selectFallbackBinding("reviewer", 1, "opencode", "qwen");
+
+    expect(controller.changeNames()).toEqual(["Reviewer"]);
+    expect(controller.buildSelection()).toEqual({
+      agents: {
+        reviewer: {
+          harness: "claude",
+          model: "claude-sonnet-5",
+          effort: "high",
+          fallbacks: [
+            { harness: "codex", model: "gpt-known" },
+            { harness: "opencode", model: "qwen" },
+          ],
+        },
+      },
+    });
+    expect(el("fallbacks-reviewer").innerHTML).toContain('data-act="move-fallback-up"');
+    expect(el("fallbacks-reviewer").innerHTML).toContain('data-act="move-fallback-down"');
+    expect(el("fallbacks-reviewer").innerHTML).toContain('data-act="remove-fallback"');
+
+    controller.moveFallback("reviewer", 1, -1);
+    expect(controller.buildSelection().agents.reviewer?.fallbacks).toEqual([
+      { harness: "opencode", model: "qwen" },
+      { harness: "codex", model: "gpt-known" },
+    ]);
+
+    controller.moveFallback("reviewer", 0, 1);
+    expect(controller.buildSelection().agents.reviewer?.fallbacks).toEqual([
+      { harness: "codex", model: "gpt-known" },
+      { harness: "opencode", model: "qwen" },
+    ]);
+
+    controller.removeFallback("reviewer", 0);
+    expect(controller.buildSelection().agents.reviewer?.fallbacks).toEqual([
+      { harness: "opencode", model: "qwen" },
+    ]);
+
+    controller.removeFallback("reviewer", 0);
+    expect(controller.changeNames()).toEqual([]);
+    expect(controller.buildSelection()).toEqual({ agents: {} });
+  });
+
+  it("hides the add-fallback control once a role has 3 tiers and enforces the cap", async () => {
+    const { controller, el } = makeController();
+    await controller.start();
+
+    controller.addFallback("reviewer");
+    controller.selectFallbackBinding("reviewer", 0, "codex", "gpt-known");
+    expect(el("fallbacks-reviewer").innerHTML).toContain('id="add-fallback-reviewer"');
+
+    controller.addFallback("reviewer");
+    controller.selectFallbackBinding("reviewer", 1, "opencode", "qwen");
+    expect(el("fallbacks-reviewer").innerHTML).not.toContain('id="add-fallback-reviewer"');
+    expect(el("fallbacks-reviewer").innerHTML).not.toContain('data-act="add-fallback"');
+
+    controller.addFallback("reviewer");
+    expect(controller.draft.agents.reviewer?.fallbacks).toHaveLength(2);
+
+    controller.removeFallback("reviewer", 1);
+    expect(el("fallbacks-reviewer").innerHTML).toContain('id="add-fallback-reviewer"');
+  });
+
+  it("marks duplicate tier rows and blocks review and apply until resolved", async () => {
+    const { controller, el, posts } = makeController();
+    await controller.start();
+
+    controller.addFallback("reviewer");
+    controller.selectFallbackBinding("reviewer", 0, "claude", "claude-sonnet-5");
+
+    expect(el("fallbacks-reviewer").innerHTML).toContain("fb-row dup");
+    expect(el("fallbacks-reviewer").innerHTML).toContain("Duplicates primary");
+    expect(el("setup-bar").className).toContain("has-error");
+    expect(el("setup-review").disabled).toBe(true);
+    expect(el("setup-apply").disabled).toBe(true);
+
+    const reviewResult = await controller.openReview();
+    expect(reviewResult).toBeUndefined();
+    const applyResult = await controller.apply();
+    expect(applyResult).toBeUndefined();
+    expect(posts).toEqual([]);
+
+    controller.selectFallbackBinding("reviewer", 0, "codex", "gpt-known");
+    controller.addFallback("reviewer");
+    controller.selectFallbackBinding("reviewer", 1, "codex", "gpt-known");
+    expect(el("fallbacks-reviewer").innerHTML).toContain("Duplicates fallback #1");
+    expect(el("setup-review").disabled).toBe(true);
+
+    controller.selectFallbackBinding("reviewer", 1, "opencode", "qwen");
+    expect(el("fallbacks-reviewer").innerHTML).not.toContain("fb-row dup");
+    expect(el("setup-review").disabled).toBe(false);
+  });
+
+  it("sends fallbacks as an empty array when clearing saved fallbacks", async () => {
+    const stateWithFallbacks: SetupPageTargetState = {
+      ...STATE,
+      bindings: {
+        ...STATE.bindings,
+        reviewer: {
+          harness: "claude",
+          model: "claude-sonnet-5",
+          effort: "high",
+          fallbacks: [{ harness: "codex", model: "gpt-known" }],
+        },
+      },
+    };
+    const { controller, el } = makeController({}, () => undefined, stateWithFallbacks);
+    await controller.start();
+
+    expect(el("fallbacks-reviewer").innerHTML).toContain("GPT Known");
+    controller.removeFallback("reviewer", 0);
+
+    expect(controller.changeNames()).toEqual(["Reviewer"]);
+    expect(controller.buildSelection()).toEqual({
+      agents: {
+        reviewer: {
+          harness: "claude",
+          model: "claude-sonnet-5",
+          effort: "high",
+          fallbacks: [],
+        },
+      },
+    });
+    expect(el("role-state-reviewer").innerHTML).toContain("1 fallback");
+  });
+
+  it("detects duplicate tier rows and ignores empty fallback placeholders", () => {
+    const dups = findDuplicateTierRows(
+      { harness: "claude", model: "sonnet" },
+      [
+        { harness: "", model: "" },
+        { harness: "claude", model: "sonnet" },
+        { harness: "codex", model: "gpt" },
+        { harness: "codex", model: "gpt" },
+      ],
+    );
+
+    expect(dups.has(0)).toBe(false);
+    expect(dups.get(1)).toBe("Duplicates primary");
+    expect(dups.has(2)).toBe(false);
+    expect(dups.get(3)).toBe("Duplicates fallback #3");
+  });
+
+  it("preserves fallback ordering and rejects incomplete fallback values in buildSetupSelection", () => {
+    const ordered = build(form({
+      roles: {
+        reviewer: {
+          skip: false,
+          binding: "claude:claude-sonnet-5",
+          effort: "high",
+          fallbacks: [
+            { binding: "codex:gpt-known", effort: "medium" },
+            { binding: "opencode:qwen", effort: "high" },
+          ],
+        },
+      },
+    }), {});
+    expect(ordered.agents.reviewer).toEqual({
+      harness: "claude",
+      model: "claude-sonnet-5",
+      effort: "high",
+      fallbacks: [
+        { harness: "codex", model: "gpt-known", effort: "medium" },
+        { harness: "opencode", model: "qwen" },
+      ],
+    });
+
+    expect(() => build(form({
+      roles: {
+        reviewer: {
+          skip: false,
+          binding: "claude:claude-sonnet-5",
+          effort: "high",
+          fallbacks: [{ binding: "", effort: "keep" }],
+        },
+      },
+    }), {})).toThrow("Enter a harness:model value for reviewer fallback #1.");
   });
 });
