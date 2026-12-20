@@ -238,9 +238,9 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] `result` com `is_error: true` em Claude e Grok emite `session.failed` com `failure` preenchido
-- [ ] `tests/grok-driver.test.ts` (e novo teste de erro no parser Claude em `tests/failure.test.ts` ou `tests/events.test.ts`) confirma `failure` sem inventar padrão de `USAGE_LIMIT` para Claude/Grok
-- [ ] Gate passa: `npx vitest run tests/grok-driver.test.ts tests/failure.test.ts && npx tsc --noEmit -p .`
+- [x] `result` com `is_error: true` em Claude e Grok emite `session.failed` com `failure` preenchido
+- [x] `tests/grok-driver.test.ts` (e novo teste de erro no parser Claude em `tests/failure.test.ts` ou `tests/events.test.ts`) confirma `failure` sem inventar padrão de `USAGE_LIMIT` para Claude/Grok
+- [x] Gate passa: `npx vitest run tests/grok-driver.test.ts tests/failure.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: unit
 **Gate**: full

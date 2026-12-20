@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { classifyFailure, exitCodeForOutcome } from "../src/core/errors.js";
+import { parseClaudeLine } from "../src/drivers/claude/parser.js";
 
 describe("classifyFailure", () => {
   it("reads EPIPE / unhandled rejection as a retryable harness crash", () => {
@@ -117,5 +118,53 @@ describe("exitCodeForOutcome", () => {
     expect(exitCodeForOutcome({ status: "failed", failure: { code: "USAGE_LIMIT", blame: "infra", retryable: true } })).toBe(3);
     // No failure info on a failed session: assume task (1), never 0.
     expect(exitCodeForOutcome({ status: "failed" })).toBe(1);
+  });
+});
+
+describe("parseClaudeLine error results", () => {
+  it("populates structured failure on is_error results using exit_code and timestamp", () => {
+    const events = parseClaudeLine(
+      JSON.stringify({
+        type: "result",
+        is_error: true,
+        exit_code: 1,
+        timestamp: "2026-12-19T10:00:00.000Z",
+        result: "Claude hit a limit",
+      }),
+      "s1",
+    );
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      type: "session.failed",
+      error: "Claude hit a limit",
+      exitCode: 1,
+      failure: {
+        code: "TASK_ERROR",
+        blame: "task",
+        retryable: false,
+      },
+    });
+  });
+
+  it("populates failure for crash signatures and passes event timestamp", () => {
+    const events = parseClaudeLine(
+      JSON.stringify({
+        type: "result",
+        is_error: true,
+        timestamp: "2026-12-19T10:00:00.000Z",
+        error: "Unhandled rejection: EPIPE",
+      }),
+      "s1",
+    );
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      type: "session.failed",
+      failure: {
+        code: "HARNESS_CRASH",
+        blame: "harness",
+        retryable: true,
+        reason: "unhandled_rejection",
+      },
+    });
   });
 });

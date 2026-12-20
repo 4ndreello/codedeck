@@ -1,4 +1,5 @@
 import type { AgentEvent } from "../../core/events.js";
+import { classifyFailure } from "../../core/errors.js";
 
 export function parseClaudeLine(line: string, sessionId: string): AgentEvent[] {
   let obj: any;
@@ -96,12 +97,15 @@ export function parseClaudeLine(line: string, sessionId: string): AgentEvent[] {
   if (obj.type === "result") {
     const isError = obj.is_error || obj.subtype === "error" || obj.subtype === "failure";
     if (isError) {
+      const rawError = obj.result || obj.error || "Claude execution failed";
+      const error = typeof rawError === "string" ? rawError : JSON.stringify(rawError);
       events.push({
         type: "session.failed",
         sessionId,
         timestamp: ts,
-        error: obj.result || obj.error || "Claude execution failed",
+        error,
         exitCode: obj.exit_code,
+        failure: classifyFailure(error, obj.exit_code, undefined, { now: new Date(ts) }),
         raw,
       } as AgentEvent);
     } else {
