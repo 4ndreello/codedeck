@@ -1,3 +1,5 @@
+import { EFFORT_SUFFIX } from "./models.js";
+
 export interface ModelPrice {
   /** USD per 1,000,000 input tokens. */
   input: number;
@@ -64,6 +66,26 @@ export const MODEL_PRICES: Readonly<Record<string, ModelPrice>> = {
   "gemini-3.1-pro-low": { input: 2, output: 12, cached: 0.2 },
   "gemini-2.5-flash": { input: 0.3, output: 2.5, cached: 0.03 },
   "gemini-2.5-pro": { input: 1.25, output: 10, cached: 0.125 },
+
+  // OpenRouter list prices, fetched 2026-12-19. An effort suffix (-high,
+  // -medium) bills at the base model's price; see resolvePriceCandidate.
+  "claude-fable-5-2": { input: 8, output: 40, cached: 0.2 },
+  "claude-sonnet-5-5": { input: 2, output: 10, cached: 0.1 },
+  "claude-haiku-5-5": { input: 0.1, output: 0.5, cached: 0.01 },
+  "gpt-6-sol": { input: 2, output: 10, cached: 0.2 },
+  "gpt-6.1-sol": { input: 2, output: 10, cached: 0.1 },
+  "gpt-6.1-terra": { input: 1, output: 5, cached: 0.05 },
+  "gpt-6.2-sol": { input: 2, output: 10, cached: 0.1 },
+  "gpt-6.2-astra": { input: 8, output: 40, cached: 0.4 },
+  "gpt-6.3-astra": { input: 8, output: 40, cached: 0.4 },
+  "gemini-helium": { input: 1.5, output: 7.5, cached: 0.075 },
+  "gemini-4-neon": { input: 3, output: 15, cached: 0.15 },
+  "gemini-4-hydrogen": { input: 1.5, output: 7.5, cached: 0.075 },
+  "gemini-4-carbon": { input: 4, output: 20, cached: 0.2 },
+  "gemini-4-argon": { input: 4, output: 20, cached: 0.2 },
+  "deepseek-v4.1-flash": { input: 0.05, output: 0.48, cached: 0.018 },
+  // Not listed on OpenRouter; the -fast route bills as deepseek-v4.1-flash.
+  "deepseek-v4.1-flash-fast": { input: 0.05, output: 0.48, cached: 0.018 },
 };
 
 export interface SessionCostUsage {
@@ -147,6 +169,9 @@ function resolvePriceCandidate(candidate: string): ModelPrice | undefined {
 
     const withoutContext = modelId.replace(/\[[^\]]+\]$/, "");
     if (withoutContext !== modelId) pending.push(withoutContext);
+
+    const withoutEffort = modelId.replace(EFFORT_SUFFIX, "");
+    if (withoutEffort !== modelId) pending.push(withoutEffort);
   }
 }
 
