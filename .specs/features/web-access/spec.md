@@ -83,7 +83,7 @@ Tests and docs that pin the old values change with this feature: tests/web-secur
 | Loose token file permissions | If the existing file is readable or writable by group or others, `chmod 0600` before using it. | A hand-copied file must not stay world-readable. | n |
 | Who uses the stored token | The web child and the CLI in-process fallback. Unit tests keep a per-server random token unless they inject one. | Both servers must accept the same cookie, or the fallback would overwrite it (same cookie name, same host, RFC 6265 §8.5). | n |
 | Cookie lifetime | `Max-Age=31536000` (365 days), renewed on every page GET served with a valid cookie. | A bookmark keeps working for a year after the last visit. | n |
-| Accepted risk of a persistent token | The token no longer dies with the child: the `?t=` URL a command prints and the cookie (sent by the browser to any 127.0.0.1 port, RFC 6265 §8.5) stay valid until the file is deleted. Accepted for a single-user loopback tool; rotation by deleting the file is documented. | The alternative (a new link per restart) is the pain this feature removes. | n |
+| Accepted risk of a persistent token | The token no longer dies with the child: the `?t=` URL a command prints and the cookie stay valid until the file is deleted. Accepted for a single-user loopback tool; rotation by deleting the file is documented. Amended 2026-12-20: the cookie now lives on `codedeck.localhost`, so it no longer reaches every 127.0.0.1 port (RFC 6265 §8.5), and the file became `console-token`, which retired the token the old cookie carried. A local server that redirects the browser to `codedeck.localhost` on its own port still gets the cookie; accepted and documented. | The alternative (a new link per restart) is the pain this feature removes. | n |
 | Canonical host | `codedeck.localhost` (changed 2026-12-20, was `127.0.0.1`). A page GET whose Host is `localhost:<port>` or `127.0.0.1:<port>` answers 302 to `codedeck.localhost:<port>` with the path and query of `new URL(request.url, "http://codedeck.localhost:<port>")`, and expires the session cookie on the old host. | RFC 6265 §5.1.3: a cookie set for `127.0.0.1` is never sent to `localhost`; cookies ignore the port, so one set for `127.0.0.1` reaches every local server, while one set for `codedeck.localhost` reaches none but the console. Browsers resolve `*.localhost` to loopback (RFC 6761). Building from a parsed URL keeps an absolute-form request target out of `Location`. | n |
 | Where the eager start runs | In the `--daemon` entry, after `start()` resolves, not awaited. `Daemon.start()` itself does not start the web child. | Keeps tests that call `start()` from spawning a real child, and IPC never waits on the web stack. | n |
 | Stray gate daemons | `scripts/pty-gate.sh` and `scripts/rename-gate.sh` stop the daemon they started (from `$CODEDECK_DIR/daemon.pid`) in their EXIT trap. | With the eager start, an orphaned gate daemon would hold 7777 with another token and break the real bookmark. | n |
@@ -111,8 +111,8 @@ Tests and docs that pin the old values change with this feature: tests/web-secur
 5. WHEN the CLI serves in-process because the daemon cannot host the console THEN it SHALL resolve the token with the same procedure as the web child.  <!-- WA-05 -->
 6. WHEN a page GET carries a valid `?t=` THEN the server SHALL answer 303 with `Set-Cookie: codedeck_ui_token_<port>=<token>; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict`.  <!-- WA-06 -->
 7. WHEN a page GET carries a valid cookie and no valid `t` THEN the server SHALL serve the page with the same `Set-Cookie` header as WA-06.  <!-- WA-07 -->
-8. IF a page GET on `127.0.0.1:<port>` has no valid `t` and no valid cookie THEN the server SHALL answer 403 with the body `Run "codedeck ui" once in a terminal to open CodeDeck in this browser.`  <!-- WA-08 -->
-9. WHEN a page GET arrives with Host `localhost:<port>` or `127.0.0.1:<port>` THEN the server SHALL answer 302 with `Location: http://codedeck.localhost:<port><pathname><search>` taken from `new URL(request.url, "http://codedeck.localhost:<port>")` and a `Set-Cookie` that expires the session cookie on that host, before any token or cookie check.  <!-- WA-09 -->
+8. IF a page GET on `codedeck.localhost:<port>` (was `127.0.0.1:<port>` before 2026-12-20) has no valid `t` and no valid cookie THEN the server SHALL answer 403 with the body `Run "codedeck ui" once in a terminal to open CodeDeck in this browser.`  <!-- WA-08 -->
+9. WHEN a page GET arrives with Host `localhost:<port>`, `127.0.0.1:<port>` or `[::1]:<port>` THEN the server SHALL answer 302 with `Location: http://codedeck.localhost:<port><pathname><search>` taken from `new URL(request.url, "http://codedeck.localhost:<port>")` and a `Set-Cookie` that expires the session cookie on that host, before any token or cookie check.  <!-- WA-09 -->
 10. The server SHALL keep answering 403 `forbidden` to a request with any Host other than `codedeck.localhost:<port>`, `127.0.0.1:<port>` or `localhost:<port>`, to a POST without a valid cookie and same-origin `Origin`, and to an `/api/*` request without a valid cookie.  <!-- WA-10 -->
 
 **Independent Test**: run `codedeck ui` once, close the browser, kill the web child, run `codedeck setup --no-open`, then open `http://localhost:7777/setup` in a fresh browser window: the page loads without a token.
@@ -132,7 +132,7 @@ Tests and docs that pin the old values change with this feature: tests/web-secur
 3. WHEN a `web.ensure` arrives while another start is in flight THEN the supervisor SHALL wait for that start to settle and then apply its reuse and restart rules to the new request's own params, repeating the wait whenever it finds another start in flight, so that at most one start runs at a time.  <!-- WA-13 -->
 4. The `Daemon.start()` method SHALL NOT start a web child.  <!-- WA-14 -->
 
-**Independent Test**: stop the daemon, run `codedeck ps` (which starts the daemon), then `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:7777/` prints 403 instead of refusing the connection.
+**Independent Test**: stop the daemon, run `codedeck ps` (which starts the daemon), then `curl -s -o /dev/null -w '%{http_code}' http://codedeck.localhost:7777/` prints 403 instead of refusing the connection (`127.0.0.1:7777` prints 302 since 2026-12-20).
 
 ---
 
@@ -224,6 +224,6 @@ Tests and docs that pin the old values change with this feature: tests/web-secur
 ## Success Criteria
 
 - [ ] A `localhost:7777` bookmark opens setup after a browser restart and after a daemon restart, with no terminal step.
-- [ ] `curl` on `http://127.0.0.1:7777/` answers 403 within 5 s of the daemon starting.
+- [ ] `curl` on `http://codedeck.localhost:7777/` answers 403 within 5 s of the daemon starting.
 - [ ] Editing `web.port` and running one web command moves the console, with no daemon restart.
 - [ ] No existing 403 case in `tests/web-server.test.ts` or `tests/web-security.test.ts` starts accepting a request it rejected before.

@@ -13,12 +13,19 @@ export interface ResolveWebTokenOptions {
 }
 
 /**
+ * File of the console token. It was `web-token` while the console lived on
+ * 127.0.0.1, where the browser sent its cookie to every local server; the new
+ * name retires that token once, so a stale 127.0.0.1 cookie carries a dead one.
+ */
+export const WEB_TOKEN_FILE = "console-token";
+
+/**
  * The console token every web server on this machine shares, so a browser
  * cookie survives web child and daemon restarts. A new token is written to a
  * temp file and published with `link`, which never exposes a partial file.
  */
 export function resolveWebToken(options: ResolveWebTokenOptions = {}): string {
-  const file = path.join(options.dir ?? getPaths().base, "web-token");
+  const file = path.join(options.dir ?? getPaths().base, WEB_TOKEN_FILE);
   const stored = readToken(file);
   if (stored) return stored;
 

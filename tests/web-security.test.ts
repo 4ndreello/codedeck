@@ -302,6 +302,14 @@ describe("web request security", () => {
     expect(calls).toEqual(["page"]);
   });
 
+  it("sends an IPv6 loopback page GET to codedeck.localhost for a wildcard bind", async () => {
+    const networkInterfaces = vi.fn(() => makeInterfaces([{ address: "::1", family: "IPv6", internal: true }]));
+    const { handle } = await makeExtendedServer(networkInterfaces, () => "deck-host", { host: "0.0.0.0" });
+    const response = await request(handle, { path: "/page", host: `[::1]:${handle.port}` });
+    expect(response.status).toBe(302);
+    expect(response.headers.location).toBe(`http://codedeck.localhost:${handle.port}/page`);
+  });
+
   it("redirects localhost to codedeck.localhost for a wildcard bind", async () => {
     const { handle } = await makeServer("0.0.0.0");
 

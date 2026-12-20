@@ -183,7 +183,7 @@ Quando o bind é `127.0.0.1`, `0.0.0.0` ou `::`, a URL canônica de loopback é
 ou `localhost` para qualquer porta desse host, ou seja, para qualquer outro
 servidor local; um cookie de `codedeck.localhost` não vai para nenhum outro.
 Navegadores resolvem `*.localhost` para loopback sozinhos (RFC 6761). Uma página
-pedida em `127.0.0.1:<port>` ou `localhost:<port>` responde `302` para o mesmo
+pedida em `127.0.0.1:<port>`, `[::1]:<port>` ou `localhost:<port>` responde `302` para o mesmo
 caminho e query em `codedeck.localhost:<port>` (o `t` vai junto) e expira o
 cookie antigo daquele host (`Max-Age=0`). O servidor não faz esse
 redirecionamento para outros binds específicos.
@@ -195,7 +195,9 @@ nomes Tailscale no formato `<hostname>.<label>.ts.net`, com um ou mais labels.
 Outros sufixos são recusados. O bind padrão aceita apenas `codedeck.localhost`,
 `127.0.0.1` e `localhost`, e serve páginas só em `codedeck.localhost`.
 
-O token fica em `~/.codedeck/web-token` (modo 0600) e vale para todo servidor
+O token fica em `~/.codedeck/console-token` (modo 0600; até o console ir para
+`codedeck.localhost` era `~/.codedeck/web-token`, que deixou de ser lido para
+aposentar o token que o cookie de `127.0.0.1` levava) e vale para todo servidor
 do console, inclusive o fallback no próprio processo, então um bookmark
 sobrevive a restarts do filho e do daemon. Para trocar o token, apague o arquivo:
 o próximo filho que subir grava um novo. O review

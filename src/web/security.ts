@@ -200,7 +200,7 @@ function sessionCookie(security: WebSecurity): string {
 }
 
 // Pages live on codedeck.localhost only, so the session cookie is set for a
-// name no other local server answers to. A 127.0.0.1 or localhost bookmark,
+// name no other local server answers to. A 127.0.0.1, [::1] or localhost bookmark,
 // token link included, is sent there, and the cookie an older console set
 // for that host is expired on the way, so the browser stops sending it to
 // the other servers on the machine.
@@ -212,7 +212,8 @@ function redirectToCanonicalHost(
   const canonical = `${WEB_LOOPBACK_NAME}:${security.port}`;
   if (webBaseUrl(security.host, security.port) !== `http://${canonical}`) return false;
   const host = request.headers.host?.toLowerCase();
-  if (host !== `localhost:${security.port}` && host !== `${DEFAULT_WEB_HOST}:${security.port}`) return false;
+  const old = [`localhost:${security.port}`, `${DEFAULT_WEB_HOST}:${security.port}`, `[::1]:${security.port}`];
+  if (!host || !old.includes(host)) return false;
   let url: URL;
   try {
     url = new URL(request.url || "/", `http://${canonical}`);
