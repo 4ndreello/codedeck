@@ -8,8 +8,16 @@ import type { WebRoute } from "./server.js";
 
 /** claude, codex, opencode, omp, antigravity, grok. */
 export const SUPPORTED_HARNESSES = 6;
-/** Detection spawns every harness binary, so the sidebar reuses one answer for a minute. */
-export const DETECTION_TTL_MS = 60_000;
+/**
+ * Detection spawns every harness binary, so the sidebar reuses one answer for
+ * ten minutes: a harness is rarely installed or removed while a console is open.
+ */
+export const DETECTION_TTL_MS = 600_000;
+/**
+ * The sidebar counts tolerate a few seconds: on the Now and Runs pages the
+ * page's own 2 s poll keeps a snapshot this young, so the sidebar reads nothing.
+ */
+export const SHELL_NOW_MAX_AGE_MS = 5_000;
 
 export interface ShellStatus {
   needsYou: number;
@@ -26,7 +34,8 @@ export interface HarnessDetection {
 }
 
 export interface ShellRoutesOptions {
-  loadNow: () => Promise<NowSnapshot>;
+  /** The shared Now loader; `maxAgeMs` lets it answer with a snapshot that young. */
+  loadNow: (maxAgeMs?: number) => Promise<NowSnapshot>;
   /** How many harnesses (or which ones) are installed on this machine. */
   detectHarnesses?: () => Promise<number | readonly string[] | HarnessDetection>;
   /** Quota snapshots plus active cooldowns; read-only and best effort. */
@@ -102,7 +111,7 @@ export function createShellRoutes(options: ShellRoutesOptions): WebRoute[] {
         return;
       }
       try {
-        const snapshot = await options.loadNow();
+        const snapshot = await options.loadNow(SHELL_NOW_MAX_AGE_MS);
         const count = detection ? detection.detected : null;
         const detected = detection?.harnesses ?? null;
         let quota: HarnessQuota[] = [];

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { AgentEvent } from "../src/core/events.js";
 import type { Session } from "../src/core/session.js";
-import { classifyNeed, createNowLoader, createNowRoutes, lastAssistantMessage } from "../src/web/now-routes.js";
+import { NOW_REUSE_MS, classifyNeed, createNowLoader, createNowRoutes, lastAssistantMessage } from "../src/web/now-routes.js";
+import { sessionTreeOf } from "../src/web/sessions-routes.js";
 import { callRoute } from "./helpers/route-call.js";
 
 const NOW = new Date("2026-12-19T12:00:00.000Z");
@@ -21,10 +22,15 @@ interface Fixture {
   diffs?: Record<string, string[] | Error>;
 }
 
-function loader(fixture: Fixture) {
-  const calls = { events: [] as string[], diff: [] as string[] };
+/** Each call of the default clock is a reuse window later, so every load reads again. */
+function loader(fixture: Fixture, clock?: () => number) {
+  const calls = { events: [] as string[], diff: [] as string[], list: 0 };
+  let tick = 0;
   const load = createNowLoader({
-    listSessions: async () => fixture.sessions,
+    listSessions: async () => {
+      calls.list += 1;
+      return fixture.sessions;
+    },
     recentEvents: async (id) => {
       calls.events.push(id);
       const value = fixture.events?.[id] ?? [];
@@ -38,6 +44,7 @@ function loader(fixture: Fixture) {
       return { files: value };
     },
     now: () => NOW,
+    clock: clock ?? (() => (tick += NOW_REUSE_MS)),
   });
   return { load, calls };
 }
@@ -237,6 +244,79 @@ describe("now snapshot", () => {
     fixture.sessions = [session({ id: "r", updatedAt: new Date("2026-12-19T11:59:00.000Z") })];
     fixture.events = { r: [message("Anything else?")] };
     expect((await load()).needsYou.map((item) => item.kind)).toEqual(["question"]);
+  });
+});
+
+describe("snapshot reuse", () => {
+  const fixture = (): Fixture => ({
+    sessions: [session({ id: "w", status: "working" }), session({ id: "f", status: "failed" })],
+    events: { w: [message("thinking")] },
+  });
+
+  it("shares one read between concurrent callers and reuses it inside the window", async () => {
+    let time = 0;
+    const { load, calls } = loader(fixture(), () => time);
+    const [first, second] = await Promise.all([load(), load()]);
+    expect(second).toBe(first);
+    expect(calls.list).toBe(1);
+    expect(calls.events).toEqual(["w"]);
+
+    time += NOW_REUSE_MS - 1;
+    expect(await load()).toBe(first);
+    expect(calls.list).toBe(1);
+
+    time += 1;
+    expect(await load()).not.toBe(first);
+    expect(calls.list).toBe(2);
+    expect(calls.events).toEqual(["w", "w"]);
+  });
+
+  it("takes a longer age from a caller that tolerates it", async () => {
+    let time = 0;
+    const { load, calls } = loader(fixture(), () => time);
+    const first = await load();
+    time += 4_000;
+    expect(await load(5_000)).toBe(first);
+    expect(calls.list).toBe(1);
+    expect(await load()).not.toBe(first);
+    expect(calls.list).toBe(2);
+  });
+
+  it("reads again after invalidate, even while a read is in flight", async () => {
+    const time = 0;
+    const { load, calls } = loader(fixture(), () => time);
+    const first = await load();
+    load.invalidate();
+    const second = await load();
+    expect(second).not.toBe(first);
+    expect(calls.list).toBe(2);
+
+    const inFlight = load(0);
+    load.invalidate();
+    const third = await load();
+    expect(await inFlight).not.toBe(third);
+    // The read that began before invalidate is not kept for later callers.
+    expect(await load()).toBe(third);
+    expect(calls.list).toBe(4);
+  });
+
+  it("does not keep a failed read", async () => {
+    let fail = true;
+    const load = createNowLoader({
+      listSessions: async () => { if (fail) throw new Error("daemon down"); return []; },
+      clock: () => 0,
+    });
+    await expect(load()).rejects.toThrow("daemon down");
+    fail = false;
+    expect((await load()).needsYou).toEqual([]);
+  });
+
+  it("remembers the session tree each snapshot was built from", async () => {
+    const { load } = loader(fixture());
+    const snapshot = await load();
+    const tree = sessionTreeOf(snapshot);
+    expect(tree?.runs.flatMap((run) => run.roots.map((root) => root.id)).sort()).toEqual(["f", "w"]);
+    expect(snapshot.running.map((run) => run.runId)).toEqual(["run-1"]);
   });
 });
 
