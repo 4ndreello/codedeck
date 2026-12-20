@@ -2,7 +2,7 @@
 
 Agents that call CodeDeck read its events from `codedeck run --json` (NDJSON on stdout), `codedeck logs <id> --json`, `codedeck show <id> --json` and the daemon socket (`session.subscribe`, `session.logs`; see [protocol.md](protocol.md)). This page is the contract for those events, the failure object they carry and the exit codes of `run` and `wait`. It is version 1, and it is frozen.
 
-`tests/event-contract-v1.test.ts` pins everything here, and `src/core/events.ts` checks at compile time that the lists below match the TypeScript interfaces.
+`tests/event-contract-v1.test.ts` pins the event types, required fields, failure codes, blames and exit codes, and `src/core/events.ts` checks at compile time that the event types and each type's top-level required fields match the TypeScript interfaces.
 
 ## Version
 
@@ -18,16 +18,19 @@ These changes stay inside v1, so consumers must ignore event types, failure code
 - a new failure `code`
 - a new optional field on an event or on the failure object
 
+- a new value for `message.role`, `file.changed.change` or `session.fallback.reason`: consumers must treat a value they do not know as unknown, not as an error
+
 These are breaking and raise the version to 2:
 
 - removing or renaming an event type, a field, a failure code or a blame
+- a new `blame` value, because the exit code is derived from `blame`
 - making an optional field required, or a required field optional
 - changing the type or the meaning of a value, including which `blame` a `code` carries
 - changing what an exit code means
 
 ## Events
 
-Every event has `type`, `sessionId` (CodeDeck's session ID) and `timestamp` (ISO 8601). It may also have `agent` (the harness), `sequence` (position in the session's log, from 1), `raw` (the harness's original payload, kept for debugging), `sourceKey` (used internally to drop duplicates after a daemon restart) and `schemaVersion`.
+Every event has `type`, `sessionId` (CodeDeck's session ID) and `timestamp` (ISO 8601). It may also have `agent` (the harness), `sequence` (reserved; nothing sets it today), `raw` (the harness's original payload, kept for debugging), `sourceKey` (used internally to drop duplicates after a daemon restart) and `schemaVersion`.
 
 | `type` | Required fields | Optional fields |
 | --- | --- | --- |
@@ -48,7 +51,7 @@ Every event has `type`, `sessionId` (CodeDeck's session ID) and `timestamp` (ISO
 | `session.fallback` | `from { harness, model }`, `to { harness, model }`, `reason` (`USAGE_LIMIT`, `COOLDOWN`), `tier` | |
 | `error` | `error` | |
 
-A session ends with exactly one terminal event, `session.completed` or `session.failed`. A harness that dies without one gets a synthesized `session.failed`; it is never reported as `session.completed`.
+A session's log can hold more than one terminal event (`session.completed` or `session.failed`): a tier that hits `USAGE_LIMIT` writes its `session.failed` before the next tier takes over, and `send` starts a new turn on a finished session under the same ID. The last terminal event is the outcome, and the session's `status` and `failure` (`codedeck show <id> --json`) are authoritative. A harness that dies without a terminal event gets a synthesized `session.failed`; it is never reported as `session.completed`.
 
 `usage.updated` with `incremental: true` is a delta for one step; without it, the usage is the session's running total.
 
@@ -62,21 +65,21 @@ A session ends with exactly one terminal event, `session.completed` or `session.
 | `blame` | `harness`, `task` or `infra`, required | who has to act |
 | `retryable` | boolean, required | whether running the same thing again can succeed |
 | `reason` | string | e.g. `unhandled_rejection`, `EPIPE`, `segfault` |
-| `detail` | string | the first 300 characters of the error text |
+| `detail` | string | a short excerpt of the error text, usually its first 300 characters |
 | `where` | string | where inside the harness it failed |
 | `signal` | string | the fatal signal, e.g. `SIGSEGV` |
 | `resetsAt` | ISO 8601 string | when a usage limit resets, if the harness said |
 
 | `code` | `blame` | `retryable` | When |
 | --- | --- | --- | --- |
-| `HARNESS_CRASH` | `harness` | true | the harness process died: EPIPE, unhandled rejection, fatal signal |
+| `HARNESS_CRASH` | `harness` | true, except false with `reason: pid_reused` | the harness process died (EPIPE, unhandled rejection, fatal signal), its event stream ended without a terminal event, or after a daemon restart its PID belongs to another process (`pid_reused`) |
 | `TASK_ERROR` | `task` | false | the agent's work failed; running it unchanged won't help |
 | `SPAWN_FAILED` | `infra` | false when the binary is missing (`ENOENT`), true otherwise | the harness binary could not start |
 | `TIMEOUT` | | | reserved; nothing emits it today |
 | `SHUTDOWN` | `infra` | true | the daemon shut down (poweroff, reboot, logout); the session is `interrupted` |
 | `STORE_BUSY` | `infra` | true | CodeDeck's SQLite store was locked; the harness may still be running |
 | `USAGE_LIMIT` | `infra` | true | the harness account hit its usage limit; may carry `resetsAt` |
-| `UNKNOWN` | `harness` | true | the stream ended with no recognizable cause |
+| `UNKNOWN` | `harness` | true | an error with no known signature: a harness-reported error none of the patterns match, a driver exception, or a start failure with no system error code |
 
 `USAGE_LIMIT` is detected for codex, antigravity and opencode, the harnesses with captured samples.
 
@@ -87,6 +90,6 @@ A session ends with exactly one terminal event, `session.completed` or `session.
 | Code | Meaning |
 | --- | --- |
 | 0 | completed or stopped, or interrupted without an infra failure |
-| 1 | `blame: task`, or a failure with no classification: change the task |
-| 2 | `blame: harness`: the harness crashed; resume with `send` or retry |
-| 3 | `blame: infra`: no tier left after `USAGE_LIMIT`, daemon, worktree, spawn, or an `interrupted` session after shutdown |
+| 1 | `blame: task`, or a failed or orphaned session with no `failure`: change the task |
+| 2 | `blame: harness` (failed or orphaned): the harness crashed; resume with `send` or retry when `retryable` |
+| 3 | `blame: infra`: no tier left after `USAGE_LIMIT`, daemon, worktree, spawn, or an `interrupted` session after shutdown. Also CLI usage errors before a session starts (no effort bound, invalid model or effort, unknown card) and a session `wait` cannot look up |

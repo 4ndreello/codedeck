@@ -162,7 +162,7 @@ describe("harness parsers emit v1 events", () => {
   ];
 
   it.each(samples)("%s %s", (_harness, file, parse) => {
-    const lines = fs.readFileSync(file, "utf8").split("\n").filter((line) => line.trim());
+    const lines = fs.readFileSync(new URL(`../${file}`, import.meta.url), "utf8").split("\n").filter((line) => line.trim());
     const events = lines.flatMap((line) => parse(line, "contract-session"));
     expect(events.length).toBeGreaterThan(0);
     for (const event of events) {
