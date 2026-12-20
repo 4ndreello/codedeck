@@ -2426,6 +2426,9 @@ class Daemon {
       }
     }
     this.finishHeal(sessionId);
+    // Every event of the turn is persisted: keep only what later lifecycle
+    // checks read, not the runtime's process handle, tailers and emitter.
+    try { driver.release?.(sessionId); } catch {}
     // A message queued while the turn ran starts now as the next turn.
     // tryDispatch rechecks resumability under the lifecycle lock; a stale
     // or unresumable slot stays put for a manual send.
