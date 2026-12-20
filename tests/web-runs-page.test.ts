@@ -518,4 +518,49 @@ describe("Runs page script", () => {
     expect(line).toBeDefined();
     expect(line.children[1].children[0].innerHTML).toContain(ICON_PATHS.flow);
   });
+
+  it("shows origin to current harness with both logos when a worker fell back", async () => {
+    const page = open(snapshot([run("A", [
+      done("switched", { role: "general", agent: "opencode", originAgent: "claude" }),
+      done("same", { role: "reviewer", agent: "claude", originAgent: "claude" }),
+    ])]));
+    await page.settle();
+
+    const switchedTag = page.workerRow("switched").find((element) => element.getAttribute("data-agent") !== null)!;
+    expect(switchedTag.getAttribute("data-agent")).toBe("opencode");
+    expect(switchedTag.text.replace(/\s+/g, " ").trim()).toBe("claude → opencode");
+    const logos = switchedTag.children.filter((child) => child.className.includes("logo"));
+    expect(logos.map((el) => el.innerHTML)).toEqual([
+      expect.stringContaining('<use href="#hi-claude"/>'),
+      expect.stringContaining('<use href="#hi-opencode"/>'),
+    ]);
+
+    const sameTag = page.workerRow("same").find((element) => element.getAttribute("data-agent") !== null)!;
+    expect(sameTag.text.trim()).toBe("claude");
+    expect(sameTag.text).not.toContain("→");
+  });
+
+  it("shows Account limit and resetsAt in worker detail for USAGE_LIMIT failures", async () => {
+    const withReset = open(snapshot([run("A", [
+      done("w1", {
+        status: "failed",
+        need: "failed",
+        failure: { code: "USAGE_LIMIT", blame: "infra", retryable: true, resetsAt: "2026-12-19T18:30:00.000Z" },
+      }),
+    ])]));
+    await withReset.settle();
+    expect(withReset.detail.text).toContain("Account limit");
+    expect(withReset.detail.text).toContain("2026-12-19T18:30:00.000Z");
+
+    const withoutReset = open(snapshot([run("A", [
+      done("w2", {
+        status: "failed",
+        need: "failed",
+        failure: { code: "USAGE_LIMIT", blame: "infra", retryable: true },
+      }),
+    ])]));
+    await withoutReset.settle();
+    expect(withoutReset.detail.text).toContain("Account limit");
+    expect(withoutReset.detail.text).not.toContain("resets");
+  });
 });

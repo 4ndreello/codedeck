@@ -979,10 +979,10 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] Worker que desceu de tier mostra harness de origem e atual (ex.: `"claude → opencode"`) na lista
-- [ ] Detalhe de falha `USAGE_LIMIT` exibe `"Account limit"` e `resetsAt` quando presente
-- [ ] Testes adicionados em `tests/web-runs-page.test.ts`
-- [ ] Gate passa: `npx vitest run tests/web-runs-page.test.ts && npx tsc --noEmit -p .`
+- [x] Worker que desceu de tier mostra harness de origem e atual (ex.: `"claude → opencode"`) na lista
+- [x] Detalhe de falha `USAGE_LIMIT` exibe `"Account limit"` e `resetsAt` quando presente
+- [x] Testes adicionados em `tests/web-runs-page.test.ts`
+- [x] Gate passa: `npx vitest run tests/web-runs-page.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: unit
 **Gate**: full

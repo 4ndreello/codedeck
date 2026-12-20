@@ -136,6 +136,20 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     });
   }
 
+  function workerWho(node) {
+    if (!node.originAgent || node.originAgent === node.agent) return who(node.role, node.agent, 14);
+    return [
+      node.role ? h("span", { class: "tag", "data-role": node.role }, [roleEl(node.role, 14), h("span", { text: node.role })]) : null,
+      h("span", { class: "tag", "data-agent": node.agent }, [
+        harnessEl(node.originAgent, 14),
+        h("span", { text: node.originAgent }),
+        h("span", { "aria-hidden": "true", text: "\\u2192" }),
+        harnessEl(node.agent, 14),
+        h("span", { text: node.agent })
+      ])
+    ];
+  }
+
   function tree(run, nodes, depth) {
     var rows = [];
     nodes.forEach(function (node) {
@@ -150,7 +164,7 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
           h("span", { class: "title", text: node.name || node.role || node.id }),
           workerSub(node, kind)
         ]),
-        h("span", { class: "figure who" }, who(node.role, node.agent, 14))
+        h("span", { class: "figure who" }, workerWho(node))
       ]));
       rows = rows.concat(tree(run, node.children, depth + 1));
     });
@@ -174,6 +188,9 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
       h("ul", { class: "meta" }, whoItems(node.role, node.agent).concat([
         metaItem("cpu", node.model),
         metaItem("gauge", node.effort),
+        node.failure && node.failure.code === "USAGE_LIMIT"
+          ? metaItem("alert", node.failure.resetsAt ? "Account limit \\u00b7 resets " + node.failure.resetsAt : "Account limit")
+          : null,
         metaItem("file", node.tokens ? node.tokens.toLocaleString("en-US") + " tokens" : ""),
         metaItem("coin", money(node.cost))
       ]))
