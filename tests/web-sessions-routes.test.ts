@@ -203,6 +203,31 @@ describe("GET /api/sessions", () => {
     expect(asked).toEqual([false, true, false]);
   });
 
+  it("asks for one row past the page and says whether more sessions exist", async () => {
+    const limits: (number | undefined)[] = [];
+    const many = Array.from({ length: 5 }, (_, index) => session({ id: `s${index}`, runId: `s${index}`, status: "completed", updatedAt: new Date(Date.parse(T) - index * 60_000) }));
+    const created = createSessionsRoutes({
+      listSessions: async (_all, limit) => { limits.push(limit); return many.slice(0, limit); },
+      recentEvents: async () => [],
+      now: () => new Date(T),
+    });
+    const first = (await callRoute(created, "/api/sessions?all=1&limit=3")).json;
+    expect(limits).toEqual([4]);
+    expect(first.more).toBe(true);
+    expect(first.limit).toBe(3);
+    expect(first.runs.map((run: { runId: string }) => run.runId)).toEqual(["s0", "s1", "s2"]);
+    const rest = (await callRoute(created, "/api/sessions?all=1&limit=5")).json;
+    expect(rest.more).toBe(false);
+    expect(rest.runs).toHaveLength(5);
+  });
+
+  it("pages 100 sessions unless a sane limit is asked for", async () => {
+    const limits: (number | undefined)[] = [];
+    const created = createSessionsRoutes({ listSessions: async (_all, limit) => { limits.push(limit); return []; }, recentEvents: async () => [], now: () => new Date(T) });
+    for (const query of ["", "?limit=0", "?limit=-3", "?limit=abc", "?limit=2.5", "?limit=50000"]) await callRoute(created, `/api/sessions${query}`);
+    expect(limits).toEqual([101, 101, 101, 101, 101, 1000]);
+  });
+
   it("gives every node a null need when no source is wired", async () => {
     const { created } = routes();
     const root = (await callRoute(created, "/api/sessions")).json.runs[0].roots[0];

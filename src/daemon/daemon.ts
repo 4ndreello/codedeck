@@ -78,6 +78,11 @@ function resolveRequestSandbox(value: unknown): CodexSandbox | undefined {
 // Read-boundary liveness: serve a corpse as "dead" (same rule `ps` shows)
 // instead of the stale stored "working". Returns the same object when no
 // correction applies, so callers can skip copies; never mutates the store.
+/** Rows `session.list` returns: 100 unless the caller asks for 1 to 1000. */
+export function sessionListLimit(value: unknown): number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 ? Math.min(value, 1000) : 100;
+}
+
 function withLiveStatus(s: Session): Session {
   if (s.pid == null) return s;
   const status = liveStatus(s.status, s.pid, processAlive(s.pid));
@@ -1321,7 +1326,7 @@ class Daemon {
       case "session.list": {
         const p = params as any;
         const all = p?.all;
-        const rawList = this.sessions.list(100, all).map(withLiveStatus);
+        const rawList = this.sessions.list(sessionListLimit(p?.limit), all).map(withLiveStatus);
         const origins = this.events.listFirstFallbackBySession(rawList.map((s) => s.id));
         const list = rawList.map((s) => {
           const origin = origins.get(s.id);

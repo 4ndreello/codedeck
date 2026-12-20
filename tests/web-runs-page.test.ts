@@ -28,6 +28,7 @@ const done = (id: string, extra: Partial<SessionNode> = {}) => node({ id, status
 interface Options {
   search?: string;
   older?: SessionsSnapshot;
+  more?: (limit: number) => SessionsSnapshot;
   events?: Record<string, { message: string | null; events: { time: string; kind: string; argument: string }[] }>;
   post?: (url: string, body: any) => FakeResponse | Promise<FakeResponse>;
 }
@@ -51,6 +52,7 @@ function open(initial: SessionsSnapshot | Error, options: Options = {}) {
         return jsonResponse({ id, ...(options.events?.[id] ?? { message: null, events: [] }) });
       }
       if (url === "/api/sessions?all=1") return jsonResponse(options.older ?? page.sessions);
+      if (url.startsWith("/api/sessions?all=1&limit=")) return jsonResponse(options.more?.(Number(url.slice(url.lastIndexOf("=") + 1))) ?? page.sessions);
       if (page.sessions instanceof Error) throw page.sessions;
       return jsonResponse(page.sessions);
     },
@@ -193,6 +195,25 @@ describe("Runs page script", () => {
     expect(page.gets).toContain("/api/sessions?all=1");
     expect(page.list.text).toMatch(/Older.*yesterday/s);
     expect(page.list.find((element) => element.getAttribute("data-older") === "1")).toBeUndefined();
+  });
+
+  it("loads the next page of older sessions when Show more is pressed", async () => {
+    const page1 = { ...snapshot([...TWO_RUNS().runs, run("Y", [done("yesterday", { runId: "Y" })], "2026-12-18T12:00:00.000Z")]), more: true, limit: 100 };
+    const page2 = { ...snapshot([...page1.runs, run("Z", [done("last-week", { runId: "Z" })], "2026-12-12T12:00:00.000Z")]), more: false, limit: 200 };
+    const page = open(TWO_RUNS(), { older: page1, more: (limit) => (limit === 200 ? page2 : page1) });
+    await page.settle();
+    page.list.find((element) => element.getAttribute("data-older") === "1")!.click();
+    await page.settle();
+    const more = () => page.list.find((element) => element.getAttribute("data-more") === "1");
+    expect(page.list.text).toContain("yesterday");
+    expect(page.list.text).not.toContain("last-week");
+    more()!.click();
+    await page.settle();
+    expect(page.gets).toContain("/api/sessions?all=1&limit=200");
+    expect(page.list.text).toMatch(/Older.*yesterday.*last-week/s);
+    expect(more()).toBeUndefined();
+    await page.poll();
+    expect(page.gets.at(-1)?.startsWith("/api/sessions/events") ? page.gets.at(-2) : page.gets.at(-1)).toBe("/api/sessions?all=1&limit=200");
   });
 
   it("stops an active worker through /api/sessions/stop", async () => {

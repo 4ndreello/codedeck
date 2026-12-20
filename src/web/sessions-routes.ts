@@ -57,11 +57,23 @@ export interface SessionsSnapshot {
   generatedAt: string;
   active: number;
   runs: SessionRun[];
+  /** Set by GET /api/sessions: more sessions exist past `limit`. */
+  more?: boolean;
+  limit?: number;
+}
+
+/** Sessions one page of GET /api/sessions holds, and the most a page may ask for. */
+export const SESSIONS_PAGE = 100;
+export const SESSIONS_PAGE_MAX = 999;
+
+function pageLimit(value: string | null): number {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed >= 1 ? Math.min(parsed, SESSIONS_PAGE_MAX) : SESSIONS_PAGE;
 }
 
 export interface SessionsRoutesOptions {
-  /** `all` lifts the 24 h window of the default listing. */
-  listSessions?: (all?: boolean) => Promise<Session[]>;
+  /** `all` lifts the 24 h window of the default listing; `limit` caps the rows, newest first. */
+  listSessions?: (all?: boolean, limit?: number) => Promise<Session[]>;
   /** Source of each session's need kind; omitted, every node has `need: null`. */
   loadNow?: () => Promise<NowSnapshot>;
   recentEvents?: (id: string) => Promise<AgentEvent[]>;
@@ -339,8 +351,8 @@ export async function loadSessionsSnapshot(options: Required<Pick<SessionsRoutes
   return snapshotFromSessions(await options.listSessions(), options.recentEvents, options.now?.() ?? new Date());
 }
 
-async function ipcListSessions(all = false): Promise<Session[]> {
-  const result = await new IpcClient().request<{ sessions: Session[] }>("session.list", { all });
+async function ipcListSessions(all = false, limit = SESSIONS_PAGE): Promise<Session[]> {
+  const result = await new IpcClient().request<{ sessions: Session[] }>("session.list", { all, limit });
   return result.sessions ?? [];
 }
 
@@ -391,9 +403,14 @@ export function createSessionsRoutes(options: SessionsRoutesOptions = {}): WebRo
           return;
         }
         try {
-          const all = new URL(request.url ?? "/", "http://localhost").searchParams.get("all") === "1";
-          const [sessions, needs] = await Promise.all([listSessions(all), needKinds(options.loadNow)]);
-          const snapshot = await snapshotFromSessions(sessions, recentEvents, options.now?.() ?? new Date());
+          const params = new URL(request.url ?? "/", "http://localhost").searchParams;
+          const all = params.get("all") === "1";
+          const limit = pageLimit(params.get("limit"));
+          // One row past the page says whether there is more to show.
+          const [listed, needs] = await Promise.all([listSessions(all, limit + 1), needKinds(options.loadNow)]);
+          const more = listed.length > limit;
+          const sessions = more ? listed.slice(0, limit) : listed;
+          const snapshot: SessionsSnapshot = { ...await snapshotFromSessions(sessions, recentEvents, options.now?.() ?? new Date()), more, limit };
           for (const node of snapshot.runs.flatMap((run) => flatten(run.roots))) node.need = needs.get(node.id) ?? null;
           writeJson(response, 200, snapshot);
         } catch (error) {

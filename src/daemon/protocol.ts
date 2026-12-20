@@ -115,7 +115,8 @@ export interface LinkNativeSessionRequest {
 
 export interface ListSessionsRequest {
   method: "session.list";
-  params: { all?: boolean; json?: boolean };
+  /** limit: most rows to return, newest first (default 100, at most 1000). */
+  params: { all?: boolean; json?: boolean; limit?: number };
 }
 
 export interface GetSessionRequest {

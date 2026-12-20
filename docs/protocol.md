@@ -53,7 +53,8 @@ para o cooldown quando a falha não informa `resetsAt`.
 - `session.get`: inclui `fallbacks` (eventos `session.fallback` em ordem) quando
   a sessão trocou de tier.
 - `session.list`: inclui `originAgent` (harness do primeiro `from`) nas sessões
-  que tiveram `session.fallback`.
+  que tiveram `session.fallback`. Aceita `limit` (inteiro de 1 a 1000, padrão
+  100): quantas sessões devolver, das mais recentes para as mais antigas.
 - `doctor`: inclui `cooldowns` (lista de `{ harness, until, reason?, updatedAt }`)
   com os cooldowns ativos no SQLite (`harness_cooldowns`).
 
