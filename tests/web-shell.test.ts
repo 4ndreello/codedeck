@@ -153,6 +153,7 @@ describe("renderShell", () => {
     expect(phone).toContain(".sidebar { position: sticky; top: 0;");
     expect(phone).toContain(".sidebar nav { flex: 1; flex-direction: row;");
     expect(phone).toContain(".sidebar .brand span, .sidebar .new-run, .sidebar .sidebar-foot { display: none; }");
+    expect(SHELL_SCRIPT).toContain(`current.scrollIntoView({ block: "nearest", inline: "center" })`);
   });
 
   it("references no other origin", () => {

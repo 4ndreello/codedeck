@@ -569,7 +569,8 @@ describe("Runs page script", () => {
       const page = open(TWO_RUNS());
       await page.settle();
       const scrolled: unknown[] = [];
-      (page.detail as unknown as { scrollIntoView: (options: unknown) => void }).scrollIntoView = (options) => { scrolled.push(options); };
+      // The detail column (the pane's parent) carries the scroll margin, so it is what scrolls.
+      (page.detail as unknown as { parentNode: unknown }).parentNode = { scrollIntoView: (options: unknown) => { scrolled.push(options); } };
       page.context.matchMedia = (query: string) => ({ matches: query === "(max-width: 767px)" ? narrow : false });
       page.runRow("B").click();
       expect(scrolled).toEqual(narrow ? [{ block: "start", behavior: "smooth" }] : []);

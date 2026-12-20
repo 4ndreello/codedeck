@@ -197,11 +197,11 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--link); outline-
   .sidebar { position: sticky; top: 0; z-index: 20; flex-direction: row; align-items: center; gap: 4px; padding: 6px 8px; background: var(--bg); }
   .sidebar .brand { flex: none; padding: 0 6px; }
   .sidebar .brand span, .sidebar .new-run, .sidebar .sidebar-foot { display: none; }
-  .sidebar nav { flex: 1; flex-direction: row; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .sidebar nav { flex: 1; flex-direction: row; min-width: 0; padding: 4px 4px; overflow-x: auto; scrollbar-width: none; }
   .sidebar nav a { flex: none; height: 36px; padding: 0 10px; }
   .sidebar nav .count { margin-left: 2px; }
   /* A row picked in the list scrolls the detail to the top, clear of the bar. */
-  .detail-col { scroll-margin-top: 56px; }
+  .detail-col { scroll-margin-top: 64px; }
 }
 `;
 
@@ -446,6 +446,11 @@ export const SHELL_SCRIPT = `
     });
     document.addEventListener("scroll", positionQuota, true);
     window.addEventListener("resize", positionQuota);
+  }
+  // On a phone the destinations scroll sideways: start with the current one in view.
+  var current = document.querySelector('.sidebar nav a[aria-current="page"]');
+  if (current && current.scrollIntoView && window.matchMedia && window.matchMedia("(max-width: 767px)").matches) {
+    current.scrollIntoView({ block: "nearest", inline: "center" });
   }
   refresh();
   setInterval(refresh, 10000);
