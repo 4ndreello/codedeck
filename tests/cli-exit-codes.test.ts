@@ -42,6 +42,12 @@ describe("CLI exit codes", () => {
     expect(await exitCodeFor(["board", "add"])).toBe(3);
   });
 
+  it("exits 3 when help is shown as an error for a missing command", async () => {
+    expect(await exitCodeFor([])).toBe(3);
+    expect(await exitCodeFor(["board"])).toBe(3);
+    expect(await exitCodeFor(["claims"])).toBe(3);
+  });
+
   it("exits 0 for --help and --version", async () => {
     expect(await exitCodeFor(["--help"])).toBe(0);
     expect(await exitCodeFor(["run", "--help"])).toBe(0);

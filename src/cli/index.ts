@@ -122,16 +122,16 @@ function isCommanderError(err: unknown): err is Error & { code: string; exitCode
   return err instanceof Error && typeof code === "string" && code.startsWith("commander.");
 }
 
-// Help and version requests end commander's parse by "exiting" 0.
-const COMMANDER_SUCCESS_CODES = new Set(["commander.helpDisplayed", "commander.version", "commander.help"]);
-
 /**
  * Exit code for an error that escaped the CLI. README "Exit codes": 1 is a
  * failed task and 3 covers usage and infra errors, so a bad option, a missing
  * argument, an unknown command or an unexpected throw is 3, never 1.
  */
 export function exitCodeForCliError(err: unknown): number {
-  if (isCommanderError(err) && COMMANDER_SUCCESS_CODES.has(err.code)) return 0;
+  // Commander's own exitCode tells a help or version request (0) from help
+  // shown as an error on stderr (1: bare `codedeck`, `board` with no
+  // subcommand), which is a usage error like any other.
+  if (isCommanderError(err) && err.exitCode === 0) return 0;
   return 3;
 }
 
