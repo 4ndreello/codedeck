@@ -18,8 +18,10 @@ vi.mock("../src/daemon/ipc.js", () => ({
 }));
 
 const resolverInstances = vi.hoisted(() => ({ count: 0 }));
+const readRemoteProject = vi.hoisted(() => vi.fn(async (_dir: string): Promise<string | null> => null));
 
 vi.mock("../src/git/remote-project.js", () => ({
+  readRemoteProject,
   RemoteProjectResolver: class {
     constructor() {
       resolverInstances.count += 1;
@@ -98,6 +100,8 @@ function runProgramWithDependencies(argv: string[], dependencies: UsageCommandDe
 
 beforeEach(() => {
   process.exitCode = undefined;
+  readRemoteProject.mockReset();
+  readRemoteProject.mockResolvedValue(null);
   logs = [];
   errors = [];
   ensureDaemonStarted.mockClear();
@@ -365,6 +369,62 @@ describe("usage CLI", () => {
       model: "gpt-5.6-luna",
       agent: "codex",
     });
+  });
+});
+
+describe("usage --current", () => {
+  let configDir: string;
+
+  beforeEach(() => {
+    configDir = fs.mkdtempSync(path.join(os.tmpdir(), "usage-current-"));
+    vi.stubEnv("CODEDECK_CONFIG_DIR", configDir);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    fs.rmSync(configDir, { recursive: true, force: true });
+  });
+
+  it("filters by the cwd's remote project, so every worktree of it counts", async () => {
+    request.mockResolvedValue(usageResult);
+    vi.spyOn(process, "cwd").mockReturnValue("/home/me/web-wt/feature");
+    readRemoteProject.mockResolvedValue("acme/web");
+
+    await runProgram(["--today", "--current", "--json"]);
+
+    expect(readRemoteProject).toHaveBeenCalledWith("/home/me/web-wt/feature");
+    expect(request).toHaveBeenCalledWith("usage.query", expect.objectContaining({ repository: "acme/web" }));
+  });
+
+  it("uses the alias that files the cwd's remote", async () => {
+    fs.writeFileSync(path.join(configDir, "config.json"), JSON.stringify({
+      projectAliases: [{ name: "acme", match: ["acme/"] }],
+    }));
+    request.mockResolvedValue(usageResult);
+    vi.spyOn(process, "cwd").mockReturnValue("/home/me/web");
+    readRemoteProject.mockResolvedValue("acme/web");
+
+    await runProgram(["--today", "--current", "--json"]);
+
+    expect(request).toHaveBeenCalledWith("usage.query", expect.objectContaining({ repository: "acme" }));
+  });
+
+  it("keeps filtering by the cwd path when it has no remote", async () => {
+    request.mockResolvedValue(usageResult);
+    vi.spyOn(process, "cwd").mockReturnValue("/scratch/notes");
+
+    await runProgram(["--today", "--current", "--json"]);
+
+    expect(request).toHaveBeenCalledWith("usage.query", expect.objectContaining({ repository: "/scratch/notes" }));
+  });
+
+  it("does not look up a remote without --current", async () => {
+    request.mockResolvedValue(usageResult);
+
+    await runProgram(["--today", "--repo", "x", "--json"]);
+
+    expect(readRemoteProject).not.toHaveBeenCalled();
+    expect(request).toHaveBeenCalledWith("usage.query", expect.objectContaining({ repository: "x" }));
   });
 });
 

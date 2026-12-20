@@ -139,6 +139,27 @@ export async function fetchUsageQuery(params: UsageQueryParams): Promise<UsageQu
   }
 }
 
+/**
+ * The repository filter for `--current`: the project the cwd's sessions are
+ * grouped under, its git remote's `owner/repo` (or the alias that files it),
+ * so a run from any worktree also counts the main checkout and every other
+ * worktree. A cwd without a remote keeps filtering by its path.
+ */
+export async function resolveCurrentRepository(cwd: string): Promise<string> {
+  const { readRemoteProject } = await import("../../git/remote-project.js");
+  const remote = await readRemoteProject(cwd);
+  if (!remote) return cwd;
+  const [{ loadConfig, resolveProjectAliases }, { normalizeProjectName }] = await Promise.all([
+    import("../../config/config.js"),
+    import("../../store/sessions.js"),
+  ]);
+  return normalizeProjectName(
+    { repository: cwd, cwd },
+    resolveProjectAliases(loadConfig()),
+    new Map([[cwd, remote]]),
+  );
+}
+
 export function registerUsageCommand(program: Command, dependencies: UsageCommandDependencies = {}): void {
   const queryUsage = dependencies.fetchUsageQuery ?? fetchUsageQuery;
   // The statusline runs this command every two seconds, so what only some
@@ -156,7 +177,7 @@ export function registerUsageCommand(program: Command, dependencies: UsageComman
     .option("--until <date>", "end date (YYYY-MM-DD or ISO)")
     .option("--all", "include all historical usage")
     .option("-r, --repo <repo>", "filter by project (owner/repo), repository or working directory")
-    .option("-c, --current", "filter by current working directory repository")
+    .option("-c, --current", "filter by the current directory's project (its git remote)")
     .option("-m, --model <model>", "filter by model name")
     .option("-a, --agent <agent>", "filter by agent harness (e.g. codex, claude)")
     .option("--by <dimension>", "group by dimension: day, repo, model, agent, run, origin")
@@ -226,6 +247,7 @@ export function registerUsageCommand(program: Command, dependencies: UsageComman
       // 2. Aggregate Analytics Branch
       const cwd = process.cwd();
       const queryParams = buildUsageQueryParams(opts, cwd, new Date());
+      if (opts.current) queryParams.repository = await resolveCurrentRepository(cwd);
 
       if (opts.web) {
         const [{ parseOptionalWebPort }, { launchWebPage }] = await Promise.all([
