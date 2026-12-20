@@ -10,6 +10,7 @@ import type { AgentEvent, SessionFallbackEvent } from "../src/core/events.js";
 import type { FailureInfo } from "../src/core/errors.js";
 import * as roles from "../src/core/roles.js";
 import { resolvePluginDir, resolveRolePrompt } from "../src/core/roles.js";
+import { processStartTime } from "../src/utils/process.js";
 import type { AgentId } from "../src/core/session.js";
 import {
   fakeSocket,
@@ -1147,6 +1148,59 @@ describe("Daemon harness tier fallback (TIER-07..TIER-13)", { timeout: 15000 }, 
     expect(seam(daemon).events.listByType(sessionId, "session.fallback")).toHaveLength(0);
     expect(tier2.starts).toHaveLength(0);
     expect(fs.existsSync(path.join(logsDir, `${sessionId}.tier-0.ndjson`))).toBe(false);
+  });
+
+  // TIER-13 / dedupe: after a restart, a session on tier 2 or 3 reattaches
+  // with its rotation namespace. Without it the tier's own log replays as
+  // generation 0 and collides with tier 1's keys in the event store.
+  it("reattaches a session on tier 2 with the log generation of its tier", async () => {
+    daemon = new Daemon();
+
+    const attached: unknown[] = [];
+    const tier1 = makeFakeDriver("claude");
+    const tier2 = makeFakeDriver("opencode", {
+      nativeIdForStart: () => "opencode-native-tier-2",
+    });
+    const claudeDriver: AgentDriver = {
+      ...tier1.driver,
+      capabilities: () => ({ resume: true, streamEvents: true } as never),
+      attach: async (req) => { attached.push(req); },
+    };
+    const opencodeDriver: AgentDriver = {
+      ...tier2.driver,
+      attach: async (req) => { attached.push(req); },
+    };
+    seam(daemon).registry.register(claudeDriver);
+    seam(daemon).registry.register(opencodeDriver);
+
+    const sessionId = "sess-reattach-tier-2";
+    const logsDir = path.join(codedeckDir, "logs");
+    fs.mkdirSync(logsDir, { recursive: true });
+    fs.writeFileSync(path.join(logsDir, `${sessionId}.ndjson`), "{\"type\":\"message\"}\n", "utf8");
+    seed(daemon, sessionId, "working", {
+      agent: "opencode",
+      model: "deepseek-r1",
+      role: "general",
+      cwd: workDir,
+      pid: process.pid,
+      pidStartTime: processStartTime(process.pid),
+      logOffset: 0,
+      stderrOffset: 0,
+    });
+    seam(daemon).events.append(sessionId, {
+      type: "session.fallback",
+      sessionId,
+      timestamp: new Date().toISOString(),
+      from: { harness: "claude", model: "claude-opus-4" },
+      to: { harness: "opencode", model: "deepseek-r1" },
+      reason: "USAGE_LIMIT",
+      tier: 1,
+    } as AgentEvent);
+
+    await seam(daemon).recover();
+
+    expect(attached).toHaveLength(1);
+    expect(attached[0]).toMatchObject({ sessionId, logGeneration: 1 });
   });
 
   it("boot recovery starts the pending tier once for emit_and_start and start_only and never retries a tier already tried", async () => {
