@@ -733,11 +733,11 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] `set` mantém o `until` mais tardio quando chamado duas vezes com horários diferentes
-- [ ] `listActive` oculta cooldowns expirados (`until <= now`) e sobrevive ao fechamento/reabertura do banco
-- [ ] `clear` remove o cooldown do harness imediatamente
-- [ ] Novo arquivo `tests/cooldown-store.test.ts` cobre todos os comportamentos acima
-- [ ] Gate passa: `npx vitest run tests/cooldown-store.test.ts && npx tsc --noEmit -p .`
+- [x] `set` mantém o `until` mais tardio quando chamado duas vezes com horários diferentes
+- [x] `listActive` oculta cooldowns expirados (`until <= now`) e sobrevive ao fechamento/reabertura do banco
+- [x] `clear` remove o cooldown do harness imediatamente
+- [x] Novo arquivo `tests/cooldown-store.test.ts` cobre todos os comportamentos acima
+- [x] Gate passa: `npx vitest run tests/cooldown-store.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: integration
 **Gate**: full
