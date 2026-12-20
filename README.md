@@ -90,7 +90,7 @@ The daemon owns the sessions. The CLI only follows events — closing the termin
 | `npx codedeck wait <id> [--json]` | Wait for a session to reach a terminal state without polling |
 | `npx codedeck ps [--all] [--json]` | List recent sessions |
 | `npx codedeck show <id> [--json]` | Show session details |
-| `npx codedeck logs <id> [--follow] [--json] [--raw]` | Show normalized events |
+| `npx codedeck logs <id> [--follow] [--json] [--raw]` | Show normalized events (the newest 1000; `--follow --json` streams NDJSON) |
 | `npx codedeck send <id> "<msg>"` | Continue a session (new turn) |
 | `npx codedeck stop <id>` | Graceful interrupt → SIGTERM → SIGKILL |
 | `npx codedeck diff <id> [--stat] [--json]` | Git diff against base commit |
@@ -333,7 +333,7 @@ runs skip harnesses on cooldown and emit `session.fallback` with `reason: "COOLD
 }
 ```
 
-### Exit codes (`codedeck run` and `codedeck wait`)
+### Exit codes (`codedeck run`, `codedeck wait` and `codedeck logs --follow`)
 
 | Code | Meaning |
 |------|---------|

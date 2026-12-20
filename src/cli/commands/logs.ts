@@ -1,6 +1,7 @@
 import type { Command } from "commander";
 import { IpcClient } from "../../daemon/ipc.js";
 import { isTerminalStatus } from "../../core/session.js";
+import { exitCodeForOutcome } from "../../core/errors.js";
 
 export function formatEvent(ev: any): string {
   const t = new Date(ev.timestamp).toLocaleTimeString();
@@ -48,7 +49,7 @@ export function registerLogsCommand(program: Command): void {
     .description("Show normalized session logs (human, JSON, or raw)")
     .argument("<id>", "session id (prefix allowed, e.g. a83f)")
     .option("--follow", "follow logs in real time (Ctrl+C to detach, session keeps running)")
-    .option("--json", "output JSON array of normalized events")
+    .option("--json", "output JSON array of normalized events (NDJSON with --follow)")
     .option("--raw", "output raw harness payloads (debug)")
     .action(async (id: string, opts: any) => {
       const client = new IpcClient();
@@ -64,8 +65,13 @@ export function registerLogsCommand(program: Command): void {
       const events = result.events || [];
 
       if (opts.json) {
-        console.log(JSON.stringify(events, null, 2));
-        if (!opts.follow) return;
+        if (!opts.follow) {
+          console.log(JSON.stringify(events, null, 2));
+          return;
+        }
+        // Follow mode streams NDJSON: one event per line, history first, so
+        // the whole stdout stays parseable line by line.
+        for (const ev of events) console.log(JSON.stringify(ev));
       } else if (opts.raw) {
         for (const ev of events) {
           console.log(JSON.stringify(ev.raw || ev, null, 2));
@@ -89,10 +95,18 @@ export function registerLogsCommand(program: Command): void {
 
       if (!opts.follow) return;
 
+      // Human banners go to stderr in --json so stdout carries only NDJSON.
+      const banner = (line: string) => {
+        if (opts.json) console.error(line);
+        else console.log(line);
+      };
+
       // Follow mode: subscribe
-      console.log(`\n— following ${id} (Ctrl+C to exit) —\n`);
+      banner(`\n— following ${id} (Ctrl+C to exit) —\n`);
 
       let off = () => {};
+      let followDone = false;
+      let settling: Promise<void> | null = null;
       const onEvent = (ev: any) => {
         if (opts.json) {
           console.log(JSON.stringify(ev));
@@ -107,32 +121,45 @@ export function registerLogsCommand(program: Command): void {
         }
       };
 
+      const finish = (session: { status?: string; failure?: any }, label: string): void => {
+        if (followDone) return;
+        followDone = true;
+        banner(label);
+        off();
+        process.exit(exitCodeForOutcome(session));
+      };
+
       // A terminal frame is not the end while the daemon is still switching
       // tiers: it persists the intermediate USAGE_LIMIT failure with the row
       // left working and starts the next tier. Only a terminal row ends the
-      // follow, including the exit status.
-      const finishIfTerminal = async (ev: any): Promise<void> => {
-        let status: string | undefined;
-        let failure: any;
-        try {
-          const info: any = await client.request("session.get", { id });
-          status = info.session.status;
-          failure = info.session.failure;
-        } catch {
-          status = undefined;
-        }
-        if (status !== undefined && !isTerminalStatus(status as any)) return;
-        const failed = status !== undefined
-          ? status === "failed" || status === "orphaned" || status === "interrupted"
-          : ev.type === "session.failed";
-        console.log(`\n— session ${failed ? "failed" : "completed"} —`);
-        off();
-        process.exit(failed ? 1 : 0);
+      // follow, and its outcome sets the exit code (same mapping as run/wait).
+      const finishIfTerminal = (ev?: any): Promise<void> => {
+        if (followDone) return Promise.resolve();
+        settling ??= (async () => {
+          try {
+            const info: any = await client.request("session.get", { id });
+            const { status, failure } = info.session;
+            if (!isTerminalStatus(status)) return;
+            finish({ status, failure }, `\n— session ${status} —`);
+          } catch {
+            // Store unreachable: the terminal frame is all we have.
+            if (!ev) return;
+            const outcome = ev.type === "session.failed"
+              ? { status: "failed", failure: ev.failure }
+              : { status: "completed" };
+            finish(outcome, `\n— session ${outcome.status} —`);
+          } finally {
+            settling = null;
+          }
+        })();
+        return settling;
       };
 
+      // The stream ending (done frame or socket close) is not an outcome by
+      // itself: read the row, and keep polling below if it is still active.
       off = client.subscribe(id, onEvent, () => {
-        console.log("\n— stream ended —");
-        process.exit(0);
+        if (!followDone) banner("\n— stream ended —");
+        void finishIfTerminal();
       }, (err) => {
         console.error(`Subscribe error: ${err.message}`);
         process.exit(1);
@@ -140,23 +167,20 @@ export function registerLogsCommand(program: Command): void {
 
 
       process.on("SIGINT", () => {
-        console.log("\nDetached.");
+        banner("\nDetached.");
         off();
         process.exit(0);
       });
 
       // Also poll status as fallback
       const poll = async () => {
-        while (true) {
+        while (!followDone) {
           await new Promise((r) => setTimeout(r, 2000));
+          if (followDone) return;
           try {
             const info: any = await client.request("session.get", { id });
-            const status = info.session.status;
-            if (["completed", "failed", "stopped"].includes(status)) {
-              console.log(`\nSession ${status}`);
-              off();
-              process.exit(status === "failed" ? 1 : 0);
-            }
+            const { status, failure } = info.session;
+            if (isTerminalStatus(status)) finish({ status, failure }, `\nSession ${status}`);
           } catch {}
         }
       };
