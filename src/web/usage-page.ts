@@ -709,10 +709,11 @@ export const USAGE_CSS = `
 .section-head input[type="search"] { width: 200px; padding: 0 10px; }
 /* Model, repository, harness and origin sit two by two when there is room. */
 .breakdowns { display: grid; grid-template-columns: minmax(0, 1fr); }
-@media (min-width: 1200px) {
+@media (min-width: 1440px) {
   .breakdowns { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 48px; }
   .breakdowns .usage-lines .share-pct, .breakdowns .usage-lines .tokens { display: none; }
   .breakdowns .share-bar { width: 96px; }
+  .breakdowns .usage-lines .sessions { width: 88px; }
 }
 .tabs { margin: 12px 0 0; }
 .table-scroll { width: 100%; margin: 8px 0 0; overflow-x: auto; }
