@@ -9,8 +9,6 @@ import {
   captureUsageSearchFocus,
   csvQuote,
   createUsageChartView,
-  donutSlices,
-  donutCenterFontSize,
   formatChartTooltip,
   formatCompact,
   formatCost,
@@ -19,15 +17,14 @@ import {
   filterAndSortUsageRows,
   normalizeUsageInterval,
   previousWindow,
-  renderDonutSvg,
   renderLineChartSvg,
-  renderModelLegend,
-  renderSparklineSvg,
+  renderUsageLines,
   renderUsageFilterOptions,
   renderUsageTableRows,
   restoreUsageSearchFocus,
   renderUsagePage,
   startUsagePage,
+  topRows,
   USAGE_CSS,
   toUsagePageData,
   USAGE_PAGE,
@@ -423,15 +420,16 @@ describe("usage page behavior", () => {
 });
 
 describe("usage page formatting and chart helpers", () => {
-  it("escapes hostile labels in SVG titles, the model legend and table rows", () => {
+  it("escapes hostile labels in SVG titles, breakdown lines and table rows", () => {
     const hostile = { ...bucket, key: '<img src=x onerror=alert(1)>', label: '<img src=x onerror=alert(1)>' };
-    const donut = renderDonutSvg([hostile]);
     const line = renderLineChartSvg([hostile]);
-    const legend = renderModelLegend([hostile]);
+    const lines = renderUsageLines([hostile], hostile.costUsd, "model");
+    const harness = renderUsageLines([hostile], hostile.costUsd, "agent");
     const table = renderUsageTableRows([hostile], hostile.costUsd, false);
-    for (const html of [donut, line, legend, table]) expect(html).not.toMatch(/<img\b/i);
-    expect(donut).toContain("&lt;img");
+    for (const html of [line, lines, harness, table]) expect(html).not.toMatch(/<img\b/i);
     expect(line).toContain("&lt;img");
+    expect(lines).toContain("&lt;img");
+    expect(harness).toContain('href="#hi-&lt;img');
   });
 
   it("filters rows before applying the top ten limit", () => {
@@ -528,19 +526,20 @@ describe("usage page formatting and chart helpers", () => {
       else process.env.TZ = priorTimezone;
     }
   });
-  it("groups model slices into the top six plus Other and formats the donut center as spend", () => {
+  it("folds rows past the top six into Other and lists them with their share of spend", () => {
     const rows = Array.from({ length: 8 }, (_, index) => ({ ...bucket, key: `model-${index}`, label: `model-${index}`, costUsd: 8 - index }));
-    const slices = donutSlices(rows);
-    expect(slices).toHaveLength(7);
-    expect(slices.at(-1)?.label).toBe("Other");
-    expect(slices.reduce((sum, row) => sum + row.costUsd, 0)).toBe(rows.reduce((sum, row) => sum + row.costUsd, 0));
-    expect(renderDonutSvg(rows)).toContain("$36.00");
-    const legend = renderModelLegend(rows);
-    expect((legend.match(/class="legend-row"/g) ?? [])).toHaveLength(7);
-    expect(legend).toContain("model-5");
-    expect(legend).toContain("Other");
-    expect(donutCenterFontSize("$1,890.76")).toBe(10);
-    expect(renderDonutSvg([{ ...bucket, costUsd: 1890.76 }])).toContain('font-size:10px');
+    const top = topRows(rows);
+    expect(top).toHaveLength(7);
+    expect(top.at(-1)?.label).toBe("Other");
+    expect(top.reduce((sum, row) => sum + row.costUsd, 0)).toBe(rows.reduce((sum, row) => sum + row.costUsd, 0));
+    const lines = renderUsageLines(top, 36, "model");
+    expect(lines.match(/<li /g)).toHaveLength(7);
+    expect(lines).toContain("model-5");
+    expect(lines).toContain("Other");
+    expect(lines).toContain("22.2% of spend");
+    expect(lines).toContain("$8.00");
+    expect(renderUsageLines([{ ...bucket, costUsd: 0, costComplete: false }], 0, "repo")).toContain('<span class="pill">unpriced</span>');
+    expect(renderUsageLines([], 0, "repo")).toContain("No usage in this range");
     expect(formatChartTooltip({ ...bucket, totalTokens: 16_756_717 }, "totalTokens")).toEqual({ text: "Codex · 16.8M", title: "16756717" });
   });
   it("renders measured-width charts with stable axis text and a crosshair", () => {
@@ -549,17 +548,10 @@ describe("usage page formatting and chart helpers", () => {
     const wide = renderLineChartSvg(rows, "costUsd", 1200);
     expect(narrow).toContain('width="360" height="248" viewBox="0 0 360 248"');
     expect(wide).toContain('width="1200" height="248" viewBox="0 0 1200 248"');
-    expect(USAGE_CSS.match(/\.axis\{font:(\d+)px/)?.[1]).toBe("11");
+    expect(USAGE_CSS.match(/\.axis \{ font: (\d+)px/)?.[1]).toBe("12");
     expect(narrow).toContain('class="chart-crosshair" data-crosshair');
     expect(narrow).not.toContain('preserveAspectRatio="none"');
     expect(renderLineChartSvg([])).toContain("No usage in this range");
-    expect(renderDonutSvg([])).toContain("No usage in this range");
-  });
-  it("renders a one-point sparkline as a flat line without an area path", () => {
-    const svg = renderSparklineSvg([0.25], "Spend");
-
-    expect(svg).toContain('<path class="spark-line" d="M0 24.0 L280 24.0"/>');
-    expect(svg).not.toContain('class="spark-area"');
   });
   it("renders one day as a masked point with a trend caption", () => {
     const svg = renderLineChartSvg([{ ...bucket, key: "2026-04-01", label: "Apr 1", costUsd: 12.5 }]);

@@ -10,6 +10,13 @@ The approved visual reference was a static mock ("mock D") built from real local
 the repository because that data names private repositories. Where the mock and this spec disagree, this spec
 wins. The known mock defects are listed under R9 and must not ship.
 
+## Revision 2026-12-20: shell look
+
+The card dashboard (KPI tiles with sparklines, donut, outcome bar, harness tracks) is replaced by the console's own
+patterns: a row of four totals, one chart, the breakdowns as `.lines` lists under section heads (model and repository
+cut to the top six plus Other), and the sortable table. Type follows SHELL_CSS (12/13/14 px). Requirements R3 to R8
+still hold; the donut, legend and sparkline requirements no longer apply.
+
 ## Out of scope
 
 - Restyling Home, Setup and Review pages (a follow-up feature reuses the brand module).
