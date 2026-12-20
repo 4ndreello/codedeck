@@ -271,10 +271,10 @@ T23 → T24 → T25 → T26
 
 **Done when**:
 
-- [ ] A `board.add` then `board.list` through the daemon seam returns the card
-- [ ] An unknown `board.x` method answers the daemon's existing unknown-method error
-- [ ] Tests live in `tests/board-daemon.test.ts` and assert the outcomes the spec states for the requirements above
-- [ ] Gate check passes: `npx vitest run tests/board-`
+- [x] A `board.add` then `board.list` through the daemon seam returns the card
+- [x] An unknown `board.x` method answers the daemon's existing unknown-method error
+- [x] Tests live in `tests/board-daemon.test.ts` and assert the outcomes the spec states for the requirements above
+- [x] Gate check passes: `npx vitest run tests/board-`
 
 **Tests**: integration
 **Gate**: full

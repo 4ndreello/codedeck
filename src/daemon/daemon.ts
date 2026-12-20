@@ -6,6 +6,8 @@ import { Database } from "../store/database.js";
 import { AmbiguousSessionIdError, SessionStore } from "../store/sessions.js";
 import { EventStore } from "../store/events.js";
 import { ClaimsStore } from "../store/claims.js";
+import { BoardStore } from "../store/board.js";
+import { handleBoardRequest } from "./board-handlers.js";
 import { getPaths, ensureDirs } from "../config/paths.js";
 import { createIpcServer } from "./ipc.js";
 import { acquireInstanceLock, type InstanceLock } from "./instance-lock.js";
@@ -135,6 +137,7 @@ class Daemon {
   private sessions: SessionStore;
   private events: EventStore;
   private claims: ClaimsStore;
+  private board: BoardStore;
   private usageLedger: UsageLedger;
   private nativeLinks: NativeLinkStore;
   private registry = getRegistry();
@@ -342,6 +345,7 @@ class Daemon {
     this.sessions = new SessionStore(handle);
     this.events = new EventStore(handle);
     this.claims = new ClaimsStore(handle);
+    this.board = new BoardStore(handle);
     this.usageLedger = new UsageLedger(handle);
     this.nativeLinks = new NativeLinkStore(handle);
   }
@@ -815,6 +819,23 @@ class Daemon {
     }
 
     try {
+      // Board methods live in their own module; this branch only routes them.
+      // Linked sessions arrive with the session-linkage batch, so until then
+      // the lookup answers empty and every card has no sessions.
+      if (method.startsWith("board.")) {
+        handleBoardRequest(
+          method,
+          (params || {}) as Record<string, unknown>,
+          {
+            board: this.board,
+            sessions: { listByCards: () => [] },
+            liveStatus: (session) => session.status,
+          },
+          send,
+        );
+        return;
+      }
+
       switch (method) {
       case "session.create": {
         const p = params as any;
