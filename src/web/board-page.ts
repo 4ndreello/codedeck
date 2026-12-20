@@ -51,15 +51,19 @@ export function renderBoardProjects(snapshot: BoardSnapshot, selected: string | 
   return `<div class="projects" role="group" aria-label="Project">${buttons}</div>`;
 }
 
-export function renderBoardDetail(detail: BoardCardSnapshot | null): string {
+export function renderBoardDetail(
+  detail: BoardCardSnapshot | null,
+  selectedRevision: number | null = null,
+): string {
   if (!detail) return `<p class="muted">Select a card to read its spec and history.</p>`;
   const { card } = detail;
+  const shownRevision = selectedRevision ?? card.revision;
   const spec = detail.spec === null
     ? `<p class="muted">No spec yet.</p>`
     : `<pre class="spec">${escapeBoardHtml(detail.spec)}</pre>`;
   const revisions = detail.revisions?.length
     ? `<ol class="revisions">${detail.revisions.map((revision) =>
-      `<li><strong>revision ${escapeBoardHtml(revision.revision)}</strong><span>${escapeBoardHtml(revision.author)} · ${escapeBoardHtml(revision.createdAt)}</span></li>`,
+      `<li><button data-revision="${escapeBoardHtml(revision.revision)}" aria-pressed="${revision.revision === shownRevision}"><strong>revision ${escapeBoardHtml(revision.revision)}</strong><span>${escapeBoardHtml(revision.author)} · ${escapeBoardHtml(revision.createdAt)}</span></button></li>`,
     ).join("")}</ol>`
     : `<p class="muted">No revisions.</p>`;
   const log = detail.log?.length
@@ -71,7 +75,7 @@ export function renderBoardDetail(detail: BoardCardSnapshot | null): string {
   return `<section class="detail"><header><h2>${escapeBoardHtml(card.title)}</h2>`
     + `<div class="chips"><span class="chip stage">${escapeBoardHtml(card.stage)}</span><span class="chip">${escapeBoardHtml(card.column)}</span>`
     + `${card.ref ? `<span class="chip ref">${escapeBoardHtml(card.ref)}</span>` : ""}</div></header>`
-    + `<h3>Spec · revision ${escapeBoardHtml(card.revision)}</h3>${spec}`
+    + `<h3>Spec · revision ${escapeBoardHtml(shownRevision)}</h3>${spec}`
     + `<h3>Revisions</h3>${revisions}`
     + `<h3>Log</h3>${log}</section>`;
 }
@@ -104,9 +108,10 @@ export function startBoardPage(environment: BoardPageEnvironment, intervalMs = 2
   const projects = environment.document.getElementById("board-projects");
   const detailElement = environment.document.getElementById("board-detail");
   const error = environment.document.getElementById("board-error");
-  const state: { project: string | null; selected: number | null; snapshot: BoardSnapshot | null; detail: BoardCardSnapshot | null } = {
+  const state: { project: string | null; selected: number | null; revision: number | null; snapshot: BoardSnapshot | null; detail: BoardCardSnapshot | null } = {
     project: environment.storage?.getItem("codedeck.board.project") || null,
     selected: null,
+    revision: null,
     snapshot: null,
     detail: null,
   };
@@ -116,7 +121,7 @@ export function startBoardPage(environment: BoardPageEnvironment, intervalMs = 2
     if (!state.snapshot) return;
     if (projects) projects.innerHTML = renderBoardProjects(state.snapshot, state.project);
     if (columns) columns.innerHTML = renderBoardColumns(state.snapshot);
-    if (detailElement) detailElement.innerHTML = renderBoardDetail(state.detail);
+    if (detailElement) detailElement.innerHTML = renderBoardDetail(state.detail, state.revision);
   };
 
   const showError = (failure: unknown) => {
@@ -132,7 +137,8 @@ export function startBoardPage(environment: BoardPageEnvironment, intervalMs = 2
       return;
     }
     try {
-      const response = await environment.fetch(`/api/board/card?id=${state.selected}`);
+      const revision = state.revision === null ? "" : `&revision=${state.revision}`;
+      const response = await environment.fetch(`/api/board/card?id=${state.selected}${revision}`);
       const data = await response.json() as BoardCardSnapshot & { error?: string };
       if (!response.ok) throw new Error(data?.error || `HTTP ${response.status}`);
       state.detail = data;
@@ -169,14 +175,22 @@ export function startBoardPage(environment: BoardPageEnvironment, intervalMs = 2
     if (project !== null) {
       state.project = project;
       state.selected = null;
+      state.revision = null;
       state.detail = null;
       environment.storage?.setItem("codedeck.board.project", project);
       void refresh();
       return true;
     }
+    const revision = hit("[data-revision]");
+    if (revision !== null) {
+      state.revision = Number(revision);
+      detailLoaded = loadDetail();
+      return true;
+    }
     const selected = hit("[data-card]");
     if (selected !== null) {
       state.selected = Number(selected);
+      state.revision = null;
       detailLoaded = loadDetail();
       return true;
     }
@@ -238,6 +252,6 @@ main{max-width:1360px;margin:0 auto;padding:24px 30px 60px}
 @media(max-width:1100px){#board-body{grid-template-columns:1fr}}
 .detail{border:1px solid var(--border);border-radius:12px;background:var(--surface);padding:18px;display:flex;flex-direction:column;gap:10px;min-width:0}.detail header{display:flex;flex-direction:column;gap:6px}.detail h2{margin:0;font-size:17px;font-weight:600;overflow-wrap:anywhere}.detail h3{margin:8px 0 0;font-size:11px;font-weight:500;color:var(--text-faint);text-transform:uppercase;letter-spacing:.06em}.detail p{margin:0;font-size:12px}
 .spec{margin:0;padding:12px;border:1px solid var(--border);border-radius:8px;background:#050505;font:11.5px/1.6 var(--font-mono);color:var(--text-muted);white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto}
-.revisions,.log{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}.revisions li,.log li{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid #141414;font:11.5px var(--font-mono)}.revisions li strong,.log li strong{color:var(--text-muted);font-weight:500}.revisions li span,.log li span{color:var(--text-faint);white-space:nowrap}.log li{flex-wrap:wrap}.log li p{flex-basis:100%;color:var(--text-muted);white-space:pre-wrap;overflow-wrap:anywhere}
+.revisions,.log{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}.revisions li,.log li{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid #141414;font:11.5px var(--font-mono)}.revisions li strong,.log li strong{color:var(--text-muted);font-weight:500}.revisions li span,.log li span{color:var(--text-faint);white-space:nowrap}.revisions li>button{display:flex;justify-content:space-between;gap:10px;flex:1;min-width:0;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}.revisions li>button:hover strong,.revisions li>button[aria-pressed="true"] strong{color:var(--text)}.log li{flex-wrap:wrap}.log li p{flex-basis:100%;color:var(--text-muted);white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:640px){main{padding:14px 12px 36px}.topbar{padding:0 14px;gap:12px}}
 `;

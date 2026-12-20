@@ -140,6 +140,15 @@ describe("renderBoardDetail", () => {
     expect(renderBoardDetail(null)).toContain("Select a card");
   });
 
+  it("renders each revision as a button that marks the chosen one", () => {
+    const html = renderBoardDetail(detail, 1);
+
+    expect(html).toContain('<button data-revision="1" aria-pressed="true">');
+    expect(html).toContain('<button data-revision="2" aria-pressed="false">');
+    expect(html).toContain("Spec · revision 1");
+    expect(renderBoardDetail(detail)).toContain('<button data-revision="2" aria-pressed="true">');
+  });
+
   it("says so when a card has no spec", () => {
     expect(renderBoardDetail({ ...detail, spec: null })).toContain("No spec yet");
   });
@@ -158,9 +167,10 @@ describe("startBoardPage", () => {
       if (url.startsWith("/api/board/card")) return { ok: true, json: async () => detail };
       return { ok: true, json: async () => snapshot };
     });
+    const intervals = vi.fn((_callback: () => void, _milliseconds: number) => 0);
     const controller = startBoardPage({
       fetch,
-      setInterval: () => 0,
+      setInterval: intervals,
       document,
       storage: { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => { stored.set(key, value); } },
     });
@@ -170,6 +180,8 @@ describe("startBoardPage", () => {
     expect(fetch).toHaveBeenCalledWith("/api/board");
     expect(stored.get("codedeck.board.project")).toBe("/repo");
     expect(elements["board-columns"].innerHTML).toContain("Login flow");
+    expect(intervals).toHaveBeenCalledOnce();
+    expect(intervals.mock.calls[0]![1]).toBe(2000);
 
     const target = (attribute: string, value: string) => ({
       closest: (selector: string) => selector === `[${attribute}]` ? { getAttribute: () => value } : null,
@@ -180,6 +192,90 @@ describe("startBoardPage", () => {
     expect(fetch).toHaveBeenCalledWith("/api/board/card?id=2");
     expect(elements["board-detail"].innerHTML).toContain("Build search.");
     expect(controller.act({ target: {} })).toBe(false);
+  });
+
+  it("refetches the board on each timer tick", async () => {
+    const { document } = fakeDocument([
+      "board-columns",
+      "board-projects",
+      "board-detail",
+      "board-error",
+    ]);
+    const fetch = vi.fn(async () => ({ ok: true, json: async () => snapshot }));
+    const intervals = vi.fn((_callback: () => void, _milliseconds: number) => 0);
+    const controller = startBoardPage({ fetch, setInterval: intervals, document });
+
+    expect(intervals).toHaveBeenCalledOnce();
+    expect(intervals.mock.calls[0]![1]).toBe(2000);
+
+    await controller.refresh();
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    const tick = intervals.mock.calls[0]![0];
+    tick();
+
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  });
+
+  it("opens an older revision and keeps it across the 2 s refresh", async () => {
+    const { elements, document } = fakeDocument([
+      "board-columns",
+      "board-projects",
+      "board-detail",
+      "board-error",
+    ]);
+    const fetch = vi.fn(async (url: string) => {
+      if (url === "/api/board/card?id=2&revision=1") {
+        return { ok: true, json: async () => ({ ...detail, spec: "First search spec" }) };
+      }
+      if (url.startsWith("/api/board/card")) return { ok: true, json: async () => detail };
+      return { ok: true, json: async () => snapshot };
+    });
+    const intervals = vi.fn((_callback: () => void, _milliseconds: number) => 0);
+    const controller = startBoardPage({ fetch, setInterval: intervals, document });
+    const target = (attribute: string, value: string) => ({
+      closest: (selector: string) => selector === `[${attribute}]` ? { getAttribute: () => value } : null,
+    });
+
+    await controller.refresh();
+    controller.act({ target: target("data-card", "2") });
+    await controller.detailLoaded;
+    expect(controller.act({ target: target("data-revision", "1") })).toBe(true);
+    await controller.detailLoaded;
+
+    expect(fetch).toHaveBeenCalledWith("/api/board/card?id=2&revision=1");
+    expect(elements["board-detail"].innerHTML).toContain("First search spec");
+    expect(elements["board-detail"].innerHTML).toContain("Spec · revision 1");
+
+    await controller.refresh();
+
+    expect(fetch).toHaveBeenLastCalledWith("/api/board/card?id=2&revision=1");
+    expect(controller.getState().revision).toBe(1);
+    expect(elements["board-detail"].innerHTML).toContain("First search spec");
+  });
+
+  it("uses the project remembered in storage for the first fetch", async () => {
+    const { document } = fakeDocument([
+      "board-columns",
+      "board-projects",
+      "board-detail",
+      "board-error",
+    ]);
+    const fetch = vi.fn(async () => ({ ok: true, json: async () => snapshot }));
+
+    const controller = startBoardPage({
+      fetch,
+      setInterval: () => 0,
+      document,
+      storage: {
+        getItem: (key) => key === "codedeck.board.project" ? "/other" : null,
+        setItem: () => {},
+      },
+    });
+
+    expect(controller.getState().project).toBe("/other");
+    await controller.refresh();
+    expect(fetch).toHaveBeenCalledWith("/api/board?project=%2Fother");
   });
 
   it("keeps the selected card and project across a repaint", async () => {
