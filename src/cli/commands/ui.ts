@@ -3,6 +3,7 @@ import type { Command } from "commander";
 import { createReviewRoutes } from "./review.js";
 import { fetchUsageQuery } from "./usage.js";
 import { renderHomePage } from "../../web/home-page.js";
+import { createBoardRoutes, type BoardRoutesOptions } from "../../web/board-routes.js";
 import { createSetupRoutes, type SetupRoutesDependencies } from "../../web/setup-routes.js";
 import { parseOptionalWebPort, type WebRoute } from "../../web/server.js";
 import { createUsageRoutes, type UsageRoutesOptions } from "../../web/usage-routes.js";
@@ -20,6 +21,7 @@ export interface UiRoutesDependencies {
   setup?: SetupRoutesDependencies;
   usage?: UsageRoutesOptions;
   sessions?: SessionsRoutesOptions;
+  board?: BoardRoutesOptions;
 }
 
 export interface UiCommandDependencies {
@@ -30,8 +32,9 @@ export function createUiRoutes(dependencies: UiRoutesDependencies = {}): WebRout
   const reviewRoutes = createReviewRoutes().filter((route) => route.path !== "/");
   const pages: WebPageLink[] = [];
   const setupRoutes = createSetupRoutes({ ...dependencies.setup, pages });
+  const boardRoutes = createBoardRoutes({ ...dependencies.board, pages });
   const sessionsRoutes = createSessionsRoutes({ ...dependencies.sessions, pages });
-  const routes = [...sessionsRoutes, ...reviewRoutes, ...setupRoutes];
+  const routes = [...boardRoutes, ...sessionsRoutes, ...reviewRoutes, ...setupRoutes];
   const usageOptions = dependencies.usage ?? { fetchUsageQuery };
   const labeledUsageRoutes = createUsageRoutes(usageOptions).map((route) =>
     route.path === "/usage" ? { ...route, label: "Usage" } : route,

@@ -693,10 +693,10 @@ T23 → T24 → T25 → T26
 
 **Done when**:
 
-- [ ] `/board` and both API paths are served by the console
-- [ ] Every console page lists "Board" in its navigation
-- [ ] Tests live in `tests/web-cli.test.ts` and assert the outcomes the spec states for the requirements above
-- [ ] Gate check passes: `npx vitest run tests/web-cli.test.ts`
+- [x] `/board` and both API paths are served by the console
+- [x] Every console page lists "Board" in its navigation
+- [x] Tests live in `tests/web-cli.test.ts` and assert the outcomes the spec states for the requirements above
+- [x] Gate check passes: `npx vitest run tests/web-cli.test.ts`
 
 **Tests**: unit
 **Gate**: quick

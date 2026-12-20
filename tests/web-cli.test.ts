@@ -234,6 +234,79 @@ describe("ui route table", () => {
   });
 });
 
+describe("board in the console", () => {
+  const boardProject = { project: "/repo", cards: 1, updatedAt: "2026-12-19T12:00:00.000Z" };
+  const boardCard = {
+    id: 7,
+    project: "/repo",
+    title: "Login flow",
+    stage: "backlog",
+    ref: null,
+    revision: 0,
+    archived: false,
+    createdAt: "2026-12-19T12:00:00.000Z",
+    updatedAt: "2026-12-19T12:00:00.000Z",
+    column: "backlog",
+    attention: false,
+    sessions: [],
+  };
+
+  it("serves the board page and both API paths", async () => {
+    const request = vi.fn(async (method: string) => {
+      if (method === "board.projects") return { projects: [boardProject] };
+      if (method === "board.list") return { cards: [boardCard] };
+      if (method === "board.get") return { card: boardCard, spec: null, revisions: [], log: [] };
+      throw new Error(`unexpected ${method}`);
+    });
+    const started = await startEphemeralServer({
+      routes: createUiRoutes({ board: { request } }),
+      initialPath: "/",
+      open: false,
+      log: vi.fn(),
+    });
+    const get = sessionFetch(started);
+
+    const page = await get(`${started.baseUrl}/board`);
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain("/api/board");
+
+    const list = await get(`${started.baseUrl}/api/board`);
+    expect(list.status).toBe(200);
+    expect(await list.json()).toEqual({ projects: [boardProject], project: "/repo", cards: [boardCard] });
+
+    const detail = await get(`${started.baseUrl}/api/board/card?id=7`);
+    expect(detail.status).toBe(200);
+    expect(await detail.json()).toEqual({ card: boardCard, spec: null, revisions: [], log: [] });
+  });
+
+  it("lists Board in the navigation of every console page", async () => {
+    const started = await startEphemeralServer({
+      routes: createUiRoutes({
+        board: { request: async () => ({ projects: [], cards: [] }) },
+        sessions: { listSessions: async () => [], recentEvents: async () => [] },
+        usage: { fetchUsageQuery: async () => emptyUsage, cwd: "/repo" },
+      }),
+      initialPath: "/",
+      open: false,
+      log: vi.fn(),
+    });
+    const get = sessionFetch(started);
+
+    const home = await (await get(`${started.baseUrl}/`)).text();
+    expect(home).toContain('href="/board"');
+
+    // /review keeps its own standalone header, so it has no console navigation.
+    for (const path of ["/setup", "/usage", "/sessions", "/board"]) {
+      const response = await get(`${started.baseUrl}${path}`);
+      expect(response.status, path).toBe(200);
+      const html = await response.text();
+      const nav = html.split('<nav aria-label="Main navigation">')[1]?.split("</nav>")[0] ?? "";
+      expect(nav, path).toContain('href="/board"');
+      expect(nav, path).toContain(">Board</a>");
+    }
+  });
+});
+
 describe("setup and usage web commands", () => {
   it("opens setup on its selected port without opening a browser", async () => {
     const launch = vi.fn(async () => 0);
