@@ -214,9 +214,13 @@ var DRAFT_PREFIX = "codedeck-review:" + REPO + ":";
  * only while its diff is the same, so a file that changed opens by itself. */
 var FOLD_KEY = "codedeck.review.folded:" + REPO;
 function fileSignature(f) {
-  var count = 0;
-  var heads = (f.hunks || []).map(function (hu) { count += (hu.lines || []).length; return hu.header; });
-  return f.status + "|" + heads.join("|") + "|" + count;
+  // A short hash of every line, so an edit that keeps the line count still counts.
+  var hash = 5381;
+  var text = f.status + "|" + (f.hunks || []).map(function (hu) {
+    return hu.header + "|" + (hu.lines || []).map(function (ln) { return ln.type + ":" + ln.text; }).join("|");
+  }).join("|");
+  for (var i = 0; i < text.length; i++) hash = ((hash * 33) ^ text.charCodeAt(i)) >>> 0;
+  return hash.toString(36) + "." + text.length;
 }
 function readFolded() {
   try {
@@ -238,11 +242,16 @@ function foldFile(entry, folded) {
   setFileFolded(entry.file, folded);
   refreshFoldAll();
 }
+/* Files the filter box leaves on screen; Collapse all acts on these alone. */
+function visibleFiles() {
+  return shownFiles.filter(function (entry) { return entry.sec.style.display !== "none"; });
+}
 function refreshFoldAll() {
-  var all = shownFiles.length > 0 && shownFiles.every(function (entry) { return entry.sec.className === "file folded"; });
+  var visible = visibleFiles();
+  var all = visible.length > 0 && visible.every(function (entry) { return entry.sec.className === "file folded"; });
   var button = document.getElementById("foldAll");
   button.textContent = all ? "Expand all" : "Collapse all";
-  button.hidden = shownFiles.length === 0;
+  button.hidden = visible.length === 0;
 }
 function draftKey(file, line, endLine) { return DRAFT_PREFIX + file + ":" + line + (endLine && endLine !== line ? "-" + endLine : ""); }
 function loadDraft(file, line, endLine) {
@@ -586,6 +595,8 @@ function render(data) {
     h.appendChild(toggle);
     sec.appendChild(h);
     var entry = { file: f, sec: sec, button: toggle };
+    // Jumping to a file from the list opens it.
+    a.addEventListener("click", function () { if (sec.className === "file folded") foldFile(entry, false); });
     shownFiles.push(entry);
     toggle.addEventListener("click", function () { foldFile(entry, sec.className !== "file folded"); });
     var startFolded = isFileFolded(f);
@@ -696,11 +707,14 @@ function load() {
     .catch(function (err) {
       meta.textContent = "error";
       main.innerHTML = '<div id="error">' + esc(err.message) + "</div>";
+      shownFiles = [];
+      refreshFoldAll();
     });
 }
 document.getElementById("foldAll").addEventListener("click", function () {
-  var fold = shownFiles.some(function (entry) { return entry.sec.className !== "file folded"; });
-  shownFiles.forEach(function (entry) { foldFile(entry, fold); });
+  var visible = visibleFiles();
+  var fold = visible.some(function (entry) { return entry.sec.className !== "file folded"; });
+  visible.forEach(function (entry) { foldFile(entry, fold); });
 });
 document.getElementById("copyAll").addEventListener("click", function () {
   var drafts = allDrafts();
@@ -720,6 +734,7 @@ document.getElementById("filter").addEventListener("input", function (ev) {
       sec.style.display = link && link.style.display === "none" ? "none" : "";
     }
   });
+  refreshFoldAll();
 });
 load();
 `;

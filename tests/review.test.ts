@@ -259,12 +259,16 @@ describe("review HTTP routes", () => {
 
 describe("review page script", () => {
   function fakeElement() {
+    const listeners: (() => void)[] = [];
     return {
       innerHTML: "",
       textContent: "",
+      hidden: false,
       style: {},
       children: [],
-      addEventListener: () => {},
+      listeners,
+      click() { for (const listener of listeners) listener(); },
+      addEventListener: (_type: string, listener: () => void) => { listeners.push(listener); },
       appendChild: () => {},
       querySelectorAll: () => [],
     };
@@ -365,9 +369,31 @@ describe("review page script", () => {
     vm.runInContext(`render(${JSON.stringify(DIFF)})`, page.context);
     const foldAll = page.elements.get("foldAll")!;
     expect(foldAll.textContent).toBe("Collapse all");
-    vm.runInContext("shownFiles.forEach(function (entry) { foldFile(entry, true); })", page.context);
+    expect(foldAll.hidden).toBe(false);
+    foldAll.click();
     expect(sections(page).map((section) => section.className)).toEqual(["file folded", "file folded"]);
     expect(foldAll.textContent).toBe("Expand all");
+    foldAll.click();
+    expect(sections(page).map((section) => section.className)).toEqual(["file", "file"]);
+    expect(foldAll.textContent).toBe("Collapse all");
+  });
+
+  it("reopens a folded file whose lines changed but kept their count", () => {
+    const page = runPage("?repo=%2Ftmp%2Fx");
+    vm.runInContext(`render(${JSON.stringify(DIFF)})`, page.context);
+    toggles(page)[1].click();
+    const rewritten = { ...DIFF, files: [DIFF.files[0], { ...DIFF.files[1], hunks: [{ ...DIFF.files[1].hunks[0], lines: [{ type: "add", text: "w", newNo: 1 }] }] }] };
+    const again = runPage("?repo=%2Ftmp%2Fx", Object.fromEntries(page.store));
+    vm.runInContext(`render(${JSON.stringify(rewritten)})`, again.context);
+    expect(sections(again).map((section) => section.className)).toEqual(["file", "file"]);
+  });
+
+  it("opens a folded file when it is picked from the file list", () => {
+    const page = runPage("?repo=%2Ftmp%2Fx");
+    vm.runInContext(`render(${JSON.stringify(DIFF)})`, page.context);
+    toggles(page)[0].click();
+    page.created.filter((element) => element.tagName === "a")[0].click();
+    expect(sections(page)[0].className).toBe("file");
   });
 
   it("sends the repo from the page query on the review request", () => {
