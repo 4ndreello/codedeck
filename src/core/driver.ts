@@ -76,6 +76,9 @@ export interface DriverSession {
   runId?: string;
   nativeSessionId?: string;
   pid?: number;
+  // Log generation of the tier this session is on, so a send or auto-resume
+  // turn keeps the rotated-log namespace (see StartOptions.logGeneration).
+  logGeneration?: number;
   // Linux /proc start tick captured with the PID; prevents killing/reattaching
   // an unrelated process after PID reuse.
   pidStartTime?: string;

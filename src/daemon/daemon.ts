@@ -2015,6 +2015,9 @@ class Daemon {
       id: s.id,
       runId: s.runId ?? undefined,
       nativeSessionId: s.nativeSessionId,
+      // Keep the rotated-log namespace: this turn runs on the tier the
+      // session is on, and an earlier tier may have written at these offsets.
+      logGeneration: deriveTierProgress(this.events.listAll(s.id)).usageLimitFallbacks,
       cwd: s.worktree || s.cwd,
       model: s.model,
       effort: s.effort,

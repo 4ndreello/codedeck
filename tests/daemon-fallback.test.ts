@@ -1128,6 +1128,53 @@ describe("Daemon harness tier fallback (TIER-07..TIER-13)", { timeout: 15000 }, 
     expect(tier2.sends[0]!.message).toBe("follow up");
   });
 
+  // TIER-09: the follow-up turn runs on tier 2, whose log file was rotated and
+  // restarted at offset 0. Without the tier's log generation the events land on
+  // source keys tier 1 already used and the EventStore drops them.
+  it("send after a fallback carries the log generation of the tier it runs on", async () => {
+    writeConfig({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus-4",
+          fallbacks: [{ harness: "codex", model: "gpt-5" }],
+        },
+      },
+    });
+    daemon = new Daemon();
+
+    const tier1 = makeFakeDriver("claude", {
+      eventsForStart: (start) => [usageLimitEvent(start.sessionId)],
+    });
+    const tier2 = makeFakeDriver("codex", {
+      eventsForStart: (start) => [completedEvent(start.sessionId)],
+      eventsForSend: (session) => [completedEvent(session.id)],
+    });
+    seam(daemon).registry.register(tier1.driver);
+    seam(daemon).registry.register(tier2.driver);
+
+    const sessionId = await createSessionViaIpc(daemon, {
+      prompt: "composed",
+      rawPrompt: "task",
+      role: "general",
+      agent: "claude",
+      model: "claude-opus-4",
+      cwd: workDir,
+      noWorktree: true,
+    });
+    await vi.waitFor(() => expect(seam(daemon!).sessions.get(sessionId)?.status).toBe("completed"), { timeout: 5000 });
+    expect(tier2.starts[0]!.logGeneration).toBe(1);
+
+    const { socket } = fakeSocket();
+    await seam(daemon).handleRequest(
+      { id: "send-gen", method: "session.send", params: { id: sessionId, message: "follow up" } },
+      socket,
+    );
+
+    expect(tier2.sends).toHaveLength(1);
+    expect(tier2.sends[0]!.session.logGeneration).toBe(1);
+  });
+
   it("returns ordered fallbacks from session.get even when the session has more than 10 events", async () => {
     daemon = new Daemon();
     const sessionId = "sess-get-fallbacks";
