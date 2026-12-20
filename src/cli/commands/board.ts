@@ -3,11 +3,13 @@ import { readFileSync } from "node:fs";
 import { IpcClient } from "../../daemon/ipc.js";
 import type {
   AddCardResult,
+  ArchiveCardResult,
   CardLogResult,
   EditCardResult,
   GetCardResult,
   ListCardsResult,
   MoveCardResult,
+  NoteCardResult,
   WriteCardSpecResult,
 } from "../../daemon/protocol.js";
 import type { BoardCardView } from "../../daemon/protocol.js";
@@ -23,6 +25,8 @@ interface BoardCommandOptions {
   spec?: string;
   specFile?: string;
   revision?: string;
+  archived?: boolean;
+  undo?: boolean;
 }
 
 class BoardCommandError extends Error {
@@ -187,15 +191,25 @@ export function registerBoardCommand(program: Command): void {
     .command("list")
     .description("List the project's cards, ordered by id")
     .option("--project <path>", "project to list (defaults to the cwd)")
+    .option("--archived", "include archived cards, marked as such")
     .option("--session <id>", "author of the write")
     .option("--json", "output the card envelope as JSON")
     .action(async (options: BoardCommandOptions) => {
       try {
         const project = await projectFor(options, "read");
         const client = await connect();
-        const result = await client.request<ListCardsResult>("board.list", { project });
-        if (options.json) console.log(JSON.stringify({ cards: result.cards }));
-        else for (const card of result.cards) console.log(`#${card.id} ${card.column} ${card.title}`);
+        const result = await client.request<ListCardsResult>(
+          "board.list",
+          options.archived === true ? { project, archived: true } : { project },
+        );
+        if (options.json) {
+          console.log(JSON.stringify({ cards: result.cards }));
+          return;
+        }
+        for (const card of result.cards) {
+          const marker = card.archived ? " [archived]" : "";
+          console.log(`#${card.id} ${card.column} ${card.title}${marker}`);
+        }
       } catch (error) {
         reportError(error, options.json === true);
       }
@@ -334,6 +348,55 @@ export function registerBoardCommand(program: Command): void {
         for (const event of result.log) {
           console.log(`#${event.seq} ${event.type} ${event.author} ${event.createdAt}`);
         }
+      } catch (error) {
+        reportError(error, options.json === true);
+      }
+    });
+
+  board
+    .command("note")
+    .description("Append a note to a card's audit log")
+    .argument("<id>", "card id")
+    .argument("<text>", "note text")
+    .option("--session <id>", "author of the write")
+    .option("--json", "output the event envelope as JSON")
+    .action(async (idValue: string, text: string, options: BoardCommandOptions) => {
+      try {
+        const cardId = parseCardId(idValue);
+        const author = resolveAuthor(options.session, process.env);
+        const client = await connect();
+        const result = await client.request<NoteCardResult>("board.note", {
+          cardId,
+          text,
+          author,
+        });
+        if (options.json) console.log(JSON.stringify({ event: result.event }));
+        else console.log(`Noted card #${cardId}`);
+      } catch (error) {
+        reportError(error, options.json === true);
+      }
+    });
+
+  board
+    .command("archive")
+    .description("Hide a card from list, or restore it with --undo")
+    .argument("<id>", "card id")
+    .option("--undo", "restore an archived card")
+    .option("--session <id>", "author of the write")
+    .option("--json", "output the card envelope as JSON")
+    .action(async (idValue: string, options: BoardCommandOptions) => {
+      try {
+        const cardId = parseCardId(idValue);
+        const archived = options.undo !== true;
+        const author = resolveAuthor(options.session, process.env);
+        const client = await connect();
+        const result = await client.request<ArchiveCardResult>("board.archive", {
+          cardId,
+          archived,
+          author,
+        });
+        if (options.json) console.log(JSON.stringify({ card: result.card }));
+        else console.log(archived ? `Archived card #${cardId}` : `Restored card #${cardId}`);
       } catch (error) {
         reportError(error, options.json === true);
       }

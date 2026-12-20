@@ -470,10 +470,10 @@ T23 → T24 → T25 → T26
 
 **Done when**:
 
-- [ ] Each subcommand reaches its method and honours `--json`
-- [ ] A note written with `CODEDECK_SESSION_ID` set appears in `board log --json` under that session id
-- [ ] Tests live in `tests/board-cli-archive.test.ts` and assert the outcomes the spec states for the requirements above
-- [ ] Gate check passes: `npx vitest run tests/board-`
+- [x] Each subcommand reaches its method and honours `--json`
+- [x] A note written with `CODEDECK_SESSION_ID` set appears in `board log --json` under that session id
+- [x] Tests live in `tests/board-cli-archive.test.ts` and assert the outcomes the spec states for the requirements above
+- [x] Gate check passes: `npx vitest run tests/board-`
 
 **Tests**: integration
 **Gate**: full
