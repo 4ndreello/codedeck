@@ -1234,7 +1234,12 @@ class Daemon {
       case "session.list": {
         const p = params as any;
         const all = p?.all;
-        const list = this.sessions.list(100, all).map(withLiveStatus);
+        const rawList = this.sessions.list(100, all).map(withLiveStatus);
+        const origins = this.events.listFirstFallbackBySession(rawList.map((s) => s.id));
+        const list = rawList.map((s) => {
+          const origin = origins.get(s.id);
+          return origin ? { ...s, originAgent: origin.from.harness } : s;
+        });
         const hidden = all ? 0 : this.sessions.countHiddenByWindow();
         send({ result: { sessions: list, hidden } });
         break;
@@ -1250,7 +1255,15 @@ class Daemon {
         const recent = Number.isInteger(tail) && tail > 0
           ? this.events.listRecent(s.id, Math.min(tail, 200))
           : this.events.list(s.id, 10);
-        send({ result: { session: s, events: recent, eventCount: evCount } });
+        const fallbacks = this.events.listByType(s.id, "session.fallback");
+        send({
+          result: {
+            session: s,
+            events: recent,
+            eventCount: evCount,
+            ...(fallbacks.length > 0 ? { fallbacks } : {}),
+          },
+        });
         break;
       }
 

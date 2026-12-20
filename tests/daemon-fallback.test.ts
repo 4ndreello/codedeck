@@ -1069,4 +1069,98 @@ describe("Daemon harness tier fallback (TIER-07..TIER-13)", { timeout: 15000 }, 
     expect(tier2.sends[0]!.session.nativeSessionId).toBe("codex-native-after-fallback");
     expect(tier2.sends[0]!.message).toBe("follow up");
   });
+
+  it("returns ordered fallbacks from session.get even when the session has more than 10 events", async () => {
+    daemon = new Daemon();
+    const sessionId = "sess-get-fallbacks";
+    seed(daemon, sessionId, "completed", { agent: "opencode", model: "deepseek-r1", role: "general", cwd: workDir });
+
+    const ts = "2026-01-01T10:00:00.000Z";
+    const fb1: SessionFallbackEvent = {
+      type: "session.fallback",
+      sessionId,
+      timestamp: ts,
+      from: { harness: "claude", model: "claude-opus-4" },
+      to: { harness: "codex", model: "gpt-5" },
+      reason: "USAGE_LIMIT",
+      tier: 1,
+    };
+    const fb2: SessionFallbackEvent = {
+      type: "session.fallback",
+      sessionId,
+      timestamp: "2026-01-01T10:01:00.000Z",
+      from: { harness: "codex", model: "gpt-5" },
+      to: { harness: "opencode", model: "deepseek-r1" },
+      reason: "USAGE_LIMIT",
+      tier: 2,
+    };
+    seam(daemon).events.append(sessionId, fb1);
+    seam(daemon).events.append(sessionId, fb2);
+    for (let i = 0; i < 12; i += 1) {
+      seam(daemon).events.append(sessionId, {
+        type: "message",
+        sessionId,
+        timestamp: ts,
+        role: "assistant",
+        content: `msg-${i}`,
+      } as AgentEvent);
+    }
+
+    const { writes, socket } = fakeSocket();
+    await seam(daemon).handleRequest(
+      { id: "get-fb", method: "session.get", params: { id: sessionId } },
+      socket,
+    );
+    const res = parseJsonLines(writes)[0];
+    expect(res.result.eventCount).toBe(14);
+    expect(res.result.events).toHaveLength(10);
+    expect(res.result.fallbacks).toEqual([fb1, fb2]);
+
+    const plainId = "sess-get-no-fallbacks";
+    seed(daemon, plainId, "completed", { agent: "claude", model: "claude-opus-4", cwd: workDir });
+    const plainSock = fakeSocket();
+    await seam(daemon).handleRequest(
+      { id: "get-plain", method: "session.get", params: { id: plainId } },
+      plainSock.socket,
+    );
+    const plainRes = parseJsonLines(plainSock.writes)[0];
+    expect(plainRes.result.fallbacks).toBeUndefined();
+  });
+
+  it("enriches session.list with originAgent in a single listFirstFallbackBySession query", async () => {
+    daemon = new Daemon();
+    seed(daemon, "sess-list-fb", "completed", { agent: "opencode", model: "deepseek-r1", role: "general", cwd: workDir });
+    seed(daemon, "sess-list-plain", "completed", { agent: "claude", model: "claude-opus-4", role: "general", cwd: workDir });
+
+    seam(daemon).events.append("sess-list-fb", {
+      type: "session.fallback",
+      sessionId: "sess-list-fb",
+      timestamp: "2026-01-01T10:00:00.000Z",
+      from: { harness: "claude", model: "claude-opus-4" },
+      to: { harness: "codex", model: "gpt-5" },
+      reason: "USAGE_LIMIT",
+      tier: 1,
+    } as SessionFallbackEvent);
+    seam(daemon).events.append("sess-list-fb", {
+      type: "session.fallback",
+      sessionId: "sess-list-fb",
+      timestamp: "2026-01-01T10:01:00.000Z",
+      from: { harness: "codex", model: "gpt-5" },
+      to: { harness: "opencode", model: "deepseek-r1" },
+      reason: "USAGE_LIMIT",
+      tier: 2,
+    } as SessionFallbackEvent);
+
+    const spy = vi.spyOn(seam(daemon).events, "listFirstFallbackBySession");
+    const { writes, socket } = fakeSocket();
+    await seam(daemon).handleRequest(
+      { id: "list-fb", method: "session.list", params: { all: true } },
+      socket,
+    );
+    const res = parseJsonLines(writes)[0];
+    expect(spy).toHaveBeenCalledTimes(1);
+    const byId = new Map<string, any>(res.result.sessions.map((s: any) => [s.id, s]));
+    expect(byId.get("sess-list-fb")?.originAgent).toBe("claude");
+    expect(byId.get("sess-list-plain")?.originAgent).toBeUndefined();
+  });
 });

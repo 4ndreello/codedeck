@@ -819,10 +819,10 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] `session.get` devolve `fallbacks` em ordem mesmo quando a sessão tem mais de 10 eventos
-- [ ] `session.list` inclui `originAgent` nas sessões que tiveram `session.fallback`, em uma única query
-- [ ] Testes adicionados em `tests/daemon-fallback.test.ts`
-- [ ] Gate passa: `npx vitest run tests/daemon-fallback.test.ts && npx tsc --noEmit -p .`
+- [x] `session.get` devolve `fallbacks` em ordem mesmo quando a sessão tem mais de 10 eventos
+- [x] `session.list` inclui `originAgent` nas sessões que tiveram `session.fallback`, em uma única query
+- [x] Testes adicionados em `tests/daemon-fallback.test.ts`
+- [x] Gate passa: `npx vitest run tests/daemon-fallback.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: integration
 **Gate**: full
