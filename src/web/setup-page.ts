@@ -2,19 +2,27 @@ import { REASONING_EFFORTS } from "../core/driver.js";
 import { ROLES, type Role } from "../core/roles.js";
 import { AGENT_IDS } from "../core/session.js";
 import { CATALOG_DISCOVERY_TIMEOUT_MS, type BatchModelsResult } from "../core/models.js";
-import type { RoleBinding, CodedeckConfig } from "../config/config.js";
+import { MAX_ROLE_TIERS, type RoleBinding, type CodedeckConfig } from "../config/config.js";
 import { ORCHESTRATOR_PRESETS, type OrchestratorMode } from "../config/orchestrator-mode.js";
 import type { SetupSelection } from "../config/setup.js";
-import { BRAND_CSS, LOGO_FAVICON_HREF, renderTopBar, type WebPageLink } from "./brand.js";
+import type { WebPageLink } from "./brand.js";
+import { renderShell } from "./shell.js";
+import { icon as consoleIcon, ROLE_ICONS } from "./icons.js";
 import { renderSetupSprite, type SetupIconName } from "./setup-icons.js";
 
 export const SETUP_SESSION_EXPIRED_MESSAGE =
   "This CodeDeck session has expired. Reload the page. If it still fails, restart the command and open its new URL.";
 
+export interface SetupRoleFallbackFormValue {
+  binding: string;
+  effort: string;
+}
+
 export interface SetupRoleFormValue {
   skip: boolean;
   binding: string;
   effort: string;
+  fallbacks?: SetupRoleFallbackFormValue[];
 }
 
 export interface SetupPageFormValues {
@@ -62,10 +70,38 @@ export function buildSetupSelection(
       throw new Error(`Choose a supported effort value for ${role}.`);
     }
 
+    let fallbacks: RoleBinding["fallbacks"];
+    if (selected.fallbacks !== undefined) {
+      fallbacks = selected.fallbacks.map((entry, index) => {
+        const fbSep = entry.binding.indexOf(":");
+        const fbHarness = fbSep < 0 ? "" : entry.binding.slice(0, fbSep).trim();
+        const fbModel = fbSep < 0 ? "" : entry.binding.slice(fbSep + 1).trim();
+        if (!fbHarness || !fbModel) {
+          throw new Error(`Enter a harness:model value for ${role} fallback #${index + 1}.`);
+        }
+        const prevFb = previous?.fallbacks?.find((candidate) => candidate.harness === fbHarness && candidate.model === fbModel);
+        let fbEffort: string | undefined;
+        const fbEffortValue = entry.effort.trim();
+        if (fbEffortValue === "" || fbEffortValue === "keep") {
+          if (prevFb) fbEffort = prevFb.effort;
+        } else if (options.efforts.includes(fbEffortValue)) {
+          fbEffort = fbEffortValue;
+        } else {
+          throw new Error(`Choose a supported effort value for ${role} fallback #${index + 1}.`);
+        }
+        return {
+          harness: fbHarness as RoleBinding["harness"],
+          model: fbModel,
+          ...(fbEffort === undefined ? {} : { effort: fbEffort as RoleBinding["effort"] }),
+        };
+      });
+    }
+
     agents[role] = {
       harness: harness as RoleBinding["harness"],
       model,
       ...(effort === undefined ? {} : { effort: effort as RoleBinding["effort"] }),
+      ...(fallbacks === undefined ? {} : { fallbacks }),
     };
   }
 
@@ -222,6 +258,7 @@ export interface SetupPageControllerOptions {
   ) => ReturnType<typeof buildSetupSelection>;
   roles: readonly Role[];
   expiredMessage: string;
+  maxTiers?: number;
   presets?: Record<string, OrchestratorMode>;
   efforts?: readonly string[];
   harnesses?: readonly string[];
@@ -254,10 +291,55 @@ export interface SetupPageClientState {
   envelope?: unknown;
 }
 
+export interface SetupDraftTier {
+  harness: string;
+  model: string;
+  effort: string;
+}
+
 export interface SetupDraftBinding {
   harness: string;
   model: string;
   effort: string;
+  fallbacks?: SetupDraftTier[];
+}
+
+/** A model the save would add that the harness catalog does not list. */
+interface OffCatalogEntry {
+  harness: string;
+  model: string;
+  /** Present when the entry is a fallback, zero-based. */
+  fallbackIndex?: number;
+}
+
+interface BindingShape {
+  harness: string;
+  model: string;
+  fallbacks?: ReadonlyArray<{ harness: string; model: string }>;
+}
+
+export function findDuplicateTierRows(
+  primary: { harness: string; model: string } | undefined,
+  fallbacks: ReadonlyArray<{ harness: string; model: string }> | undefined,
+): Map<number, string> {
+  const duplicates = new Map<number, string>();
+  if (!primary || !fallbacks || fallbacks.length === 0) return duplicates;
+  const seen = new Map<string, string>();
+  if (primary.harness && primary.model) {
+    seen.set(`${primary.harness}\0${primary.model}`, "primary");
+  }
+  for (let index = 0; index < fallbacks.length; index += 1) {
+    const entry = fallbacks[index]!;
+    if (!entry.harness || !entry.model) continue;
+    const key = `${entry.harness}\0${entry.model}`;
+    const existing = seen.get(key);
+    if (existing !== undefined) {
+      duplicates.set(index, `Duplicates ${existing}`);
+    } else {
+      seen.set(key, `fallback #${index + 1}`);
+    }
+  }
+  return duplicates;
 }
 
 export interface SetupDraftPolicy {
@@ -284,9 +366,12 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
   const presetNames = Object.keys(presets);
   const columns = [...presetNames, "custom"];
   const axes = options.axes ?? [];
+  const maxTiers = options.maxTiers ?? 3;
+  const maxFallbacks = Math.max(0, maxTiers - 1);
   const ui = {
     drawer: false,
     pickerRole: undefined as Role | undefined,
+    pickerFallbackIndex: undefined as number | undefined,
     pickerQuery: "",
     pickerIndex: 0,
     confirmOff: {} as Partial<Record<Role, boolean>>,
@@ -401,10 +486,18 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     for (const role of roles) {
       const binding = target?.bindings?.[role];
       if (binding) {
+        const fallbacks = Array.isArray(binding.fallbacks) && binding.fallbacks.length > 0
+          ? binding.fallbacks.map((entry) => ({
+            harness: entry.harness,
+            model: entry.model,
+            effort: entry.effort ?? "",
+          }))
+          : undefined;
         agents[role] = {
           harness: binding.harness,
           model: binding.model,
           effort: target?.efforts?.[role] ?? binding.effort ?? "",
+          ...(fallbacks ? { fallbacks } : {}),
         };
       }
     }
@@ -442,8 +535,39 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     return Boolean(current && previous) && effortOf(current) !== effortOf(previous);
   }
 
+  function normalizeFallback(entry: SetupDraftTier): SetupDraftTier {
+    return {
+      harness: entry.harness,
+      model: entry.model,
+      effort: takesNoEffort(entry.harness, entry.model) ? "" : entry.effort,
+    };
+  }
+
+  function fallbacksChanged(role: Role, saved: SetupDraft): boolean {
+    const current = (draft.agents[role]?.fallbacks ?? []).map(normalizeFallback);
+    const previous = (saved.agents[role]?.fallbacks ?? []).map(normalizeFallback);
+    if (current.length !== previous.length) return true;
+    return current.some((entry, index) => {
+      const prev = previous[index]!;
+      return entry.harness !== prev.harness || entry.model !== prev.model || entry.effort !== prev.effort;
+    });
+  }
+
   function roleChanged(role: Role, saved: SetupDraft): boolean {
-    return modelChanged(role, saved) || effortChanged(role, saved);
+    return modelChanged(role, saved) || effortChanged(role, saved) || fallbacksChanged(role, saved);
+  }
+
+  function firstDuplicateError(): string | undefined {
+    for (const role of roles) {
+      const current = draft.agents[role];
+      const duplicates = findDuplicateTierRows(current, current?.fallbacks);
+      const first = duplicates.entries().next();
+      if (!first.done) {
+        const [index, detail] = first.value;
+        return `${capitalize(role)} fallback #${index + 1}: ${detail.toLowerCase()}.`;
+      }
+    }
+    return undefined;
   }
 
   function policyChanged(saved: SetupDraft): boolean {
@@ -514,10 +638,38 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
   }
 
   function offCatalogRoles(saved: SetupDraft = savedDraft()): Role[] {
-    return roles.filter((role) => {
-      const current = draft.agents[role];
-      return Boolean(current) && modelChanged(role, saved) && isOffCatalog(current!.harness, current!.model);
-    });
+    return roles.filter((role) => offCatalogEntries(role, saved).length > 0);
+  }
+
+  // The off-catalog models this save would introduce for a role: a changed
+  // primary or a fallback the saved list did not already have. Existing rows
+  // were accepted when they were saved, so only new identities need the
+  // confirmation the apply route checks.
+  function offCatalogEntries(role: Role, saved: SetupDraft = savedDraft()): OffCatalogEntry[] {
+    return changedOffCatalogEntries(draft.agents[role], saved.agents[role]);
+  }
+
+  function changedOffCatalogEntries(
+    current: BindingShape | undefined,
+    previous: BindingShape | undefined,
+  ): OffCatalogEntry[] {
+    if (!current) return [];
+    const entries: OffCatalogEntry[] = [];
+    if ((!previous || previous.harness !== current.harness || previous.model !== current.model) &&
+      isOffCatalog(current.harness, current.model)) {
+      entries.push({ harness: current.harness, model: current.model });
+    }
+    const previousFallbacks = previous?.fallbacks ?? [];
+    for (const [index, entry] of (current.fallbacks ?? []).entries()) {
+      if (!entry.harness || !entry.model) continue;
+      const existed = previousFallbacks.some(
+        (candidate) => candidate.harness === entry.harness && candidate.model === entry.model,
+      );
+      if (!existed && isOffCatalog(entry.harness, entry.model)) {
+        entries.push({ harness: entry.harness, model: entry.model, fallbackIndex: index });
+      }
+    }
+    return entries;
   }
 
   function readForm(): SetupPageFormValues {
@@ -525,10 +677,19 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     const roleValues: SetupPageFormValues["roles"] = {};
     for (const role of roles) {
       const current = draft.agents[role];
+      const changedFallbacks = fallbacksChanged(role, saved);
       roleValues[role] = {
         skip: !roleChanged(role, saved),
         binding: current ? `${current.harness}:${current.model}` : "",
         effort: current?.effort || "keep",
+        ...(changedFallbacks
+          ? {
+            fallbacks: (current?.fallbacks ?? []).map((entry) => ({
+              binding: entry.harness && entry.model ? `${entry.harness}:${entry.model}` : "",
+              effort: entry.effort || "keep",
+            })),
+          }
+          : {}),
       };
     }
     const policy = draft.policy;
@@ -588,6 +749,7 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
       harness: "harness",
       model: "model",
       effort: "effort",
+      fallbacks: "fallbacks",
       orchestrator: "orchestrator",
       investigate: "investigation",
       selfWork: "self work",
@@ -819,25 +981,68 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     return `<span class="model-body">${chip(current.harness)}<span class="model-text">${modelText(current.harness, current.model, "model-title", "model-id")}</span>${off ? '<span class="tag warn">not in catalog</span>' : ""}</span>${icon("chevron-down", "chev")}`;
   }
 
+  function fallbacksHtml(role: Role, ready: boolean): string {
+    if (!ready) return "";
+    const current = draft.agents[role];
+    if (!current) return "";
+    const fallbacks = current.fallbacks ?? [];
+    const duplicates = findDuplicateTierRows(current, fallbacks);
+    const items = fallbacks.map((entry, index) => {
+      const dupMessage = duplicates.get(index);
+      const off = Boolean(entry.harness && entry.model) && isOffCatalog(entry.harness, entry.model);
+      const label = entry.harness && entry.model
+        ? `<span class="model-body">${chip(entry.harness)}<span class="model-text">${modelText(entry.harness, entry.model, "model-title", "model-id")}</span>${off ? '<span class="tag warn">not in catalog</span>' : ""}</span>`
+        : '<span class="model-body"><span class="model-empty">Choose a fallback model</span></span>';
+      const expanded = ui.pickerRole === role && ui.pickerFallbackIndex === index;
+      return `<li id="fallback-row-${role}-${index}" class="fb-row${dupMessage ? " dup" : ""}">
+        <span class="fb-index mono">${index + 2}</span>
+        <button id="fallback-binding-${role}-${index}" class="model-trigger fb-trigger" type="button" aria-haspopup="listbox" aria-expanded="${expanded}" data-act="open-picker" data-role="${role}" data-fallback-index="${index}">${label}${icon("chevron-down", "chev")}</button>
+        <span class="fb-controls">
+          <button type="button" class="icon-btn fb-btn" data-act="move-fallback-up" data-role="${role}" data-fallback-index="${index}" aria-label="Move fallback ${index + 1} up" title="Move up"${index === 0 ? " disabled" : ""}>${icon("chevron-down", "ico-up")}</button>
+          <button type="button" class="icon-btn fb-btn" data-act="move-fallback-down" data-role="${role}" data-fallback-index="${index}" aria-label="Move fallback ${index + 1} down" title="Move down"${index === fallbacks.length - 1 ? " disabled" : ""}>${icon("chevron-down")}</button>
+          <button type="button" class="icon-btn fb-btn" data-act="remove-fallback" data-role="${role}" data-fallback-index="${index}" aria-label="Remove fallback ${index + 1}" title="Remove fallback">${icon("x")}</button>
+        </span>
+        ${dupMessage ? `<span class="tag warn fb-dup" role="alert">${escapeHtml(dupMessage)}</span>` : ""}
+      </li>`;
+    }).join("");
+    const list = items ? `<ol class="fb-list" aria-label="Fallback tiers for ${role}">${items}</ol>` : "";
+    const addBtn = 1 + fallbacks.length < maxTiers
+      ? `<button id="add-fallback-${role}" type="button" class="link-btn fb-add" data-act="add-fallback" data-role="${role}">+ Add fallback</button>`
+      : "";
+    return `${list}${addBtn}`;
+  }
+
   function roleStateHtml(role: Role, saved: SetupDraft): string {
     if (state.loading || !state.target) return "";
     const current = draft.agents[role];
     const previous = saved.agents[role];
     if (!current) return '<span class="state-note">Not set</span>';
     if (!roleChanged(role, saved)) return `<span class="state-note">${icon("check")}Saved</span>`;
+    const previousFallbackCount = previous?.fallbacks?.length ?? 0;
     const was = !previous
       ? "not set"
       : modelChanged(role, saved)
         ? catalogModel(previous.harness, previous.model)?.name || previous.model
-        : `${previous.effort || "default"} effort`;
+        : effortChanged(role, saved)
+          ? `${previous.effort || "default"} effort`
+          : `${previousFallbackCount} ${previousFallbackCount === 1 ? "fallback" : "fallbacks"}`;
     return `<span class="was">was <span class="was-value">${escapeHtml(was)}</span></span><button type="button" class="link-btn" data-act="revert" data-role="${role}">${icon("undo-2")}Undo</button>`;
   }
 
   function pickerEntries() {
     const role = ui.pickerRole;
     const query = ui.pickerQuery.trim().toLowerCase();
-    const current = role ? draft.agents[role] : undefined;
-    const saved = role ? savedDraft().agents[role] : undefined;
+    const fallbackIndex = ui.pickerFallbackIndex;
+    const current = role
+      ? fallbackIndex !== undefined
+        ? draft.agents[role]?.fallbacks?.[fallbackIndex]
+        : draft.agents[role]
+      : undefined;
+    const saved = role
+      ? fallbackIndex !== undefined
+        ? savedDraft().agents[role]?.fallbacks?.[fallbackIndex]
+        : savedDraft().agents[role]
+      : undefined;
     const groups: Array<{ harness: string; note: string; off: boolean; items: Array<{ harness: string; model: string; saved: boolean; selected: boolean; custom: boolean }> }> = [];
     for (const harness of harnesses) {
       const entry = harnessEntry(harness);
@@ -947,7 +1152,7 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
       setClass(`role-row-${role}`, `r-row${changed ? " changed" : ""}${ready && !current ? " unbound" : ""}`);
       setHtml(`binding-${role}`, bindingHtml(role));
       setDisabled(`binding-${role}`, !ready);
-      setAttr(`binding-${role}`, "aria-expanded", String(ui.pickerRole === role));
+      setAttr(`binding-${role}`, "aria-expanded", String(ui.pickerRole === role && ui.pickerFallbackIndex === undefined));
 
       const noEffort = Boolean(current && takesNoEffort(current.harness, current.model));
       const supported = current ? supportedEfforts(current.harness, current.model) : undefined;
@@ -961,6 +1166,7 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
       swapText(`effort-label-${role}`, "meter-label", !ready || !current || noEffort ? "" : current.effort || "default");
       swapText(`effort-note-${role}`, "meter-note", !ready ? "" : !current ? "No model yet" : noEffort ? "This model takes no effort" : "");
       setHtml(`role-state-${role}`, roleStateHtml(role, saved));
+      setHtml(`fallbacks-${role}`, fallbacksHtml(role, ready));
     }
 
     const mode = policyMode();
@@ -1018,7 +1224,8 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     swapText("autocompact-copy", "rt-copy", autocompactCopy);
 
     const names = ready ? changeNames(saved) : [];
-    const barError = state.error && !ui.drawer && state.target ? state.error : "";
+    const dupError = ready ? firstDuplicateError() : undefined;
+    const barError = !ui.drawer && state.target ? (dupError ?? state.error ?? "") : "";
     setClass("setup-bar", `savebar${names.length > 0 ? " dirty" : ""}${barError ? " has-error" : ""}`);
     const status = barError
       || (state.loading
@@ -1033,7 +1240,7 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     swapText("setup-action-status", "sb-status", status);
     swapText("setup-change-list", "sb-list", barError ? "" : names.join(", "));
     setDisabled("setup-discard", names.length === 0 || busy || !ready);
-    setDisabled("setup-review", names.length === 0 || busy || !ready);
+    setDisabled("setup-review", names.length === 0 || busy || !ready || Boolean(dupError));
 
     setClass("setup-scrim", `scrim${ui.drawer ? " open" : ""}`);
     setClass("setup-drawer", `drawer${ui.drawer ? " open" : ""}`);
@@ -1043,12 +1250,17 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     setHtml("setup-result", renderReview());
     const offRoles = offCatalogRoles(saved);
     const confirmHtml = offRoles.map((role) => {
-      const current = draft.agents[role]!;
-      return `<label class="confirm"><input type="checkbox" data-act="confirm-off" data-role="${role}"><span>Save <span class="mono">${escapeHtml(current.model)}</span> for ${escapeHtml(role)} even though the ${escapeHtml(current.harness)} catalog does not list it.</span></label>`;
+      const entries = offCatalogEntries(role, saved);
+      const items = entries.map((entry) => entry.fallbackIndex === undefined
+        ? `<span class="mono">${escapeHtml(entry.model)}</span> for ${escapeHtml(role)}`
+        : `<span class="mono">${escapeHtml(entry.model)}</span> for ${escapeHtml(role)} fallback #${entry.fallbackIndex + 1}`,
+      ).join(" and ");
+      const harnesses = [...new Set(entries.map((entry) => entry.harness))].map(escapeHtml).join(" and ");
+      return `<label class="confirm"><input type="checkbox" data-act="confirm-off" data-role="${role}"><span>Save ${items} even though the ${harnesses} catalog does not list ${entries.length === 1 ? "it" : "them"}.</span></label>`;
     }).join("");
     if (setHtml("setup-confirmations", confirmHtml)) ui.confirmOff = {};
     const pending = offRoles.filter((role) => !ui.confirmOff[role]);
-    setDisabled("setup-apply", actionInFlight || !ui.reviewOk || pending.length > 0);
+    setDisabled("setup-apply", actionInFlight || !ui.reviewOk || pending.length > 0 || Boolean(dupError));
 
     setClass("setup-picker", `picker${ui.pickerRole ? " open" : ""}`);
     setAttr("setup-picker", "aria-hidden", String(!ui.pickerRole));
@@ -1061,10 +1273,14 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     options.onChange?.(state);
   }
 
+  function pickerAnchorId(role: Role, fallbackIndex?: number): string {
+    return fallbackIndex !== undefined ? `fallback-binding-${role}-${fallbackIndex}` : `binding-${role}`;
+  }
+
   function placePicker(): void {
     const role = ui.pickerRole;
     const picker = element("setup-picker");
-    const rect = role ? element(`binding-${role}`)?.getBoundingClientRect?.() : undefined;
+    const rect = role ? element(pickerAnchorId(role, ui.pickerFallbackIndex))?.getBoundingClientRect?.() : undefined;
     if (!picker?.style || !rect) return;
     const view = globalThis as { innerWidth?: number; innerHeight?: number };
     const width = Math.min(Math.max(rect.width, 380), (view.innerWidth ?? 1024) - 32);
@@ -1080,9 +1296,10 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     picker.style.transformOrigin = up ? "bottom left" : "top left";
   }
 
-  function openPicker(role: Role): void {
+  function openPicker(role: Role, fallbackIndex?: number): void {
     if (!state.target || state.loading) return;
     ui.pickerRole = role;
+    ui.pickerFallbackIndex = fallbackIndex;
     ui.pickerQuery = "";
     const search = element("setup-picker-search");
     if (search) search.value = "";
@@ -1096,10 +1313,12 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
 
   function closePicker(restoreFocus = true): void {
     const role = ui.pickerRole;
+    const fallbackIndex = ui.pickerFallbackIndex;
     if (!role) return;
     ui.pickerRole = undefined;
+    ui.pickerFallbackIndex = undefined;
     update();
-    if (restoreFocus) element(`binding-${role}`)?.focus?.();
+    if (restoreFocus) element(pickerAnchorId(role, fallbackIndex))?.focus?.();
   }
 
   function setPickerQuery(value: string): void {
@@ -1133,9 +1352,72 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
         effort = [...supported].reverse().find((level) => efforts.indexOf(level) <= wanted) ?? supported[0] ?? "";
       }
     }
-    draft.agents[role] = { harness, model, effort };
+    draft.agents[role] = {
+      harness,
+      model,
+      effort,
+      ...(previous?.fallbacks ? { fallbacks: previous.fallbacks } : {}),
+    };
     delete ui.confirmOff[role];
-    if (ui.pickerRole === role) closePicker(true);
+    if (ui.pickerRole === role && ui.pickerFallbackIndex === undefined) closePicker(true);
+    else update();
+  }
+
+  function addFallback(role: Role): void {
+    const current = draft.agents[role];
+    if (!current) return;
+    const fallbacks = current.fallbacks ?? [];
+    if (1 + fallbacks.length >= maxTiers) return;
+    current.fallbacks = [...fallbacks, { harness: "", model: "", effort: "" }];
+    update();
+  }
+
+  function removeFallback(role: Role, index: number): void {
+    const current = draft.agents[role];
+    if (!current?.fallbacks || index < 0 || index >= current.fallbacks.length) return;
+    const next = [...current.fallbacks];
+    next.splice(index, 1);
+    current.fallbacks = next;
+    if (ui.pickerRole === role && ui.pickerFallbackIndex !== undefined) {
+      closePicker(false);
+      return;
+    }
+    update();
+  }
+
+  function moveFallback(role: Role, index: number, delta: -1 | 1): void {
+    const current = draft.agents[role];
+    if (!current?.fallbacks) return;
+    const target = index + delta;
+    if (index < 0 || index >= current.fallbacks.length || target < 0 || target >= current.fallbacks.length) return;
+    const next = [...current.fallbacks];
+    const [item] = next.splice(index, 1);
+    next.splice(target, 0, item!);
+    current.fallbacks = next;
+    update();
+  }
+
+  function selectFallbackBinding(role: Role, index: number, harness: string, model: string): void {
+    const current = draft.agents[role];
+    if (!current?.fallbacks || index < 0 || index >= current.fallbacks.length) return;
+    const previous = current.fallbacks[index]!;
+    const saved = savedDraft().agents[role]?.fallbacks?.find((entry) => entry.harness === harness && entry.model === model);
+    let effort = previous.effort;
+    if (saved) {
+      effort = saved.effort;
+    } else if (takesNoEffort(harness, model)) {
+      effort = "";
+    } else {
+      const supported = supportedEfforts(harness, model);
+      if (effort && supported && !supported.includes(effort)) {
+        const wanted = efforts.indexOf(effort);
+        effort = [...supported].reverse().find((level) => efforts.indexOf(level) <= wanted) ?? supported[0] ?? "";
+      }
+    }
+    const next = [...current.fallbacks];
+    next[index] = { harness, model, effort };
+    current.fallbacks = next;
+    if (ui.pickerRole === role && ui.pickerFallbackIndex === index) closePicker(true);
     else update();
   }
 
@@ -1148,7 +1430,10 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
       } else if (key === "Enter") {
         event?.preventDefault?.();
         const item = pickerEntries().items[ui.pickerIndex];
-        if (item) selectBinding(ui.pickerRole, item.harness, item.model);
+        if (item) {
+          if (ui.pickerFallbackIndex !== undefined) selectFallbackBinding(ui.pickerRole, ui.pickerFallbackIndex, item.harness, item.model);
+          else selectBinding(ui.pickerRole, item.harness, item.model);
+        }
       } else if (key === "Escape") {
         event?.preventDefault?.();
         closePicker(true);
@@ -1236,6 +1521,12 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
 
   async function openReview(): Promise<{ ok: boolean; status: number; payload: unknown } | undefined> {
     if (changeNames().length === 0 || actionInFlight) return;
+    const dupError = firstDuplicateError();
+    if (dupError) {
+      state.error = dupError;
+      update();
+      return;
+    }
     try {
       buildSelection();
     } catch (error) {
@@ -1279,12 +1570,21 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     if (!actor || !act) return;
     const role = actor.getAttribute("data-role") as Role | null;
     const value = actor.getAttribute("data-value") ?? "";
+    const fallbackIndexAttr = actor.getAttribute("data-fallback-index");
+    const fallbackIndex = fallbackIndexAttr !== null && fallbackIndexAttr !== "" ? Number(fallbackIndexAttr) : undefined;
     if (act === "open-picker" && role) {
-      if (ui.pickerRole === role) closePicker(true);
-      else openPicker(role);
+      if (ui.pickerRole === role && ui.pickerFallbackIndex === fallbackIndex) closePicker(true);
+      else openPicker(role, fallbackIndex);
     } else if (act === "pick" && ui.pickerRole) {
-      selectBinding(ui.pickerRole, actor.getAttribute("data-harness") ?? "", actor.getAttribute("data-model") ?? "");
-    } else if (act === "effort" && role) setEffort(role, value);
+      const pickedHarness = actor.getAttribute("data-harness") ?? "";
+      const pickedModel = actor.getAttribute("data-model") ?? "";
+      if (ui.pickerFallbackIndex !== undefined) selectFallbackBinding(ui.pickerRole, ui.pickerFallbackIndex, pickedHarness, pickedModel);
+      else selectBinding(ui.pickerRole, pickedHarness, pickedModel);
+    } else if (act === "add-fallback" && role) addFallback(role);
+    else if (act === "remove-fallback" && role && fallbackIndex !== undefined) removeFallback(role, fallbackIndex);
+    else if (act === "move-fallback-up" && role && fallbackIndex !== undefined) moveFallback(role, fallbackIndex, -1);
+    else if (act === "move-fallback-down" && role && fallbackIndex !== undefined) moveFallback(role, fallbackIndex, 1);
+    else if (act === "effort" && role) setEffort(role, value);
     else if (act === "revert" && role) revertRole(role);
     else if (act === "preset") choosePreset(value);
     else if (act === "custom") chooseCustom();
@@ -1482,6 +1782,12 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
   }
 
   async function apply(values: SetupPageFormValues = readForm()): Promise<{ ok: boolean; status: number; payload: unknown } | undefined> {
+    const dupError = firstDuplicateError();
+    if (dupError) {
+      state.error = dupError;
+      update();
+      return;
+    }
     let selection: ReturnType<typeof buildSetupSelection>;
     try {
       selection = buildSelection(values);
@@ -1494,9 +1800,9 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     const confirmed: Partial<Record<Role, boolean>> = {};
     for (const role of roles) {
       const binding = selection.agents[role];
-      const previous = state.target?.bindings[role];
-      if (!binding || (previous?.harness === binding.harness && previous.model === binding.model)) continue;
-      if (!isOffCatalog(binding.harness, binding.model)) continue;
+      if (!binding) continue;
+      const saved = savedDraft().agents[role];
+      if (changedOffCatalogEntries(binding, saved).length === 0) continue;
       if (!ui.confirmOff[role]) {
         state.error = `Confirm the off-catalog model for ${role} before saving.`;
         update();
@@ -1542,6 +1848,10 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
     setPickerQuery,
     handleKey,
     selectBinding,
+    addFallback,
+    removeFallback,
+    moveFallback,
+    selectFallbackBinding,
     setEffort,
     revertRole,
     choosePreset,
@@ -1582,10 +1892,11 @@ function renderRoleRow(role: Role): string {
   const segments = REASONING_EFFORTS.map((effort) =>
     `<button id="effort-${role}-${effort}" class="seg" type="button" role="radio" aria-checked="false" aria-label="${effort}" title="${effort}" data-act="effort" data-role="${role}" data-value="${effort}" disabled></button>`).join("");
   return `<div id="role-row-${role}" class="r-row" role="row">
-        <div class="r-role" role="cell"><span class="r-dot" aria-hidden="true"></span><div><div class="r-name">${capitalize(role)}</div><div class="r-desc">${ROLE_COPY[role]}</div></div></div>
+        <div class="r-role" role="cell"><span class="r-dot" aria-hidden="true"></span><span class="r-icon" aria-hidden="true">${consoleIcon(ROLE_ICONS[role], 16)}</span><div><div class="r-name">${capitalize(role)}</div><div class="r-desc">${ROLE_COPY[role]}</div></div></div>
         <div class="r-model" role="cell"><button id="binding-${role}" class="model-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" data-act="open-picker" data-role="${role}" disabled><span class="model-sk"><span class="sr-only">Loading</span></span>${icon("chevron-down", "chev")}</button></div>
         <div class="r-effort" role="cell"><div id="effort-${role}" class="meter lvl-0" role="radiogroup" aria-label="Reasoning effort for ${role}"><span class="meter-segs">${segments}</span><span id="effort-label-${role}" class="meter-label"></span><span id="effort-note-${role}" class="meter-note"></span></div></div>
         <div id="role-state-${role}" class="r-state" role="cell"></div>
+        <div id="fallbacks-${role}" class="r-fallbacks" role="cell"></div>
       </div>`;
 }
 
@@ -1611,26 +1922,10 @@ function renderPolicyTable(): string {
   return `<div class="cmp-wrap"><div id="policy-table" class="cmp col-none" role="group" aria-label="Orchestrator policy"><span class="cmp-hl" aria-hidden="true"></span><div class="cmp-corner"></div>${heads}${rows}</div></div>`;
 }
 
-export function renderSetupPage(options: SetupPageOptions = {}): string {
-  const pages = options.pages ?? [{ label: "Setup", path: "/setup" }];
-  const renderedTopbar = renderTopBar({ pages, activePath: "/setup", title: "Setup" });
-  const topbar = pages.length === 1 && pages[0]?.path === "/setup"
-    ? renderedTopbar.replace('class="brand" href="/"', 'class="brand" href="/setup"')
-    : renderedTopbar;
-  return `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>CodeDeck setup</title>
-  <link rel="icon" href="${LOGO_FAVICON_HREF}">
-  <style>${BRAND_CSS}${SETUP_CSS}</style>
-</head>
-<body>
-  ${renderSetupSprite()}
-  ${topbar}
+export function renderSetupPage(_options: SetupPageOptions = {}): string {
+  const detail = `${renderSetupSprite()}
   <div id="setup-root" class="setup-root loading">
-  <main class="setup-main">
+  <div class="setup-main">
     <header class="page-head">
       <div><h1>Setup</h1><p class="lede">Pick the harness and model each role runs on. Saving writes <code id="setup-config-path" class="mono">config.json</code>.</p></div>
       <div id="setup-catalog" class="catalog" style="--refresh-ms:${CATALOG_DISCOVERY_TIMEOUT_MS}ms"><div class="cat-main"><span id="catalog-status" class="catalog-text" role="status">Loading catalog</span><span class="cat-bar" aria-hidden="true"><span></span></span></div><button id="setup-refresh" class="icon-btn" type="button" data-act="refresh" aria-label="Refresh model catalog" title="Refresh model catalog">${icon("rotate-cw", "i-idle")}${icon("loader", "i-spin")}</button></div>
@@ -1673,7 +1968,7 @@ export function renderSetupPage(options: SetupPageOptions = {}): string {
       <button id="setup-discard" class="btn ghost" type="button" data-act="discard" disabled>Discard</button>
       <button id="setup-review" class="btn primary" type="button" data-act="review" disabled>Review and save</button>
     </div>
-  </main>
+  </div>
 
   <div id="setup-scrim" class="scrim" data-act="close-review"></div>
   <aside id="setup-drawer" class="drawer" role="dialog" aria-modal="true" aria-labelledby="setup-drawer-title" aria-hidden="true">
@@ -1687,8 +1982,9 @@ export function renderSetupPage(options: SetupPageOptions = {}): string {
     <div id="setup-picker-list" class="pk-list" role="listbox" aria-label="Models"></div>
   </div>
   <div id="setup-toast" class="toast" role="status" aria-live="polite"></div>
-  </div>
-  <script>
+  </div>`;
+  const script = `
+    ${findDuplicateTierRows.toString()}
     ${buildSetupSelection.toString()}
     ${createSetupPageController.toString()}
     globalThis.setupPage = createSetupPageController({
@@ -1699,6 +1995,7 @@ export function renderSetupPage(options: SetupPageOptions = {}): string {
         presets: ${JSON.stringify(ORCHESTRATOR_PRESETS)},
       }),
       roles: ${JSON.stringify(SETUP_ROLE_ORDER)},
+      maxTiers: ${MAX_ROLE_TIERS},
       presets: ${JSON.stringify(ORCHESTRATOR_PRESETS)},
       efforts: ${JSON.stringify(REASONING_EFFORTS)},
       harnesses: ${JSON.stringify(AGENT_IDS)},
@@ -1710,9 +2007,8 @@ export function renderSetupPage(options: SetupPageOptions = {}): string {
       if (new URLSearchParams(location.search).get("refresh") === "1") await globalThis.setupPage.refreshCatalog();
       return state;
     });
-  </script>
-</body>
-</html>`;
+`;
+  return renderShell({ active: "/setup", title: "Setup", detail, css: SETUP_CSS, script });
 }
 
 const LEVEL_RULES = [1, 2, 3, 4, 5].map((level) =>
@@ -1724,8 +2020,8 @@ const PICK_RULES = [0, 1, 2].map((index) =>
   `.cmp-picks.at-${index} .pick-thumb{transform:translateX(${index * 28}px)}.cmp-picks.at-${index} .cmp-pick:nth-of-type(${index + 1}){color:var(--text)}.cmp.col-3 .cmp-picks.at-${index} .cmp-pick:nth-of-type(${index + 1}){color:var(--blue-text)}`).join("");
 
 export const SETUP_CSS = `
-:root{--blue-text:#60a5fa;--blue-soft:rgba(0,112,243,.1);--blue-line:rgba(0,112,243,.55);--warn:#f5a524;--warn-text:#f7c56b;--ok-text:#8fe0bc;--err-text:#ff9592;--ease:cubic-bezier(.2,.8,.2,1)}
-body{font-size:13px;line-height:1.45;-webkit-font-smoothing:antialiased}
+:root{--blue-text:var(--link);--blue-soft:color-mix(in srgb,var(--blue) 10%,transparent);--blue-line:color-mix(in srgb,var(--blue) 55%,transparent);--warn:var(--amber);--warn-text:var(--amber);--ok-text:var(--green);--err-text:var(--red);--ease:cubic-bezier(.2,.8,.2,1)}
+.setup-root{font-size:13px;line-height:1.45}
 button{cursor:pointer;color:inherit}button:disabled{cursor:not-allowed}
 :focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 h1,h2,h3,p{margin:0}h1,h2{text-wrap:balance}
@@ -1734,9 +2030,6 @@ h1,h2,h3,p{margin:0}h1,h2{text-wrap:balance}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .sprite{position:absolute;width:0;height:0;overflow:hidden}
 .ico{display:block;flex:none;width:16px;height:16px}
-.topbar{height:52px;display:flex;align-items:center;gap:24px;padding:0 28px;border-bottom:1px solid var(--border);background:var(--bg)}
-.brand{display:flex;align-items:center;gap:8px;color:var(--text);text-decoration:none;font-weight:600;font-size:15px;letter-spacing:-.3px}.brand svg{display:block}
-.topbar-title{font-size:13px;color:var(--text-muted);border-left:1px solid var(--border-strong);padding-left:18px}.topbar nav{display:flex;gap:20px;margin-left:auto}.topbar nav a{color:var(--text-faint);font-size:12px;text-decoration:none}.topbar nav a:hover,.topbar nav a.active{color:var(--text)}
 .setup-main{width:min(100%,1240px);margin:0 auto;padding:28px 28px 0}
 .page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;flex-wrap:wrap;margin-bottom:8px}
 .page-head h1{margin-bottom:6px;font-size:24px;font-weight:600;letter-spacing:-.6px}
@@ -1752,14 +2045,14 @@ h1,h2,h3,p{margin:0}h1,h2{text-wrap:balance}
 .icon-btn .ico{width:14px;height:14px}.icon-btn:hover:not(:disabled){color:var(--text);background:var(--surface-raised)}
 .icon-btn .i-spin,.icon-btn.spinning .i-idle{display:none}
 .icon-btn.spinning .i-spin{display:block;color:var(--blue-text);transform-origin:50% 50%;animation:cd-spin .75s linear infinite}
-.load-error{margin-top:16px;padding:10px 12px;border:1px solid rgba(229,72,77,.5);border-radius:7px;color:var(--err-text);font-size:12px}
+.load-error{margin-top:16px;padding:10px 12px;border:1px solid color-mix(in srgb,var(--red) 50%,transparent);border-radius:7px;color:var(--err-text);font-size:12px}
 .sec{margin-top:32px}
 .sec-head{display:flex;align-items:baseline;justify-content:space-between;gap:6px 12px;flex-wrap:wrap;margin-bottom:12px}
 .sec-head h2{display:flex;align-items:center;font-size:14px;font-weight:600;letter-spacing:-.1px}.sec-head p{color:var(--text-faint);font-size:12px}
 .sec-dot{display:inline-block;flex:none;width:0;height:7px;border-radius:50%;background:var(--blue);transform:scale(0);transition:transform .25s var(--ease),width .25s var(--ease),margin-right .25s var(--ease)}
 .sec.changed .sec-head .sec-dot,.rt-row.changed .sec-dot{width:7px;margin-right:8px;transform:scale(1)}
 .tag{display:inline-flex;align-items:center;border:1px solid var(--border-strong);border-radius:999px;padding:1px 7px;color:var(--text-muted);font-size:10.5px;font-weight:400;white-space:nowrap}
-.tag.warn{border-color:rgba(245,165,36,.45);color:var(--warn-text)}
+.tag.warn{border-color:color-mix(in srgb,var(--amber) 45%,transparent);color:var(--warn-text)}
 .hchip{display:inline-flex;align-items:center;gap:6px;color:var(--text-muted);font-size:12px;white-space:nowrap}
 .hmark{display:inline-grid;place-items:center;flex:none;width:22px;height:22px;border-radius:6px;background:var(--surface-raised)}
 .hmark svg{display:block;width:14px;height:14px}.hchip[data-h="omp"] .hmark svg{width:17px;height:13px}.hchip[data-h="opencode"] .hmark svg{color:var(--text)}
@@ -1767,12 +2060,15 @@ h1,h2,h3,p{margin:0}h1,h2{text-wrap:balance}
 .r-row{display:grid;grid-template-columns:minmax(190px,1fr) minmax(0,1.35fr) 236px 170px;align-items:center;gap:20px;padding:13px 12px;border-bottom:1px solid var(--border);transition:background-color .25s ease}
 .r-head{padding-block:8px;color:var(--text-faint);font-size:11.5px}
 .r-row.changed{background:var(--blue-soft)}
-.r-role{display:flex;align-items:flex-start;gap:10px;min-width:0}
-.r-dot{flex:none;width:7px;height:7px;margin-top:6px;border-radius:50%;background:var(--blue);transform:scale(0);transition:transform .25s var(--ease)}
+.r-role{position:relative;display:flex;align-items:center;gap:12px;min-width:0}
+.r-icon{display:inline-flex;flex:none;align-items:center;justify-content:center;width:32px;height:32px;border-radius:var(--radius-tile);background:var(--tint-grey);color:var(--text-muted);transition:color .2s var(--ease),background-color .2s var(--ease)}
+.r-icon svg{display:block}
+.r-row.changed .r-icon{background:var(--tint-blue);color:var(--link)}
+.r-dot{position:absolute;left:-11px;top:50%;width:7px;height:7px;margin-top:-3.5px;border-radius:50%;background:var(--blue);transform:scale(0);transition:transform .25s var(--ease)}
 .r-row.changed .r-dot{transform:scale(1)}
 .r-name{font-size:13px;font-weight:600}.r-desc{color:var(--text-faint);font-size:12px}
 .model-trigger{display:flex;align-items:center;gap:10px;width:100%;min-height:38px;padding:6px 10px;border:1px solid var(--border-strong);border-radius:7px;background:var(--surface);text-align:left;transition:border-color .15s,background-color .15s}
-.model-trigger:hover:not(:disabled){border-color:#3a3a3a;background:#101010}
+.model-trigger:hover:not(:disabled){border-color:var(--control-line);background:var(--surface-hover)}
 .model-trigger[aria-expanded="true"]{border-color:var(--blue)}
 .model-trigger:disabled{opacity:.6}
 .model-body{display:flex;align-items:center;gap:10px;flex:1;min-width:0}
@@ -1803,6 +2099,18 @@ ${LEVEL_RULES}
 .was{color:var(--text-faint);overflow-wrap:anywhere}.was-value{color:var(--text-muted);text-decoration:line-through;text-decoration-color:var(--text-faint)}
 .link-btn{display:inline-flex;align-items:center;gap:4px;padding:2px 4px;margin-left:-4px;border:0;border-radius:4px;background:none;color:var(--text-muted);font-size:12px}
 .link-btn .ico{width:13px;height:13px}.link-btn:hover{color:var(--text)}
+.r-fallbacks{grid-column:2/-1;display:flex;flex-direction:column;gap:6px;min-width:0}
+.r-fallbacks:empty{display:none}
+.fb-list{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none}
+.fb-row{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+.fb-index{flex:none;width:18px;color:var(--text-faint);font-size:11px;text-align:center}
+.fb-trigger{flex:1;min-width:200px;min-height:32px;padding:4px 10px}
+.fb-row.dup .fb-trigger{border-color:color-mix(in srgb,var(--amber) 55%,transparent)}
+.fb-controls{display:inline-flex;align-items:center;gap:4px;flex:none}
+.fb-btn{width:28px;height:28px}
+.fb-btn .ico-up{transform:rotate(180deg)}
+.fb-add{align-self:flex-start;margin-left:26px;font-size:11.5px}
+.fb-dup{flex:none}
 .bottom{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:48px}
 .cmp-wrap{overflow-x:auto;margin-inline:-4px;padding:0 4px 2px}
 .cmp{position:relative;display:grid;grid-template-columns:minmax(118px,.9fr) repeat(4,minmax(112px,1fr));grid-template-rows:repeat(4,auto);min-width:590px}
@@ -1848,22 +2156,22 @@ ${PICK_RULES}
 .switch{position:relative;flex:none;width:36px;height:20px;padding:0;border:1px solid var(--border-strong);border-radius:999px;background:var(--surface-raised);transition:background-color .2s,border-color .2s}
 .switch::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--text-muted);transition:transform .25s var(--ease),background-color .2s}
 .switch.unset{border-style:dashed}
-.switch[aria-checked="true"]{border-color:var(--blue);background:var(--blue)}.switch[aria-checked="true"]::after{background:#fff;transform:translateX(16px)}
+.switch[aria-checked="true"]{border-color:var(--blue);background:var(--blue)}.switch[aria-checked="true"]::after{background:var(--text);transform:translateX(16px)}
 .switch:disabled{opacity:.5}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:7px 13px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);font-size:12px;font-weight:600;white-space:nowrap;transition:background-color .15s,opacity .2s}
+.btn{height:auto;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:7px 13px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);font-size:12px;font-weight:600;white-space:nowrap;transition:background-color .15s,opacity .2s}
 .btn:hover:not(:disabled){background:var(--surface-raised)}
-.btn.primary{border-color:var(--blue);background:var(--blue);color:#fff}.btn.primary:hover:not(:disabled){background:#0063d9}
+.btn.primary{border-color:var(--blue);background:var(--blue);color:var(--text)}.btn.primary:hover:not(:disabled){background:color-mix(in srgb,var(--blue) 88%,var(--bg))}
 .btn.ghost{border-color:transparent;background:none;color:var(--text-muted)}.btn.ghost:hover:not(:disabled){color:var(--text);background:var(--surface-raised)}
 .btn:disabled{opacity:.4}
-.savebar{position:sticky;bottom:0;z-index:5;display:flex;align-items:center;gap:8px;margin:36px -28px 0;padding:12px 28px;border-top:1px solid var(--border);background:rgba(0,0,0,.88);backdrop-filter:blur(10px)}
+.savebar{position:sticky;bottom:0;z-index:5;display:flex;align-items:center;gap:8px;margin:36px -28px 0;padding:12px 28px;border-top:1px solid var(--border);background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(10px)}
 .sb-left{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;flex:1;min-width:0}
 .sb-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--blue);align-self:center;transform:scale(0);margin-right:-10px;transition:transform .25s var(--ease),margin .25s var(--ease)}
 .savebar.dirty .sb-dot{transform:scale(1);margin-right:0}
 .sb-status{display:inline-block;font-size:12.5px}.savebar.has-error .sb-status{color:var(--err-text);font-weight:500}
 .sb-list{display:inline-block;color:var(--text-muted);font-size:12px;overflow-wrap:anywhere}
-.scrim{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.6);opacity:0;visibility:hidden;transition:opacity .3s ease,visibility 0s .3s}
+.scrim{position:fixed;inset:0;z-index:20;background:color-mix(in srgb,var(--bg) 60%,transparent);opacity:0;visibility:hidden;transition:opacity .3s ease,visibility 0s .3s}
 .scrim.open{opacity:1;visibility:visible;transition:opacity .3s ease}
-.drawer{position:fixed;top:0;right:0;bottom:0;z-index:21;display:flex;flex-direction:column;width:min(460px,100%);border-left:1px solid var(--border-strong);background:var(--surface);box-shadow:-24px 0 60px rgba(0,0,0,.5);transform:translateX(100%);visibility:hidden;transition:transform .36s var(--ease),visibility 0s .36s}
+.drawer{position:fixed;top:0;right:0;bottom:0;z-index:21;display:flex;flex-direction:column;width:min(460px,100%);border-left:1px solid var(--border-strong);background:var(--surface);box-shadow:-24px 0 60px color-mix(in srgb,var(--bg) 50%,transparent);transform:translateX(100%);visibility:hidden;transition:transform .36s var(--ease),visibility 0s .36s}
 .drawer.open{transform:none;visibility:visible;transition:transform .36s var(--ease)}
 .dr-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:18px 20px;border-bottom:1px solid var(--border)}
 .dr-head h2{font-size:15px;font-weight:600}.dr-path{margin-top:2px;color:var(--text-faint);font-size:11.5px;overflow-wrap:anywhere}
@@ -1877,8 +2185,8 @@ ${PICK_RULES}
 .result-status .ico{width:15px;height:15px;margin-top:1px}.result-status>span{display:grid;gap:2px}
 .result-msg{color:var(--text-muted);overflow-wrap:anywhere}
 .status-dry-run{border-color:var(--blue-line)}.status-dry-run .ico{color:var(--blue-text)}
-.status-applied,.status-unchanged{border-color:rgba(16,185,129,.45)}.status-applied .ico,.status-unchanged .ico{color:var(--success)}
-.status-error,.status-aborted{border-color:rgba(229,72,77,.55)}.status-error .ico,.status-aborted .ico{color:var(--error)}
+.status-applied,.status-unchanged{border-color:color-mix(in srgb,var(--green) 45%,transparent)}.status-applied .ico,.status-unchanged .ico{color:var(--success)}
+.status-error,.status-aborted{border-color:color-mix(in srgb,var(--red) 55%,transparent)}.status-error .ico,.status-aborted .ico{color:var(--error)}
 .ch-list{display:grid;gap:6px}
 .ch{display:grid;gap:4px;padding:10px 12px;border:1px solid var(--border);border-radius:7px;background:var(--bg)}
 .ch-name{font-size:12px;font-weight:600}
@@ -1889,25 +2197,25 @@ ${PICK_RULES}
 .counts{display:flex;gap:8px;font:11.5px var(--font-mono)}.add{color:var(--ok-text)}.del{color:var(--err-text)}
 .diff{max-height:320px;overflow:auto;border:1px solid var(--border);border-radius:7px;background:var(--bg);font:11px/1.7 var(--font-mono)}
 .dl{display:grid;grid-template-columns:30px 30px 14px minmax(max-content,1fr);white-space:pre}
-.dl>span{padding-right:6px}.dl .no{color:#3d3d3d;text-align:right;user-select:none}.dl .mk{color:var(--text-faint);user-select:none}
-.dl.plus{background:rgba(16,185,129,.09)}.dl.plus .mk{color:var(--ok-text)}
-.dl.minus{background:rgba(229,72,77,.09)}.dl.minus .mk{color:var(--err-text)}
-.dl .k{color:#8c8c8c}.dl .s{color:#cfcfcf}.dl.plus .s{color:#bff0da}.dl.minus .s{color:#ffc6c4}
-.fold{padding:2px 0 2px 76px;border-block:1px solid var(--border);background:#0d0d0d;color:var(--text-faint);font:10.5px var(--font-sans)}
+.dl>span{padding-right:6px}.dl .no{color:var(--control-line);text-align:right;user-select:none}.dl .mk{color:var(--text-faint);user-select:none}
+.dl.plus{background:color-mix(in srgb,var(--green) 9%,transparent)}.dl.plus .mk{color:var(--ok-text)}
+.dl.minus{background:color-mix(in srgb,var(--red) 9%,transparent)}.dl.minus .mk{color:var(--err-text)}
+.dl .k{color:var(--text-dim)}.dl .s{color:var(--text-muted)}.dl.plus .s{color:var(--green)}.dl.minus .s{color:var(--red)}
+.fold{padding:2px 0 2px 76px;border-block:1px solid var(--border);background:var(--bg);color:var(--text-faint);font:10.5px var(--font-sans)}
 .dr-note{margin-top:6px;color:var(--text-faint);font-size:11px}
 .checks{display:grid;gap:7px}
 .check{display:flex;align-items:flex-start;gap:8px;color:var(--text-muted);font-size:12px}
 .check .ico{width:14px;height:14px;margin-top:1px}.check.ok .ico{color:var(--success)}.check.warn .ico{color:var(--warn)}
 .check strong{color:var(--text);font-weight:500}.check-msg{display:block;color:var(--text-faint);overflow-wrap:anywhere}
-.empty{margin:0;color:var(--text-faint);font-size:12px}
+.empty{margin:0;padding:0;color:var(--text-faint);font-size:12px}
 .confirmations{display:grid;gap:8px}.confirmations:empty{display:none}
-.confirm{display:flex;align-items:flex-start;gap:8px;padding:10px 12px;border:1px solid rgba(245,165,36,.4);border-radius:7px;color:var(--warn-text);font-size:12px;animation:cd-in-a .3s var(--ease) both}
+.confirm{display:flex;align-items:flex-start;gap:8px;padding:10px 12px;border:1px solid color-mix(in srgb,var(--amber) 40%,transparent);border-radius:7px;color:var(--warn-text);font-size:12px;animation:cd-in-a .3s var(--ease) both}
 .confirm input{margin-top:2px;accent-color:var(--warn)}.confirm .mono{overflow-wrap:anywhere}
 .dr-loading{display:grid;gap:10px;color:var(--text-faint);font-size:12px}
-.sk{display:block;height:34px;border-radius:7px;background:linear-gradient(90deg,#111 0%,#1c1c1c 50%,#111 100%);background-size:200% 100%;animation:cd-shimmer 1.2s linear infinite}.sk.short{width:62%}
+.sk{display:block;height:34px;border-radius:7px;background:linear-gradient(90deg,var(--surface-hover) 0%,var(--surface-selected) 50%,var(--surface-hover) 100%);background-size:200% 100%;animation:cd-shimmer 1.2s linear infinite}.sk.short{width:62%}
 .raw-response{color:var(--text-faint);font-size:11.5px}.raw-response summary{cursor:pointer}
 .raw-response pre{max-height:320px;overflow:auto;margin:8px 0 0;padding:10px;border:1px solid var(--border);border-radius:7px;background:var(--bg);color:var(--text-muted);font:10.5px/1.5 var(--font-mono);white-space:pre-wrap;overflow-wrap:anywhere}
-.picker{position:fixed;top:0;left:0;z-index:30;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--border-strong);border-radius:9px;background:var(--surface);box-shadow:0 18px 40px rgba(0,0,0,.6);opacity:0;visibility:hidden;transform:translateY(-4px) scale(.98);transform-origin:top left;transition:opacity .16s ease,transform .18s var(--ease),visibility 0s .18s}
+.picker{position:fixed;top:0;left:0;z-index:30;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--border-strong);border-radius:9px;background:var(--surface);box-shadow:0 18px 40px color-mix(in srgb,var(--bg) 60%,transparent);opacity:0;visibility:hidden;transform:translateY(-4px) scale(.98);transform-origin:top left;transition:opacity .16s ease,transform .18s var(--ease),visibility 0s .18s}
 .picker.open{opacity:1;visibility:visible;transform:none;transition:opacity .16s ease,transform .18s var(--ease)}
 .search{display:block;width:100%;padding:11px 12px;border:0;border-bottom:1px solid var(--border);background:none;color:var(--text);font-size:12.5px;outline:none}
 .search::placeholder{color:var(--text-faint)}
@@ -1924,7 +2232,7 @@ ${PICK_RULES}
 .pk-item.sel{color:var(--text)}.pk-check{width:14px;height:14px;color:var(--blue-text)}
 .pk-custom{justify-content:space-between;padding-left:8px}
 .pk-empty{margin:0;padding:12px;color:var(--text-faint);font-size:12px}
-.toast{position:fixed;left:50%;bottom:24px;z-index:40;display:flex;align-items:center;gap:8px;max-width:calc(100% - 32px);padding:10px 14px;border:1px solid rgba(16,185,129,.45);border-radius:8px;background:var(--surface);box-shadow:0 10px 30px rgba(0,0,0,.5);font-size:12px;opacity:0;visibility:hidden;transform:translate(-50%,10px);transition:opacity .2s ease,transform .3s var(--ease),visibility 0s .3s}
+.toast{position:fixed;left:50%;bottom:24px;z-index:40;display:flex;align-items:center;gap:8px;max-width:calc(100% - 32px);padding:10px 14px;border:1px solid color-mix(in srgb,var(--green) 45%,transparent);border-radius:8px;background:var(--surface);box-shadow:0 10px 30px color-mix(in srgb,var(--bg) 50%,transparent);font-size:12px;opacity:0;visibility:hidden;transform:translate(-50%,10px);transition:opacity .2s ease,transform .3s var(--ease),visibility 0s .3s}
 .toast.show{opacity:1;visibility:visible;transform:translate(-50%,0);transition:opacity .2s ease,transform .3s var(--ease)}
 .toast .ico{width:14px;height:14px;color:var(--success)}.toast span{overflow-wrap:anywhere}
 .swap-a{animation:cd-in-a .26s var(--ease)}.swap-b{animation:cd-in-b .26s var(--ease)}
@@ -1932,7 +2240,7 @@ ${PICK_RULES}
 @keyframes cd-in-b{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 @keyframes cd-spin{to{transform:rotate(360deg)}}
 @keyframes cd-shimmer{from{background-position:200% 0}to{background-position:-200% 0}}
-.loading .model-sk::before,.loading .model-sk::after,.loading .seg::before,.loading .r-state::before,.loading .rt-copy::before,.loading .rt-copy::after,.loading .switch,.loading .num,.loading #setup-config-path,.loading .catalog-text,.loading .policy-caption,.loading .cmp-custom-label,.loading .sb-status{color:transparent!important;background:linear-gradient(90deg,#141414 0%,#232323 50%,#141414 100%);background-size:200% 100%;animation:cd-shimmer 1.4s linear infinite;user-select:none}
+.loading .model-sk::before,.loading .model-sk::after,.loading .seg::before,.loading .r-state::before,.loading .rt-copy::before,.loading .rt-copy::after,.loading .switch,.loading .num,.loading #setup-config-path,.loading .catalog-text,.loading .policy-caption,.loading .cmp-custom-label,.loading .sb-status{color:transparent!important;background:linear-gradient(90deg,var(--surface-selected) 0%,var(--line) 50%,var(--surface-selected) 100%);background-size:200% 100%;animation:cd-shimmer 1.4s linear infinite;user-select:none}
 .loading #setup-config-path,.loading .catalog-text,.loading .policy-caption,.loading .cmp-custom-label,.loading .sb-status{border-radius:4px}
 .loading .policy-caption{width:min(100%,420px)}
 .loading .seg:disabled::before,.loading .switch:disabled,.loading .num:disabled{opacity:1}
@@ -1948,11 +2256,10 @@ ${PICK_RULES}
   .r-row{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:10px 20px}
   .r-head{display:none}
   .r-state{flex-direction:row;align-items:center;flex-wrap:wrap;gap:10px}
+  .r-fallbacks{grid-column:1/-1}
   .bottom{grid-template-columns:minmax(0,1fr);gap:0}
 }
 @media (max-width:640px){
-  .topbar{height:auto;min-height:52px;flex-wrap:wrap;gap:8px 12px;padding:9px 16px}
-  .topbar-title{padding-left:10px;font-size:12px}.topbar nav{gap:12px}
   .setup-main{padding:20px 16px 0}
   .r-row{grid-template-columns:minmax(0,1fr);padding-inline:4px}
   .pf,#sandbox-row{flex-direction:column;align-items:flex-start}

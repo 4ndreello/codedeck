@@ -14,6 +14,7 @@ export type RequestMethod =
   | "session.rename"
   | "session.send"
   | "session.stop"
+  | "session.dismiss"
   | "session.logs"
   | "session.diff"
   | "session.subscribe"
@@ -29,6 +30,9 @@ export type RequestMethod =
 
 export interface RunOptions {
   prompt: string;
+  // Uncomposed user prompt so tier fallback can reapply the target role contract
+  // without duplicating ultra.md and role instructions.
+  rawPrompt?: string;
   runId?: string | null;
   // Dispatching session, read by `run` from CODEDECK_SESSION_ID.
   parentId?: string | null;
@@ -119,6 +123,12 @@ export interface SendSessionRequest {
 
 export interface StopSessionRequest {
   method: "session.stop";
+  params: { id: string };
+}
+
+/** Clears a session from the console's "Needs you" list until its next turn. */
+export interface DismissSessionRequest {
+  method: "session.dismiss";
   params: { id: string };
 }
 

@@ -1,6 +1,16 @@
 import type { AgentEvent } from "../core/events.js";
 import { classifyFailure } from "../core/errors.js";
 
+// Classification reads the end of stderr: that is where a harness writes its
+// own death. A long log can still quote a task's tool output far above it, and
+// a stale "usage limit" line there must not fake a fallback.
+const STDERR_CLASSIFY_TAIL = 8192;
+
+function classifyStderr(stderr: string, exitCode: number | null, signal: string | null, now: Date) {
+  const tail = stderr.length > STDERR_CLASSIFY_TAIL ? stderr.slice(-STDERR_CLASSIFY_TAIL) : stderr;
+  return classifyFailure(tail, exitCode, signal, { now });
+}
+
 // Pure so the exit-handler decision is testable without spawning a harness.
 // When a harness dies it often does so WITHOUT emitting a terminal frame —
 // the EPIPE/signal class of crash. This decides what the driver reports
@@ -27,7 +37,7 @@ export function synthesizeTerminalEvent(input: {
     input.exitCode === null &&
     !input.signal &&
     input.endedOnTurnCompleted &&
-    classifyFailure(input.stderr).code !== "HARNESS_CRASH"
+    classifyStderr(input.stderr, null, null, new Date(ts)).code !== "HARNESS_CRASH"
   ) {
     return {
       type: "session.completed",
@@ -47,7 +57,7 @@ export function synthesizeTerminalEvent(input: {
         timestamp: ts,
         error: input.stderr.slice(0, 2000),
         exitCode: 0,
-        failure: classifyFailure(input.stderr, 0, input.signal ?? null),
+        failure: classifyStderr(input.stderr, 0, input.signal ?? null, new Date(ts)),
         raw: { stderr: input.stderr.slice(0, 2000) },
       } as AgentEvent;
     }
@@ -74,7 +84,7 @@ export function synthesizeTerminalEvent(input: {
     timestamp: ts,
     error: errorText,
     exitCode: input.exitCode ?? 1,
-    failure: classifyFailure(input.stderr, input.exitCode, input.signal ?? null),
+    failure: classifyStderr(input.stderr, input.exitCode, input.signal ?? null, new Date(ts)),
     raw: { stderr: input.stderr.slice(0, 2000) },
   } as AgentEvent;
 }

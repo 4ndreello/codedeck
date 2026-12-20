@@ -1,0 +1,223 @@
+import { mockFollowProcess, followSession, followCompletedEvent, type SignalListener } from "./helpers/follow-process.js";
+import { Command } from "commander";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AgentEvent } from "../src/core/events.js";
+import type { FailureInfo } from "../src/core/errors.js";
+import type { Session } from "../src/core/session.js";
+
+const request = vi.fn();
+const subscribe = vi.fn();
+
+vi.mock("../src/daemon/ipc.js", () => ({
+  IpcClient: class {
+    ensureDaemonStarted = vi.fn(async () => {});
+    request = request;
+    subscribe = subscribe;
+  },
+}));
+
+const { registerRunCommand } = await import("../src/cli/commands/run.js");
+
+const SESSION_ID = "abcd1234567890ef";
+const USAGE_LIMIT: FailureInfo = {
+  code: "USAGE_LIMIT",
+  blame: "infra",
+  retryable: true,
+  detail: "You've hit your usage limit",
+};
+
+let exits: number[];
+let current: Session;
+let handlers: {
+  onEvent?: (event: AgentEvent) => void;
+  onDone?: () => void;
+};
+let unsubscribed: boolean;
+let configDir: string;
+let signalListeners: SignalListener[];
+const originalConfigDir = process.env.CODEDECK_CONFIG_DIR;
+
+function sessionRow(overrides: Partial<Session> = {}): Session {
+  return followSession(SESSION_ID, "claude", { model: "claude-opus-4", role: "general", ...overrides });
+}
+
+function usageLimitEvent(): AgentEvent {
+  return {
+    type: "session.failed",
+    sessionId: SESSION_ID,
+    timestamp: new Date().toISOString(),
+    error: "You've hit your usage limit",
+    failure: USAGE_LIMIT,
+  } as AgentEvent;
+}
+
+function fallbackEvent(): AgentEvent {
+  return {
+    type: "session.fallback",
+    sessionId: SESSION_ID,
+    timestamp: new Date().toISOString(),
+    from: { harness: "claude", model: "claude-opus-4" },
+    to: { harness: "opencode", model: "deepseek-r1" },
+    reason: "USAGE_LIMIT",
+    tier: 1,
+  } as AgentEvent;
+}
+
+function completedEvent(): AgentEvent {
+  return followCompletedEvent(SESSION_ID);
+}
+
+function failedEvent(): AgentEvent {
+  return {
+    type: "session.failed",
+    sessionId: SESSION_ID,
+    timestamp: new Date().toISOString(),
+    error: "OpenCode Go weekly usage limit reached",
+    failure: USAGE_LIMIT,
+  } as AgentEvent;
+}
+
+function startFollow(): Promise<unknown> {
+  const program = new Command();
+  program.exitOverride();
+  registerRunCommand(program);
+  return program.parseAsync(["node", "codedeck", "run", "task", "--role", "general", "--json", "--no-worktree"]);
+}
+
+async function waitForReplay(): Promise<void> {
+  await vi.waitFor(() => {
+    expect(subscribe).toHaveBeenCalledTimes(1);
+    expect(handlers.onEvent).toBeDefined();
+    expect(request).toHaveBeenCalledWith("session.logs", expect.anything());
+  });
+}
+
+beforeEach(() => {
+  exits = [];
+  handlers = {};
+  unsubscribed = false;
+  signalListeners = [];
+  configDir = mkdtempSync(path.join(tmpdir(), "codedeck-run-fallback-"));
+  process.env.CODEDECK_CONFIG_DIR = configDir;
+  writeFileSync(
+    path.join(configDir, "config.json"),
+    JSON.stringify({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus-4",
+          effort: "high",
+          fallbacks: [{ harness: "opencode", model: "deepseek-r1" }],
+        },
+      },
+    }),
+    "utf-8",
+  );
+  mockFollowProcess(exits, signalListeners);
+
+  request.mockReset();
+  subscribe.mockReset();
+  current = sessionRow();
+  request.mockImplementation(async (method: string) => {
+    if (method === "session.create") return { session: sessionRow({ status: "starting" }) };
+    if (method === "session.logs") {
+      // The catch-up replay carries the intermediate failure the daemon wrote
+      // before it started tier 2; the row itself is still working.
+      return { session: sessionRow({ status: "working" }), events: [usageLimitEvent(), fallbackEvent()] };
+    }
+    if (method === "session.get") return { session: current };
+    throw new Error(`unexpected method ${method}`);
+  });
+  subscribe.mockImplementation((
+    _id: string,
+    onEvent: (event: AgentEvent) => void,
+    onDone?: () => void,
+  ) => {
+    handlers = { onEvent, onDone };
+    return () => {
+      unsubscribed = true;
+    };
+  });
+});
+
+afterEach(() => {
+  for (const { event, listener } of signalListeners) process.removeListener(event, listener as any);
+  vi.restoreAllMocks();
+  if (originalConfigDir === undefined) delete process.env.CODEDECK_CONFIG_DIR;
+  else process.env.CODEDECK_CONFIG_DIR = originalConfigDir;
+  delete process.env.CODEDECK_RUN_ID;
+  delete process.env.CODEDECK_SESSION_ID;
+  rmSync(configDir, { recursive: true, force: true });
+});
+
+// TIER-09: the session must stay in play while it descends, so the foreground
+// run keeps following instead of returning on the intermediate USAGE_LIMIT.
+describe("codedeck run foreground follow across a tier fallback", () => {
+  it("keeps following past the replayed USAGE_LIMIT and exits 0 when tier 2 completes", async () => {
+    const run = startFollow();
+    await waitForReplay();
+
+    // The replay only had the intermediate failure: no exit may happen yet.
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(exits).toEqual([]);
+
+    current = sessionRow({ status: "completed", agent: "opencode", model: "deepseek-r1" });
+    handlers.onEvent?.(completedEvent());
+
+    await vi.waitFor(() => expect(exits).toEqual([0]));
+    expect(unsubscribed).toBe(true);
+    await run;
+  });
+
+  it("exits 3 when the last tier ends failed with USAGE_LIMIT after the replay", async () => {
+    const run = startFollow();
+    await waitForReplay();
+
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(exits).toEqual([]);
+
+    current = sessionRow({ status: "failed", agent: "opencode", model: "deepseek-r1", failure: USAGE_LIMIT });
+    handlers.onEvent?.(failedEvent());
+
+    await vi.waitFor(() => expect(exits).toEqual([3]));
+    expect(unsubscribed).toBe(true);
+    await run;
+  });
+
+  it("ignores a live session.failed while the row is still working and exits on the final outcome", async () => {
+    const run = startFollow();
+    await waitForReplay();
+
+    // A second tier failing races the store update: the frame arrives first.
+    handlers.onEvent?.(failedEvent());
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(exits).toEqual([]);
+
+    current = sessionRow({ status: "failed", agent: "opencode", model: "deepseek-r1", failure: USAGE_LIMIT });
+    handlers.onDone?.();
+
+    await vi.waitFor(() => expect(exits).toEqual([3]));
+    await run;
+  });
+
+  it("exits 3 when the replayed final failure matches a terminal row", async () => {
+    request.mockImplementation(async (method: string) => {
+      if (method === "session.create") return { session: sessionRow({ status: "starting" }) };
+      if (method === "session.logs") {
+        return { session: sessionRow({ status: "failed", failure: USAGE_LIMIT }), events: [usageLimitEvent()] };
+      }
+      if (method === "session.get") {
+        return { session: sessionRow({ status: "failed", failure: USAGE_LIMIT }) };
+      }
+      throw new Error(`unexpected method ${method}`);
+    });
+
+    const run = startFollow();
+
+    await vi.waitFor(() => expect(exits).toEqual([3]));
+    await run;
+  });
+});

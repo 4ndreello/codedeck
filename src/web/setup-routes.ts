@@ -6,10 +6,12 @@ import { isAgentId, type AgentId } from "../core/session.js";
 import { ROLES, type Role } from "../core/roles.js";
 import {
   DEFAULT_CONFIG,
+  MAX_ROLE_TIERS,
   readConfigForSetup,
   saveConfig,
   serializeConfig,
   type RoleBinding,
+  type RoleTier,
   type CodedeckConfig,
   type SetupConfigRead,
 } from "../config/config.js";
@@ -132,7 +134,7 @@ export function buildSetupState(read: SetupConfigRead): BuiltSetupState {
     throw new Error(read.message ?? `Config file "${read.path}" could not be read.`);
   }
   const current: CodedeckConfig = { ...DEFAULT_CONFIG, ...(read.config ?? {}) };
-  const bindings = current.agents ?? {};
+  const bindings = sanitizeSetupBindings(current.agents);
   const efforts = Object.fromEntries(ROLES.flatMap((role) => {
     const effort = bindings[role]?.effort;
     return effort === undefined ? [] : [[role, effort]];
@@ -145,6 +147,43 @@ export function buildSetupState(read: SetupConfigRead): BuiltSetupState {
     ...(current.defaultSandbox === undefined ? {} : { sandbox: current.defaultSandbox }),
     ...(current.autocompact === undefined ? {} : { autocompact: current.autocompact }),
   };
+}
+
+function setupFallbackTier(value: unknown): RoleTier | undefined {
+  if (
+    !isObject(value) ||
+    !isAgentId(value.harness) ||
+    typeof value.model !== "string" ||
+    value.model.trim() === ""
+  ) {
+    return undefined;
+  }
+  const effort = typeof value.effort === "string" && (REASONING_EFFORTS as readonly string[]).includes(value.effort)
+    ? value.effort as RoleTier["effort"]
+    : undefined;
+  return {
+    harness: value.harness,
+    model: value.model,
+    ...(effort === undefined ? {} : { effort }),
+  };
+}
+
+// The file behind this state is hand-editable JSON. Expose only fallback
+// entries that resolve to a real tier, the same rule resolveRoleTiers applies,
+// so the page never reads `harness` from a null or a string.
+function sanitizeSetupBindings(
+  agents: Partial<Record<Role, RoleBinding>> | undefined,
+): Partial<Record<Role, RoleBinding>> {
+  if (!isObject(agents)) return {};
+  return Object.fromEntries(
+    Object.entries(agents)
+      .filter(([, binding]) => isObject(binding))
+      .map(([role, binding]) => {
+        if (!Array.isArray(binding.fallbacks)) return [role, binding];
+        const fallbacks = binding.fallbacks.flatMap((entry) => setupFallbackTier(entry) ?? []);
+        return [role, { ...binding, fallbacks }];
+      }),
+  ) as Partial<Record<Role, RoleBinding>>;
 }
 
 function readAndResolve(dependencies: SetupRoutesDependencies): ReadResult {
@@ -224,7 +263,7 @@ function isRole(value: string): value is Role {
   return (ROLES as readonly string[]).includes(value);
 }
 
-function isRoleBinding(value: unknown): value is RoleBinding {
+function isRoleTier(value: unknown): value is RoleTier {
   if (
     !isObject(value) ||
     !hasOnlyKeys(value, ["harness", "model", "effort"]) ||
@@ -235,6 +274,70 @@ function isRoleBinding(value: unknown): value is RoleBinding {
     return false;
   }
   return value.effort === undefined || (REASONING_EFFORTS as readonly string[]).includes(value.effort as string);
+}
+
+function isRoleBinding(value: unknown): value is RoleBinding {
+  if (
+    !isObject(value) ||
+    !hasOnlyKeys(value, ["harness", "model", "effort", "fallbacks"]) ||
+    !isAgentId(value.harness) ||
+    typeof value.model !== "string" ||
+    !MODEL_PATTERN.test(value.model)
+  ) {
+    return false;
+  }
+  if (value.effort !== undefined && !(REASONING_EFFORTS as readonly string[]).includes(value.effort as string)) {
+    return false;
+  }
+  if (value.fallbacks !== undefined) {
+    if (!Array.isArray(value.fallbacks) || value.fallbacks.some((entry) => !isRoleTier(entry))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// A hand-edited config reaches this point as raw JSON, so only entries that
+// resolve to a real tier count here, the same rule resolveRoleTiers applies.
+function validFallbackTiers(binding: RoleBinding | undefined): RoleTier[] {
+  const fallbacks = binding?.fallbacks;
+  if (!Array.isArray(fallbacks)) return [];
+  return fallbacks.filter(
+    (entry): entry is RoleTier =>
+      isObject(entry) &&
+      isAgentId(entry.harness) &&
+      typeof entry.model === "string" &&
+      entry.model.trim() !== "",
+  );
+}
+
+// Validate the tier list the save would produce, not the one the request
+// mentions: an omitted `fallbacks` keeps the saved list, and the changed
+// primary is part of the order either way.
+function validateRoleFallbacks(
+  agents: Partial<Record<Role, RoleBinding>>,
+  changedRoles: readonly Role[],
+): string | undefined {
+  const maxFallbacks = MAX_ROLE_TIERS - 1;
+  for (const role of changedRoles) {
+    const binding = agents[role];
+    const fallbacks = validFallbackTiers(binding);
+    if (!binding || fallbacks.length === 0) continue;
+    if (fallbacks.length > maxFallbacks) {
+      return `Role "${role}" allows at most ${MAX_ROLE_TIERS} tiers (${maxFallbacks} fallbacks), got ${fallbacks.length}.`;
+    }
+    const seen = new Map<string, string>([[`${binding.harness}\0${binding.model}`, "primary"]]);
+    for (let index = 0; index < fallbacks.length; index += 1) {
+      const entry = fallbacks[index];
+      const key = `${entry.harness}\0${entry.model}`;
+      const existing = seen.get(key);
+      if (existing !== undefined) {
+        return `Role "${role}" repeats ${entry.harness}:${entry.model} in fallback #${index + 1} (already used by ${existing}).`;
+      }
+      seen.set(key, `fallback #${index + 1}`);
+    }
+  }
+  return undefined;
 }
 
 export function isSetupSelection(value: unknown): value is SetupSelection {
@@ -302,8 +405,18 @@ function changedBindings(
     const binding = selection.agents[role];
     if (!binding) return [];
     const previous = current[role];
-    if (previous?.harness === binding.harness && previous.model === binding.model) return [];
-    return [{ role, binding }];
+    const entries: SetupBinding[] = [];
+    if (previous?.harness !== binding.harness || previous.model !== binding.model) {
+      entries.push({ role, binding });
+    }
+    const previousFallbacks = validFallbackTiers(previous);
+    for (const fallback of binding.fallbacks ?? []) {
+      const existed = previousFallbacks.some(
+        (entry) => entry.harness === fallback.harness && entry.model === fallback.model,
+      );
+      if (!existed) entries.push({ role, binding: fallback });
+    }
+    return entries;
   });
 }
 
@@ -455,6 +568,23 @@ export function createSetupRoutes(dependencies: SetupRoutesDependencies = {}): W
 
     const { read, current } = result.loaded;
     const plan = buildSetupPlan(current, selection);
+    const fallbackError = validateRoleFallbacks(
+      plan.proposedConfig.agents ?? {},
+      ROLES.filter((role) => selection.agents[role] !== undefined),
+    );
+    if (fallbackError !== undefined) {
+      jsonResponse(response, 422, {
+        proposta: plan.proposedConfig,
+        validacoes: {
+          config: configValidation(read),
+          catalogo: noCatalog(),
+          bindings: [],
+        },
+        mudancas: plan.diff,
+        resultado: { status: "error", code: 10, saved: false, message: fallbackError },
+      } satisfies SetupEnvelope);
+      return;
+    }
     const changed = changedBindings(current.agents, selection);
     let validation: BindingValidationResult;
     try {

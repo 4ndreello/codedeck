@@ -2,12 +2,16 @@ import { isIP } from "node:net";
 import type { Command } from "commander";
 import { createReviewRoutes } from "./review.js";
 import { fetchUsageQuery } from "./usage.js";
-import { renderHomePage } from "../../web/home-page.js";
 import { createSetupRoutes, type SetupRoutesDependencies } from "../../web/setup-routes.js";
 import { parseOptionalWebPort, type WebRoute } from "../../web/server.js";
 import { createUsageRoutes, type UsageRoutesOptions } from "../../web/usage-routes.js";
 import { createSessionsRoutes, type SessionsRoutesOptions } from "../../web/sessions-routes.js";
-import type { WebPageLink } from "../../web/brand.js";
+import { createNowLoader, createNowRoutes, type NowDependencies } from "../../web/now-routes.js";
+import { createShellRoutes, type ShellRoutesOptions } from "../../web/shell-routes.js";
+import { createSessionActionRoutes } from "../../web/session-actions-routes.js";
+import { createFontRoutes } from "../../web/font-routes.js";
+import { renderNowPage } from "../../web/now-page.js";
+import { renderRunsPage } from "../../web/runs-page.js";
 import { launchWebPage } from "../web-launch.js";
 
 export interface UiCommandOptions {
@@ -20,40 +24,59 @@ export interface UiRoutesDependencies {
   setup?: SetupRoutesDependencies;
   usage?: UsageRoutesOptions;
   sessions?: SessionsRoutesOptions;
+  /** Extra sources of the Now snapshot; sessions and events default to the ones in `sessions`. */
+  now?: NowDependencies;
+  shell?: Omit<ShellRoutesOptions, "loadNow">;
+  /** Sends a request to the daemon for the send, stop and dismiss routes. */
+  daemonRequest?: Parameters<typeof createSessionActionRoutes>[0];
+  fontDir?: string;
 }
 
 export interface UiCommandDependencies {
   launch?: typeof launchWebPage;
 }
 
-export function createUiRoutes(dependencies: UiRoutesDependencies = {}): WebRoute[] {
-  const reviewRoutes = createReviewRoutes().filter((route) => route.path !== "/");
-  const pages: WebPageLink[] = [];
-  const setupRoutes = createSetupRoutes({ ...dependencies.setup, pages });
-  const sessionsRoutes = createSessionsRoutes({ ...dependencies.sessions, pages });
-  const routes = [...sessionsRoutes, ...reviewRoutes, ...setupRoutes];
-  const usageOptions = dependencies.usage ?? { fetchUsageQuery };
-  const labeledUsageRoutes = createUsageRoutes(usageOptions).map((route) =>
-    route.path === "/usage" ? { ...route, label: "Usage" } : route,
-  );
-  pages.push(
-    { label: "Home", path: "/" },
-    ...[...routes, ...labeledUsageRoutes].flatMap((route) =>
-      route.kind === "page" && route.label ? [{ label: route.label, path: route.path }] : [],
-    ),
-  );
-  const usageRoutes = createUsageRoutes({ ...usageOptions, pages }).map((route) =>
-    route.path === "/usage" ? { ...route, label: "Usage" } : route,
-  );
-  const home: WebRoute = {
-    path: "/",
+function page(path: string, render: () => string): WebRoute {
+  return {
+    path,
     kind: "page",
     handler: (_request, response) => {
       response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-      response.end(renderHomePage(pages.filter((page) => page.path !== "/")));
+      response.end(render());
     },
   };
-  return [home, ...routes, ...usageRoutes];
+}
+
+export function createUiRoutes(dependencies: UiRoutesDependencies = {}): WebRoute[] {
+  // One loader for /api/now, /api/shell and /api/sessions, so the three share
+  // the per-session cache of last messages and diffs.
+  const loadNow = createNowLoader({
+    listSessions: dependencies.sessions?.listSessions,
+    recentEvents: dependencies.sessions?.recentEvents,
+    now: dependencies.sessions?.now,
+    ...dependencies.now,
+  });
+  const sessionsRedirect: WebRoute = {
+    path: "/sessions",
+    kind: "page",
+    handler: (_request, response) => {
+      response.writeHead(303, { Location: "/runs" });
+      response.end();
+    },
+  };
+  return [
+    page("/", renderNowPage),
+    page("/runs", renderRunsPage),
+    sessionsRedirect,
+    ...createSessionsRoutes({ ...dependencies.sessions, loadNow }).filter((route) => route.path !== "/sessions"),
+    ...createNowRoutes(loadNow),
+    ...createShellRoutes({ ...dependencies.shell, loadNow }),
+    ...createSessionActionRoutes(dependencies.daemonRequest),
+    ...createFontRoutes(dependencies.fontDir),
+    ...createReviewRoutes().filter((route) => route.path !== "/"),
+    ...createSetupRoutes(dependencies.setup),
+    ...createUsageRoutes(dependencies.usage ?? { fetchUsageQuery }),
+  ];
 }
 
 export function registerUiCommand(program: Command, dependencies: UiCommandDependencies = {}): void {

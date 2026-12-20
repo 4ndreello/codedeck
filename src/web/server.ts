@@ -14,7 +14,8 @@ export { DEFAULT_WEB_PORT };
 export interface WebRoute {
   path: string;
   handler: RequestListener;
-  kind: "page" | "api";
+  /** `asset` serves a public static file: Host check only, GET and HEAD only. */
+  kind: "page" | "api" | "asset";
   label?: string;
 }
 
@@ -251,6 +252,11 @@ function dispatchRequest(
   }
 
   const route = routes.find((candidate) => candidate.path === pathname);
+  if (route?.kind === "asset" && request.method !== "GET" && request.method !== "HEAD") {
+    response.writeHead(405, { "content-type": "application/json; charset=utf-8", allow: "GET, HEAD" });
+    response.end(JSON.stringify({ error: "method not allowed" }));
+    return;
+  }
   if (!checkWebRequest(request, response, security, { htmlPage: route?.kind === "page", api: route?.kind === "api" })) return;
   if (!route) {
     response.writeHead(404, { "content-type": "application/json; charset=utf-8" });

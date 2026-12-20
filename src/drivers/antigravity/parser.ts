@@ -57,7 +57,12 @@ function parseAntigravityLineWithState(
   if (!obj || typeof obj !== "object") return [];
 
   const events: AgentEvent[] = [];
-  const ts = new Date().toISOString();
+  const parsedTs =
+    typeof obj.timestamp === "string" || typeof obj.timestamp === "number"
+      ? new Date(obj.timestamp)
+      : undefined;
+  const eventTime = parsedTs && !Number.isNaN(parsedTs.getTime()) ? parsedTs : new Date();
+  const ts = eventTime.toISOString();
   const raw = obj;
   const toUsage = (usage: any) => ({
     inputTokens: usage.input_tokens,
@@ -74,7 +79,7 @@ function parseAntigravityLineWithState(
       sessionId,
       timestamp: ts,
       error: errText,
-      failure: classifyFailure(errText),
+      failure: classifyFailure(errText, undefined, undefined, { now: eventTime }),
       raw,
     } as AgentEvent);
     return events;
@@ -186,7 +191,7 @@ function parseAntigravityLineWithState(
         sessionId,
         timestamp: ts,
         error: typeof errText === "string" ? errText : JSON.stringify(errText),
-        failure: classifyFailure(errText),
+        failure: classifyFailure(errText, undefined, undefined, { now: eventTime }),
         nativeSessionId,
         raw,
       } as AgentEvent);
@@ -233,7 +238,7 @@ function parseAntigravityLineWithState(
         sessionId,
         timestamp: ts,
         error,
-        failure: classifyFailure(error),
+        failure: classifyFailure(error, undefined, undefined, { now: eventTime }),
         nativeSessionId,
         raw,
       } as AgentEvent);

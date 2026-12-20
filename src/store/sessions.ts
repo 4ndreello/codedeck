@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { type Session, type SessionStatus, type AgentId, isActiveStatus } from "../core/session.js";
+import type { ReasoningEffort } from "../core/driver.js";
 import type { FailureInfo } from "../core/errors.js";
 import { cachedInInputFor, computeSessionCost, totalTokensFor } from "../core/pricing.js";
 import type { UsageQueryParams, UsageQueryResult, UsageMetricBucket, UsageTotals } from "../daemon/protocol.js";
@@ -39,6 +40,7 @@ export interface SessionRow {
   role: string | null;
   pending_message: string | null;
   pending_at: string | null;
+  dismissed_at: string | null;
 }
 
 interface UsageLegacyRow {
@@ -107,6 +109,7 @@ function rowToSession(row: SessionRow): Session {
     failure,
     pendingMessage: row.pending_message ?? undefined,
     pendingAt: row.pending_at ?? undefined,
+    dismissedAt: row.dismissed_at ?? undefined,
     logOffset: row.log_offset ?? undefined,
     stderrOffset: row.stderr_offset ?? undefined,
   };
@@ -117,13 +120,15 @@ export const PS_RECENT_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 type SessionUpdate = Omit<
   Partial<Session>,
-  "completedAt" | "failure" | "lastEvent" | "pid" | "pidStartTime"
+  "completedAt" | "failure" | "lastEvent" | "pid" | "pidStartTime" | "nativeSessionId" | "effort"
 > & {
   completedAt?: Date | null;
   failure?: FailureInfo | null;
   lastEvent?: string | null;
   pid?: number | null;
   pidStartTime?: string | null;
+  nativeSessionId?: string | null;
+  effort?: ReasoningEffort | null;
 };
 
 export class AmbiguousSessionIdError extends Error {
@@ -146,12 +151,12 @@ export class SessionStore {
         pid_start_time, created_at, updated_at, completed_at,
         usage_input_tokens, usage_output_tokens, usage_cached_tokens, usage_cost,
         last_event, effort, fast, sandbox, dangerously_bypass_approvals_and_sandbox, failure, log_offset, stderr_offset,
-        run_id, origin, pending_message, pending_at, parent_id, role
+        run_id, origin, pending_message, pending_at, parent_id, role, dismissed_at
       ) VALUES (
         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-        ?, ?, ?, ?
+        ?, ?, ?, ?, ?
       )
     `);
     stmt.run(
@@ -189,6 +194,7 @@ export class SessionStore {
       session.pendingAt ?? null,
       session.parentId ?? null,
       session.role ?? null,
+      session.dismissedAt ?? null,
     );
   }
 
@@ -294,7 +300,7 @@ export class SessionStore {
       usage_cached_tokens: patch.usage?.cachedTokens,
       usage_cost: patch.usage?.cost,
       last_event: patch.lastEvent === undefined ? undefined : patch.lastEvent ?? null,
-      effort: patch.effort,
+      effort: patch.effort === undefined ? undefined : patch.effort ?? null,
       fast: patch.fast === undefined ? undefined : patch.fast ? 1 : 0,
       sandbox: patch.sandbox,
       dangerously_bypass_approvals_and_sandbox: patch.dangerouslyBypassApprovalsAndSandbox === undefined ? undefined : patch.dangerouslyBypassApprovalsAndSandbox ? 1 : 0,
@@ -309,6 +315,7 @@ export class SessionStore {
       origin: patch.origin,
       pending_message: patch.pendingMessage === undefined ? undefined : (patch.pendingMessage ?? null),
       pending_at: patch.pendingAt === undefined ? undefined : (patch.pendingAt ?? null),
+      dismissed_at: patch.dismissedAt === undefined ? undefined : (patch.dismissedAt ?? null),
     };
 
     for (const [col, val] of Object.entries(map)) {

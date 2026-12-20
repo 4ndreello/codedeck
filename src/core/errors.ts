@@ -41,6 +41,7 @@ export type FailureCode =
   | "TIMEOUT"
   | "SHUTDOWN" // daemon shut down gracefully; session left interrupted
   | "STORE_BUSY" // the daemon's SQLite store was locked; the harness may still run
+  | "USAGE_LIMIT" // the harness account hit its usage or quota limit
   | "UNKNOWN";
 
 export interface FailureInfo {
@@ -53,6 +54,31 @@ export interface FailureInfo {
   // e.g. "Task5Reviewer sub-agent" — where inside the harness it blew up
   where?: string;
   signal?: string;
+  // ISO 8601 instant when the harness reports a reset countdown.
+  resetsAt?: string;
+}
+
+// Only patterns backed by real captured samples live here (codex, antigravity, opencode).
+// Do not add speculative patterns for claude, grok or omp without fixtures.
+const USAGE_LIMIT_PATTERNS: RegExp[] = [
+  /you've hit your usage limit/i,
+  /usage limit reached/i,
+  /individual quota reached/i,
+  /weekly usage limit reached/i,
+];
+
+const RESET_DURATION_PATTERN = /resets\s+in\s+(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?/i;
+
+function parseResetDurationMs(text: string): number | undefined {
+  const match = RESET_DURATION_PATTERN.exec(text);
+  if (!match) return undefined;
+  const [, hours, minutes, seconds] = match;
+  if (!hours && !minutes && !seconds) return undefined;
+  const totalMs =
+    (hours ? Number(hours) * 3600 : 0) * 1000 +
+    (minutes ? Number(minutes) * 60 : 0) * 1000 +
+    (seconds ? Number(seconds) : 0) * 1000;
+  return totalMs > 0 ? totalMs : undefined;
 }
 // Order matters: the most specific signatures first. "EPIPE" alone is LAST —
 // it is a substring task output can legitimately contain (e.g. a test grepping
@@ -93,6 +119,7 @@ export function classifyFailure(
   text: string,
   exitCode?: number | null,
   signal?: string | null,
+  options?: { now?: Date },
 ): FailureInfo {
   const clean = (text || "").trim();
   const detail = clean.slice(0, 300) || undefined;
@@ -100,6 +127,15 @@ export function classifyFailure(
   // no harness signature claims it.
   if (STORE_BUSY_PATTERN.test(clean)) {
     return { code: "STORE_BUSY", blame: "infra", retryable: true, detail };
+  }
+  if (USAGE_LIMIT_PATTERNS.some((pattern) => pattern.test(clean))) {
+    const resetMs = parseResetDurationMs(clean);
+    const info: FailureInfo = { code: "USAGE_LIMIT", blame: "infra", retryable: true, detail };
+    if (resetMs !== undefined) {
+      const now = options?.now ?? new Date();
+      info.resetsAt = new Date(now.getTime() + resetMs).toISOString();
+    }
+    return info;
   }
   for (const [pattern, reason] of HARNESS_CRASH_PATTERNS) {
     if (pattern.test(clean)) {

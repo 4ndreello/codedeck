@@ -2,7 +2,7 @@ import { describe, it, expect, afterAll } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { SessionRuntime, readSessionProcessMetadata, type RuntimeHooks } from "../src/drivers/session-runtime.js";
+import { SessionRuntime, readSessionProcessMetadata, rotateSessionLogs, sessionLogPaths, type RuntimeHooks } from "../src/drivers/session-runtime.js";
 import { finishOpenSession } from "../src/open/runtime.js";
 import { processAlive, processStartTime, sleep } from "../src/utils/process.js";
 import type { AgentEvent } from "../src/core/events.js";
@@ -377,6 +377,94 @@ describe("SessionRuntime.stop — pid-based kill works without in-memory proc", 
     await reattached.stop(100);
     expect(processAlive(runtime.pid)).toBe(true);
     await runtime.stop(500);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }, 15000);
+});
+
+describe("rotateSessionLogs and logGeneration sourceKey", () => {
+  it("moves stdout, stderr, and process metadata to .tier-<n>.* and ignores missing files", () => {
+    const id = "rotate-test";
+    const paths = sessionLogPaths(id);
+    fs.writeFileSync(paths.stdoutPath, "out\n");
+    fs.writeFileSync(paths.stderrPath, "err\n");
+    fs.writeFileSync(paths.metadataPath, '{"pid":1}\n');
+
+    rotateSessionLogs(id, 0);
+
+    expect(fs.existsSync(paths.stdoutPath)).toBe(false);
+    expect(fs.existsSync(paths.stderrPath)).toBe(false);
+    expect(fs.existsSync(paths.metadataPath)).toBe(false);
+
+    const dir = path.dirname(paths.stdoutPath);
+    expect(fs.readFileSync(path.join(dir, `${id}.tier-0.ndjson`), "utf8")).toBe("out\n");
+    expect(fs.readFileSync(path.join(dir, `${id}.tier-0.stderr.log`), "utf8")).toBe("err\n");
+    expect(fs.readFileSync(path.join(dir, `${id}.tier-0.process.json`), "utf8")).toBe('{"pid":1}\n');
+
+    // Missing files are ignored without throwing.
+    expect(() => rotateSessionLogs("does-not-exist", 2)).not.toThrow();
+  });
+
+  it("keeps legacy sourceKey when logGeneration is omitted or 0 and prefixes t<gen>: when > 0", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "runtime-gen-"));
+    const script = 'process.stdout.write(JSON.stringify({ type: "text", text: "hi" }) + "\\n");';
+
+    const gen0Events: AgentEvent[] = [];
+    const rt0 = SessionRuntime.spawn({
+      sessionId: "gen-key-0",
+      cmd: process.execPath,
+      args: ["-e", script],
+      cwd: dir,
+      hooks: makeHooks(gen0Events),
+    });
+    const collected0: AgentEvent[] = [];
+    for await (const ev of rt0.events()) collected0.push(ev);
+    const text0 = collected0.find((e) => e.type === "text.delta")!;
+    expect(text0.sourceKey).toMatch(/^log:\d+:0$/);
+
+    const genExplicit0Events: AgentEvent[] = [];
+    const rtExplicit0 = SessionRuntime.spawn({
+      sessionId: "gen-key-explicit-0",
+      cmd: process.execPath,
+      args: ["-e", script],
+      cwd: dir,
+      logGeneration: 0,
+      hooks: makeHooks(genExplicit0Events),
+    });
+    const collectedExplicit0: AgentEvent[] = [];
+    for await (const ev of rtExplicit0.events()) collectedExplicit0.push(ev);
+    const textExplicit0 = collectedExplicit0.find((e) => e.type === "text.delta")!;
+    expect(textExplicit0.sourceKey).toBe(text0.sourceKey);
+
+    const gen1Events: AgentEvent[] = [];
+    const rt1 = SessionRuntime.spawn({
+      sessionId: "gen-key-1",
+      cmd: process.execPath,
+      args: ["-e", script],
+      cwd: dir,
+      logGeneration: 1,
+      hooks: makeHooks(gen1Events),
+    });
+    const collected1: AgentEvent[] = [];
+    for await (const ev of rt1.events()) collected1.push(ev);
+    const text1 = collected1.find((e) => e.type === "text.delta")!;
+    expect(text1.sourceKey).toBe(`t1:${text0.sourceKey}`);
+
+    // Reattach preserves the logGeneration prefix on replayed/new lines.
+    const reattachedEvents: AgentEvent[] = [];
+    const reattached = SessionRuntime.reattach({
+      sessionId: "gen-key-1",
+      pid: rt1.pid,
+      pidStartTime: "not-alive",
+      logOffset: 0,
+      stderrOffset: 0,
+      logGeneration: 2,
+      hooks: makeHooks(reattachedEvents),
+    });
+    const reattachedCollected: AgentEvent[] = [];
+    for await (const ev of reattached.events()) reattachedCollected.push(ev);
+    const textReattached = reattachedCollected.find((e) => e.type === "text.delta")!;
+    expect(textReattached.sourceKey).toBe(`t2:${text0.sourceKey}`);
+
     fs.rmSync(dir, { recursive: true, force: true });
   }, 15000);
 });

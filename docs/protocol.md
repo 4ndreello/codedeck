@@ -31,6 +31,31 @@ stream para aguardar sem polling no consumidor.
 
 `session.failed` pode incluir `failure` com `code`, `blame` (`harness`, `task`
 ou `infra`) e `retryable`; agentes não precisam interpretar texto de erro.
+Para limite de conta, `failure.code` é `USAGE_LIMIT` (`blame: "infra"`,
+`retryable: true`, exit code `3` quando não há fallback restante) e pode trazer
+`resetsAt` em ISO 8601 quando o harness informa o tempo de reset. A detecção de
+`USAGE_LIMIT` cobre apenas `codex`, `antigravity` e `opencode`.
+
+## Tiers de fallback e cooldown
+
+Cada role aceita `agents.<role>.fallbacks` no `config.json`, com teto de 3 tiers
+por role (principal + até 2 fallbacks), e `tiers.cooldownMinutes` (padrão `60`)
+para o cooldown quando a falha não informa `resetsAt`.
+
+- `session.create`: aceita `rawPrompt` (opcional), o prompt original do usuário
+  sem o prefixo da role, para que um fallback reaplique o contrato no harness
+  seguinte sem duplicar o texto. Quando um ou mais tiers iniciais são pulados
+  por cooldown ativo, a resposta inclui `skippedTiers` (lista de
+  `{ harness, model, until }`).
+- `session.fallback`: evento não terminal gravado em cada troca de tier com
+  `from` (`{ harness, model }`), `to` (`{ harness, model }`),
+  `reason` (`"USAGE_LIMIT"` ou `"COOLDOWN"`) e `tier` (índice baseado em zero).
+- `session.get`: inclui `fallbacks` (eventos `session.fallback` em ordem) quando
+  a sessão trocou de tier.
+- `session.list`: inclui `originAgent` (harness do primeiro `from`) nas sessões
+  que tiveram `session.fallback`.
+- `doctor`: inclui `cooldowns` (lista de `{ harness, until, reason?, updatedAt }`)
+  com os cooldowns ativos no SQLite (`harness_cooldowns`).
 
 Processos de harness são destacados e escrevem em `~/.codedeck/logs/`; se o
 daemon reiniciar, ele reatacha pelo PID + identidade de início persistidos e
@@ -135,3 +160,16 @@ Fallback: se `web.ensure` falhar com qualquer outro erro (por exemplo
 `UNKNOWN_METHOD` de um daemon antigo ou `SERVICE_UNAVAILABLE` durante o
 shutdown), ou se o daemon não subir, o comando serve as páginas no próprio
 processo, como antes, e fica rodando até `SIGINT` ou `SIGTERM`.
+
+## Dispensar uma pendência (`session.dismiss`)
+
+```json
+{ "id": "a1", "method": "session.dismiss", "params": { "id": "<session>" } }
+{ "id": "a1", "result": { "ok": true } }
+```
+
+Grava `dismissedAt` (ISO) na sessão. O console web deixa de listar a sessão em
+"Needs you". Chamar de novo é permitido e regrava o horário. O daemon limpa
+`dismissedAt` quando um novo turno começa (`session.send` ou mensagem em fila),
+então uma falha ou pergunta posterior volta a aparecer. Sessão desconhecida
+responde `SESSION_NOT_FOUND`.

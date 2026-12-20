@@ -14,7 +14,12 @@ vi.mock("../src/daemon/ipc.js", () => ({
   isDaemonRunning: mocks.isDaemonRunning,
 }));
 
-import { registerDoctorCommand, renderRolesSection, resolveRoleReadiness } from "../src/cli/commands/doctor.js";
+import {
+  registerDoctorCommand,
+  renderCooldownsSection,
+  renderRolesSection,
+  resolveRoleReadiness,
+} from "../src/cli/commands/doctor.js";
 import { ROLES } from "../src/core/roles.js";
 
 const strip = (value: string) => value.replace(/\x1b\[[0-9;]*m/g, "");
@@ -25,6 +30,26 @@ afterEach(() => {
   if (originalConfigDir === undefined) delete process.env.CODEDECK_CONFIG_DIR;
   else process.env.CODEDECK_CONFIG_DIR = originalConfigDir;
 });
+
+function mockDoctor(agents: Record<string, { installed: boolean }>) {
+  const result = {
+    node: { version: "v24" },
+    git: { installed: true, version: "git" },
+    agents,
+    daemon: { running: true, pid: 1, uptime: 1000 },
+    database: { path: "/tmp/db", exists: true },
+    power: { serviceInstalled: false },
+  };
+  mocks.isDaemonRunning.mockResolvedValue(true);
+  mocks.request.mockResolvedValue(result);
+  return result;
+}
+
+async function runDoctor(...args: string[]) {
+  const program = new Command();
+  registerDoctorCommand(program);
+  await program.parseAsync(["node", "codedeck", "doctor", ...args]);
+}
 
 describe("doctor roles section", () => {
   it("reports every role, bound or not", () => {
@@ -98,21 +123,10 @@ describe("doctor roles section", () => {
       [pointerKey]: "x",
       [savedSetsKey]: { x: { agents: { reviewer: { harness: "omp", model: "legacy" } } } },
     }));
-    const doctorResult = {
-      node: { version: "v24" },
-      git: { installed: true, version: "git" },
-      agents: {},
-      daemon: { running: true, pid: 1, uptime: 1000 },
-      database: { path: "/tmp/db", exists: true },
-      power: { serviceInstalled: false },
-    };
-    mocks.isDaemonRunning.mockResolvedValue(true);
-    mocks.request.mockResolvedValue(doctorResult);
+    const doctorResult = mockDoctor({});
 
     const output = vi.spyOn(console, "log").mockImplementation(() => {});
-    const jsonProgram = new Command();
-    registerDoctorCommand(jsonProgram);
-    await jsonProgram.parseAsync(["node", "codedeck", "doctor", "--json"]);
+    await runDoctor("--json");
     const payload = JSON.parse(String(output.mock.calls[0]?.[0]));
     const errorKey = pointerKey + "Error";
 
@@ -125,12 +139,207 @@ describe("doctor roles section", () => {
 
     output.mockClear();
     mocks.request.mockResolvedValue(doctorResult);
-    const textProgram = new Command();
-    registerDoctorCommand(textProgram);
-    await textProgram.parseAsync(["node", "codedeck", "doctor"]);
+    await runDoctor();
     const text = output.mock.calls.map((call) => String(call[0])).join("\n");
 
     expect(text).toContain("Roles");
     expect(text).not.toContain("Profile");
+  });
+
+  it("includes ordered tiers only when a role has valid fallbacks", () => {
+    const rows = resolveRoleReadiness({
+      defaultAgent: "claude",
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus",
+          fallbacks: [
+            { harness: "codex", model: "gpt-5" },
+            { harness: "opencode", model: "deepseek/r1" },
+          ],
+        },
+        reviewer: {
+          harness: "claude",
+          model: "claude-sonnet",
+          fallbacks: [{ harness: "claude", model: "claude-sonnet" }],
+        },
+      },
+    });
+
+    expect(rows.find((row) => row.role === "general")?.tiers).toEqual([
+      { harness: "claude", model: "claude-opus" },
+      { harness: "codex", model: "gpt-5" },
+      { harness: "opencode", model: "deepseek/r1" },
+    ]);
+    const reviewer = rows.find((row) => row.role === "reviewer")!;
+    expect(Object.hasOwn(reviewer, "tiers")).toBe(false);
+  });
+
+  it("renders the tier chain in order and warns when a fallback harness is not detected", () => {
+    const rows = resolveRoleReadiness({
+      defaultAgent: "claude",
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus",
+          fallbacks: [
+            { harness: "codex", model: "gpt-5" },
+            { harness: "opencode", model: "deepseek/r1" },
+          ],
+        },
+      },
+    });
+
+    const output = strip(renderRolesSection(rows, new Set(["claude", "opencode"])));
+    const lines = output.split("\n");
+    expect(lines.find((line) => line.startsWith("  general "))).toContain(
+      "claude / claude-opus → codex / gpt-5 → opencode / deepseek/r1",
+    );
+    const warning = lines.find((line) => line.includes("general") && line.includes("codex") && line.includes("✗"));
+    expect(warning).toBeDefined();
+    expect(warning).toContain("codex not detected");
+    expect(lines.some((line) => line.includes("opencode not detected"))).toBe(false);
+  });
+
+  it("exposes tiers in --json and warns about undetected fallback harnesses in text output", async () => {
+    const configDir = mkdtempSync(path.join(tmpdir(), "codedeck-doctor-tiers-"));
+    process.env.CODEDECK_CONFIG_DIR = configDir;
+    writeFileSync(path.join(configDir, "config.json"), JSON.stringify({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus",
+          fallbacks: [{ harness: "opencode", model: "deepseek/r1" }],
+        },
+      },
+    }));
+    const doctorResult = mockDoctor({
+      claude: { installed: true },
+      opencode: { installed: false },
+    });
+
+    const output = vi.spyOn(console, "log").mockImplementation(() => {});
+    await runDoctor("--json");
+    const payload = JSON.parse(String(output.mock.calls[0]?.[0]));
+    expect(payload.roles.find((row: { role: string }) => row.role === "general")?.tiers).toEqual([
+      { harness: "claude", model: "claude-opus" },
+      { harness: "opencode", model: "deepseek/r1" },
+    ]);
+
+    output.mockClear();
+    mocks.request.mockResolvedValue(doctorResult);
+    await runDoctor();
+    const text = strip(output.mock.calls.map((call) => String(call[0])).join("\n"));
+    expect(text).toContain("claude / claude-opus → opencode / deepseek/r1");
+    expect(text).toContain("general fallback");
+    expect(text).toContain("opencode not detected");
+  });
+
+  it("warns in text and --json when valid fallbacks exceed the three-tier cap and stays silent otherwise", async () => {
+    const configDir = mkdtempSync(path.join(tmpdir(), "codedeck-doctor-cap-"));
+    process.env.CODEDECK_CONFIG_DIR = configDir;
+    writeFileSync(path.join(configDir, "config.json"), JSON.stringify({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus",
+          fallbacks: [
+            { harness: "codex", model: "gpt-5" },
+            { harness: "opencode", model: "deepseek/r1" },
+            { harness: "antigravity", model: "gemini-3" },
+            { harness: "grok", model: "grok-4" },
+          ],
+        },
+        reviewer: {
+          harness: "claude",
+          model: "claude-sonnet",
+          fallbacks: [
+            { harness: "codex", model: "gpt-5" },
+            { harness: "opencode", model: "deepseek/r1" },
+          ],
+        },
+      },
+    }));
+    const doctorResult = mockDoctor({
+      claude: { installed: true },
+      codex: { installed: true },
+      opencode: { installed: true },
+      antigravity: { installed: true },
+      grok: { installed: true },
+    });
+
+    const output = vi.spyOn(console, "log").mockImplementation(() => {});
+    await runDoctor("--json");
+    const payload = JSON.parse(String(output.mock.calls[0]?.[0]));
+    const generalJson = payload.roles.find((row: { role: string }) => row.role === "general");
+    const reviewerJson = payload.roles.find((row: { role: string }) => row.role === "reviewer");
+    expect(generalJson.tiers).toEqual([
+      { harness: "claude", model: "claude-opus" },
+      { harness: "codex", model: "gpt-5" },
+      { harness: "opencode", model: "deepseek/r1" },
+    ]);
+    expect(generalJson.droppedTiers).toEqual([
+      { harness: "antigravity", model: "gemini-3" },
+      { harness: "grok", model: "grok-4" },
+    ]);
+    expect(Object.hasOwn(reviewerJson, "droppedTiers")).toBe(false);
+
+    output.mockClear();
+    mocks.request.mockResolvedValue(doctorResult);
+    await runDoctor();
+    const text = strip(output.mock.calls.map((call) => String(call[0])).join("\n"));
+    const capLine = text.split("\n").find((line) => line.includes("general") && line.includes("ignored"));
+    expect(capLine).toBeDefined();
+    expect(capLine).toContain("✗");
+    expect(capLine).toContain("antigravity / gemini-3");
+    expect(capLine).toContain("grok / grok-4");
+    expect(text.split("\n").some((line) => line.includes("reviewer") && line.includes("ignored"))).toBe(false);
+  });
+
+  it("renders active cooldowns with harness and until, and omits the section when empty", async () => {
+    const configDir = mkdtempSync(path.join(tmpdir(), "codedeck-doctor-cooldowns-"));
+    process.env.CODEDECK_CONFIG_DIR = configDir;
+    writeFileSync(path.join(configDir, "config.json"), JSON.stringify({}));
+
+    const cooldowns = [
+      { harness: "codex", until: "2026-12-20T01:00:00.000Z", reason: "USAGE_LIMIT", updatedAt: "2026-12-20T00:00:00.000Z" },
+      { harness: "antigravity", until: "2026-12-20T02:30:00.000Z", updatedAt: "2026-12-20T00:00:00.000Z" },
+    ];
+    const rendered = strip(renderCooldownsSection(cooldowns));
+    expect(rendered).toContain("Cooldowns");
+    expect(rendered).toContain("codex");
+    expect(rendered).toContain("2026-12-20T01:00:00.000Z");
+    expect(rendered).toContain("antigravity");
+    expect(rendered).toContain("2026-12-20T02:30:00.000Z");
+
+    const baseDoctor = {
+      node: { version: "v24" },
+      git: { installed: true, version: "git" },
+      agents: {},
+      daemon: { running: true, pid: 1, uptime: 1000 },
+      database: { path: "/tmp/db", exists: true },
+      power: { serviceInstalled: false },
+    };
+    mocks.isDaemonRunning.mockResolvedValue(true);
+    mocks.request.mockResolvedValue({ ...baseDoctor, cooldowns });
+
+    const output = vi.spyOn(console, "log").mockImplementation(() => {});
+    await runDoctor("--json");
+    const payload = JSON.parse(String(output.mock.calls[0]?.[0]));
+    expect(payload.cooldowns).toEqual(cooldowns);
+
+    output.mockClear();
+    mocks.request.mockResolvedValue({ ...baseDoctor, cooldowns });
+    await runDoctor();
+    const text = strip(output.mock.calls.map((call) => String(call[0])).join("\n"));
+    expect(text).toContain("Cooldowns");
+    expect(text).toContain("codex");
+    expect(text).toContain("2026-12-20T01:00:00.000Z");
+
+    output.mockClear();
+    mocks.request.mockResolvedValue({ ...baseDoctor, cooldowns: [] });
+    await runDoctor();
+    const emptyText = strip(output.mock.calls.map((call) => String(call[0])).join("\n"));
+    expect(emptyText).not.toContain("Cooldowns");
   });
 });

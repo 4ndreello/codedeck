@@ -190,6 +190,56 @@ describe("Opencode parser (real --format json schema)", () => {
     expect(failed?.error).toBe("Invalid API key.");
   });
 
+  it("classifies the real usage-limit fixture as USAGE_LIMIT without resetsAt", () => {
+    const raw = readFileSync(join(here, "fixtures", "opencode", "usage-limit.jsonl"), "utf8");
+    const evs = raw
+      .split("\n")
+      .filter((l) => l.trim())
+      .flatMap((line) => parseOpencodeLine(line, "s1"));
+    const failed = evs.filter((e) => e.type === "session.failed") as any[];
+    expect(failed).toHaveLength(1);
+    expect(failed[0].timestamp).toBe(new Date(1797674400000).toISOString());
+    expect(failed[0].failure).toMatchObject({
+      code: "USAGE_LIMIT",
+      blame: "infra",
+      retryable: true,
+    });
+    expect("resetsAt" in failed[0].failure).toBe(false);
+  });
+
+  it("passes the event timestamp to classifyFailure on error events", () => {
+    const line = JSON.stringify({
+      type: "error",
+      timestamp: "2026-12-19T14:00:00.000Z",
+      sessionID: "ses_x",
+      error: { data: { message: "Individual quota reached. Resets in 36m17s." } },
+    });
+    const evs = parseOpencodeLine(line, "s1");
+    const failed = evs.find((e) => e.type === "session.failed") as any;
+    expect(failed?.timestamp).toBe("2026-12-19T14:00:00.000Z");
+    expect(failed?.failure).toMatchObject({
+      code: "USAGE_LIMIT",
+      blame: "infra",
+      retryable: true,
+      resetsAt: "2026-12-19T14:36:17.000Z",
+    });
+  });
+
+  it("does not emit session.failed when a text event mentions the weekly usage limit", () => {
+    const line = JSON.stringify({
+      type: "text",
+      timestamp: 1797674400000,
+      sessionID: "ses_ok",
+      part: {
+        type: "text",
+        text: "OpenCode Go weekly usage limit reached. Switch to a free model, or turn on Extra Usage on the Go page in OpenCode Console to keep going.",
+      },
+    });
+    const evs = parseOpencodeLine(line, "s1");
+    expect(evs.some((e) => e.type === "session.failed")).toBe(false);
+    expect(evs.map((e) => e.type)).toEqual(["message", "text.delta"]);
+  });
+
   it("captures the full transcript from a real run fixture (the regression this fixes)", () => {
     const evs = parseFixture();
     // A successful reviewer run MUST leave a message and its tool calls behind,

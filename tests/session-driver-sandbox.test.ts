@@ -48,4 +48,31 @@ describe("stored sandbox on Codex follow-up turns", () => {
       args: expect.not.arrayContaining(["-s"]),
     });
   });
+
+  it("forwards logGeneration on start and attach", async () => {
+    const runtime = {
+      nativeSessionId: "thread-gen",
+      pid: 4243,
+    } as unknown as SessionRuntime;
+    const spawn = vi.spyOn(SessionRuntime, "spawn").mockReturnValue(runtime);
+    const reattach = vi.spyOn(SessionRuntime, "reattach").mockReturnValue(runtime);
+    const driver = new CodexDriver();
+
+    await driver.start({
+      sessionId: "session-gen",
+      prompt: "continue after limit",
+      cwd: "/tmp",
+      logGeneration: 2,
+    });
+    await driver.attach({
+      sessionId: "session-gen",
+      pid: 4243,
+      logOffset: 0,
+      stderrOffset: 0,
+      logGeneration: 2,
+    });
+
+    expect(spawn.mock.calls[0][0].logGeneration).toBe(2);
+    expect(reattach.mock.calls[0][0].logGeneration).toBe(2);
+  });
 });

@@ -368,3 +368,68 @@ describe("listenWebServer", () => {
     expect((await sessionFetch(handle)(`${handle.baseUrl}/`)).status).toBe(200);
   });
 });
+
+describe("asset routes", () => {
+  const listeners: { close(): Promise<void> }[] = [];
+
+  afterEach(async () => {
+    await Promise.all(listeners.splice(0).map((listener) => listener.close()));
+  });
+
+  async function listen() {
+    const seen: string[] = [];
+    const routes: WebRoute[] = [
+      ...testRoutes(seen),
+      {
+        path: "/assets/thing",
+        kind: "asset",
+        handler: (_req, res) => {
+          seen.push("/assets/thing");
+          res.writeHead(200, { "content-type": "text/plain" });
+          res.end("asset body");
+        },
+      },
+    ];
+    const listening = await listenWebServer({ routes, port: 0 });
+    listeners.push(listening);
+    return { listening, seen };
+  }
+
+  function rawGet(port: number, path: string, host: string): Promise<number> {
+    return new Promise((resolve, reject) => {
+      const request = http.request({ host: "127.0.0.1", port, path, method: "GET", headers: { host } }, (response) => {
+        response.resume();
+        resolve(response.statusCode ?? 0);
+      });
+      request.on("error", reject);
+      request.end();
+    });
+  }
+
+  it("serves an asset without the token cookie", async () => {
+    const { listening } = await listen();
+    const response = await fetch(`${listening.baseUrl}/assets/thing`);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("asset body");
+  });
+
+  it("rejects an asset request with a foreign Host", async () => {
+    const { listening, seen } = await listen();
+    expect(await rawGet(listening.port, "/assets/thing", "evil.example:80")).toBe(403);
+    expect(seen).toEqual([]);
+  });
+
+  it("answers 405 to a POST on an asset", async () => {
+    const { listening, seen } = await listen();
+    const response = await fetch(`${listening.baseUrl}/assets/thing`, { method: "POST" });
+    expect(response.status).toBe(405);
+    expect(seen).toEqual([]);
+  });
+
+  it("keeps requiring the cookie on page and api routes", async () => {
+    const { listening, seen } = await listen();
+    expect((await fetch(`${listening.baseUrl}/api/test`)).status).toBe(403);
+    expect((await fetch(`${listening.baseUrl}/`, { redirect: "manual" })).status).toBe(403);
+    expect(seen).toEqual([]);
+  });
+});

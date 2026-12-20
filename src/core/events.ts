@@ -16,6 +16,7 @@ export type AgentEventType =
   | "turn.completed"
   | "session.completed"
   | "session.failed"
+  | "session.fallback"
   | "error";
 
 export interface BaseAgentEvent {
@@ -140,6 +141,14 @@ export interface SessionFailedEvent extends BaseAgentEvent {
   exitCode?: number;
 }
 
+export interface SessionFallbackEvent extends BaseAgentEvent {
+  type: "session.fallback";
+  from: { harness: AgentId; model: string };
+  to: { harness: AgentId; model: string };
+  reason: "USAGE_LIMIT" | "COOLDOWN";
+  tier: number;
+}
+
 export interface ErrorEvent extends BaseAgentEvent {
   type: "error";
   error: string;
@@ -160,6 +169,7 @@ export type AgentEvent =
   | TurnCompletedEvent
   | SessionCompletedEvent
   | SessionFailedEvent
+  | SessionFallbackEvent
   | ErrorEvent;
 
 export function createEvent<T extends AgentEvent>(

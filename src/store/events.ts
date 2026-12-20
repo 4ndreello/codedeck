@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { AgentEvent } from "../core/events.js";
+import type { AgentEvent, SessionFallbackEvent } from "../core/events.js";
+import type { AgentId } from "../core/session.js";
 
 export interface EventRow {
   id: number;
@@ -43,6 +44,41 @@ export class EventStore {
       `SELECT * FROM events WHERE session_id = ? ORDER BY sequence ASC LIMIT ? OFFSET ?`,
     ).all(sessionId, limit, offset) as unknown as EventRow[];
     return rows.map((r) => JSON.parse(r.normalized_payload) as AgentEvent);
+  }
+
+  listAll(sessionId: string): AgentEvent[] {
+    const rows = this.db.prepare(
+      `SELECT * FROM events WHERE session_id = ? ORDER BY sequence ASC`,
+    ).all(sessionId) as unknown as EventRow[];
+    return rows.map((r) => JSON.parse(r.normalized_payload) as AgentEvent);
+  }
+
+  listByType(sessionId: string, type: AgentEvent["type"]): AgentEvent[] {
+    const rows = this.db.prepare(
+      `SELECT * FROM events WHERE session_id = ? AND type = ? ORDER BY sequence ASC`,
+    ).all(sessionId, type) as unknown as EventRow[];
+    return rows.map((r) => JSON.parse(r.normalized_payload) as AgentEvent);
+  }
+
+  listFirstFallbackBySession(
+    sessionIds: readonly string[],
+  ): Map<string, { from: { harness: AgentId; model: string } }> {
+    const result = new Map<string, { from: { harness: AgentId; model: string } }>();
+    if (sessionIds.length === 0) return result;
+    const placeholders = sessionIds.map(() => "?").join(", ");
+    const rows = this.db.prepare(
+      `SELECT session_id, normalized_payload FROM (
+         SELECT session_id, normalized_payload,
+                ROW_NUMBER() OVER (PARTITION BY session_id ORDER BY sequence ASC) AS rn
+         FROM events
+         WHERE type = 'session.fallback' AND session_id IN (${placeholders})
+       ) WHERE rn = 1`,
+    ).all(...sessionIds) as unknown as Array<{ session_id: string; normalized_payload: string }>;
+    for (const row of rows) {
+      const event = JSON.parse(row.normalized_payload) as SessionFallbackEvent;
+      result.set(row.session_id, { from: event.from });
+    }
+    return result;
   }
 
   // The last `limit` events in sequence order. Streaming noise (text deltas,

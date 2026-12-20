@@ -43,4 +43,9 @@ export function renderSetupSprite(): string {
   return `<svg class="sprite" aria-hidden="true" focusable="false" width="0" height="0">${Object.values(HARNESS_SYMBOLS).join("")}${lines.join("")}</svg>`;
 }
 
+/** The harness logos alone, for pages that label a session with the harness it runs on. */
+export function renderHarnessSprite(): string {
+  return `<svg class="sprite" aria-hidden="true" focusable="false" width="0" height="0">${Object.values(HARNESS_SYMBOLS).join("")}</svg>`;
+}
+
 export const SETUP_HARNESS_ICONS: readonly string[] = Object.keys(HARNESS_SYMBOLS);

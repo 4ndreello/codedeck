@@ -183,3 +183,17 @@ generateAgents();
 
 rmSync(target, { recursive: true, force: true });
 cpSync(join(root, "plugin"), target, { recursive: true });
+
+// Console fonts: served by src/web/font-routes.ts under the names BRAND_CSS references.
+const FONTS = [
+  ["@fontsource-variable/inter/files/inter-latin-wght-normal.woff2", "inter.woff2"],
+  ["@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2", "jetbrains-mono-400.woff2"],
+  ["@fontsource/jetbrains-mono/files/jetbrains-mono-latin-500-normal.woff2", "jetbrains-mono-500.woff2"],
+  ["@fontsource-variable/inter/LICENSE", "inter.LICENSE"],
+  ["@fontsource/jetbrains-mono/LICENSE", "jetbrains-mono.LICENSE"],
+];
+const fontsTarget = join(root, "dist", "web", "fonts");
+mkdirSync(fontsTarget, { recursive: true });
+for (const [source, name] of FONTS) {
+  cpSync(join(root, "node_modules", source), join(fontsTarget, name));
+}

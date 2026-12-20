@@ -27,6 +27,19 @@ export type {
   SelfWorkMode,
 } from "./orchestrator-mode.js";
 
+export interface RoleTier {
+  harness: AgentId;
+  model: string;
+  effort?: ReasoningEffort;
+}
+
+export interface TiersConfig {
+  cooldownMinutes?: number;
+}
+
+export const DEFAULT_COOLDOWN_MINUTES = 60;
+export const MAX_ROLE_TIERS = 3;
+
 /**
  * Which harness runs a role, and on which model. Both halves are one answer:
  * a model id means nothing without the harness that lists it, and two
@@ -36,6 +49,7 @@ export interface RoleBinding {
   harness: AgentId;
   model: string;
   effort?: ReasoningEffort;
+  fallbacks?: RoleTier[];
 }
 
 export interface CodedeckConfig {
@@ -59,9 +73,23 @@ export interface CodedeckConfig {
    */
   models?: Partial<Record<AgentId, string>>;
   agents?: Partial<Record<Role, RoleBinding>>;
+  tiers?: TiersConfig;
   orchestrator?: OrchestratorMode;
   /** Web console settings; `port` is the preferred console port (default 7777). */
   web?: { port?: number };
+}
+
+function parseOptionalEffort(value: unknown): ReasoningEffort | undefined {
+  if (typeof value !== "string") return undefined;
+  try {
+    return parseEffort(value);
+  } catch {
+    return undefined;
+  }
+}
+
+function tierKey(harness: AgentId, model: string): string {
+  return `${harness}\0${model}`;
 }
 
 /**
@@ -85,13 +113,75 @@ export function resolveRoleBinding(
   // A hand-edited effort outside the known levels is dropped rather than
   // killing a good harness:model pairing; callers fall back to the global
   // default exactly as if the role had no effort of its own.
-  let effort: ReasoningEffort | undefined;
-  try {
-    effort = typeof binding.effort === "string" ? parseEffort(binding.effort) : undefined;
-  } catch {
-    effort = undefined;
-  }
+  const effort = parseOptionalEffort(binding.effort);
   return { harness: binding.harness, model: binding.model, ...(effort !== undefined ? { effort } : {}) };
+}
+
+function partitionRoleTiers(
+  role: Role | undefined,
+  config: CodedeckConfig = {},
+): { tiers: RoleTier[]; dropped: RoleTier[] } {
+  const primary = resolveRoleBinding(role, config);
+  if (role === undefined || primary === undefined) return { tiers: [], dropped: [] };
+  const rawFallbacks = config.agents?.[role]?.fallbacks;
+  if (!Array.isArray(rawFallbacks)) return { tiers: [primary], dropped: [] };
+
+  const tiers: RoleTier[] = [primary];
+  const dropped: RoleTier[] = [];
+  const seen = new Set<string>([tierKey(primary.harness, primary.model)]);
+
+  for (const entry of rawFallbacks) {
+    if (!isJsonObject(entry) || !isAgentId(entry.harness)) continue;
+    if (typeof entry.model !== "string" || entry.model.trim() === "") continue;
+    const key = tierKey(entry.harness, entry.model);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const effort = parseOptionalEffort(entry.effort);
+    const tier: RoleTier = {
+      harness: entry.harness,
+      model: entry.model,
+      ...(effort !== undefined ? { effort } : {}),
+    };
+    if (tiers.length >= MAX_ROLE_TIERS) dropped.push(tier);
+    else tiers.push(tier);
+  }
+
+  return { tiers, dropped };
+}
+
+/**
+ * Resolve a role's ordered tier list: primary binding followed by valid,
+ * deduplicated fallback entries, capped at MAX_ROLE_TIERS. Invalid entries are
+ * skipped individually so a hand-edited JSON typo cannot drop valid tiers.
+ */
+export function resolveRoleTiers(
+  role: Role | undefined,
+  config: CodedeckConfig = {},
+): RoleTier[] {
+  return partitionRoleTiers(role, config).tiers;
+}
+
+/**
+ * Return valid, deduplicated fallback entries ignored because the role
+ * already reached MAX_ROLE_TIERS.
+ */
+export function resolveDroppedRoleTiers(
+  role: Role | undefined,
+  config: CodedeckConfig = {},
+): RoleTier[] {
+  return partitionRoleTiers(role, config).dropped;
+}
+
+/**
+ * Resolve the cooldown duration used when a usage-limit message does not
+ * report a reset time. Non-positive or non-finite values fall back to
+ * DEFAULT_COOLDOWN_MINUTES.
+ */
+export function resolveCooldownMinutes(config: CodedeckConfig = {}): number {
+  const configured = config.tiers?.cooldownMinutes;
+  return typeof configured === "number" && Number.isFinite(configured) && configured > 0
+    ? configured
+    : DEFAULT_COOLDOWN_MINUTES;
 }
 
 /**

@@ -126,6 +126,66 @@ describe("buildSetupPlan", () => {
     expect(proposed[pointerKey]).toBe("x");
     expect(proposed[savedSetsKey]).toEqual(savedSets);
   });
+
+  it("preserves existing fallbacks when updating a binding without fallbacks", () => {
+    const fallbacks = [
+      { harness: "codex" as const, model: "gpt-5", effort: "medium" as const },
+      { harness: "opencode" as const, model: "deepseek/r1" },
+    ];
+    const current: CodedeckConfig = {
+      agents: {
+        reviewer: { harness: "claude", model: "sonnet", fallbacks },
+      },
+    };
+    const original = structuredClone(current);
+
+    const plan = buildSetupPlan(current, {
+      agents: { reviewer: { harness: "claude", model: "opus", effort: "high" } },
+    });
+
+    expect(plan.proposedConfig.agents?.reviewer).toEqual({
+      harness: "claude",
+      model: "opus",
+      effort: "high",
+      fallbacks,
+    });
+    expect(plan.diff.map((change) => change.path)).toEqual([
+      "/agents/reviewer/effort",
+      "/agents/reviewer/model",
+    ]);
+    expect(current).toEqual(original);
+  });
+
+  it("removes existing fallbacks when fallbacks is explicitly empty", () => {
+    const current: CodedeckConfig = {
+      agents: {
+        reviewer: {
+          harness: "claude",
+          model: "sonnet",
+          fallbacks: [{ harness: "codex", model: "gpt-5" }],
+        },
+      },
+    };
+
+    const plan = buildSetupPlan(current, {
+      agents: { reviewer: { harness: "claude", model: "sonnet", fallbacks: [] } },
+    });
+
+    expect(plan.proposedConfig.agents?.reviewer).toEqual({
+      harness: "claude",
+      model: "sonnet",
+    });
+    expect(Object.hasOwn(plan.proposedConfig.agents!.reviewer!, "fallbacks")).toBe(false);
+    expect(plan.diff).toEqual([
+      {
+        path: "/agents/reviewer/fallbacks",
+        beforePresent: true,
+        before: [{ harness: "codex", model: "gpt-5" }],
+        afterPresent: false,
+        after: null,
+      },
+    ]);
+  });
 });
 
 describe("setup binding validation", () => {

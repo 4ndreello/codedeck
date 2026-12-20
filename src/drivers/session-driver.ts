@@ -91,6 +91,7 @@ export abstract class SessionDriver implements AgentDriver {
       args: this.buildArgs(options),
       cwd: options.cwd,
       nativeSessionId: options.resumeSessionId,
+      logGeneration: options.logGeneration,
       hooks: this.hooks,
       env: {
         ...env,
@@ -103,6 +104,7 @@ export abstract class SessionDriver implements AgentDriver {
       id: options.sessionId,
       runId: options.runId,
       nativeSessionId: runtime.nativeSessionId,
+      logGeneration: options.logGeneration,
       pid: runtime.pid,
       cwd: options.cwd,
       model: options.model,
@@ -123,6 +125,7 @@ export abstract class SessionDriver implements AgentDriver {
       nativeSessionId: req.nativeSessionId,
       logOffset: req.logOffset,
       stderrOffset: req.stderrOffset,
+      logGeneration: req.logGeneration,
       hooks: this.hooks,
     });
     this.handles.set(req.sessionId, runtime);
@@ -143,6 +146,9 @@ export abstract class SessionDriver implements AgentDriver {
       sandbox: session.sandbox,
       dangerouslyBypassApprovalsAndSandbox: session.dangerouslyBypassApprovalsAndSandbox,
       resumeSessionId: nativeId,
+      // The turn runs on the tier the session is on now; an earlier tier may
+      // have written at the same byte offsets before the logs were rotated.
+      logGeneration: session.logGeneration,
     });
     session.pid = newSession.pid;
     session.handle = newSession.handle;
