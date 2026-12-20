@@ -252,7 +252,7 @@ setInterval(() => {}, 1000);
     const consume = (async () => {
       for await (const ev of runtime.events()) collected.push(ev);
     })();
-    await waitFor(() => runtime.buffer.length === 1, "complete line");
+    await waitFor(() => runtime.eventCount === 1, "complete line");
 
     runtime.prepareForShutdown();
     const drain = runtime.drainForShutdown();

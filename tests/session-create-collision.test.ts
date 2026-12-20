@@ -124,7 +124,7 @@ describe("daemon session ID collisions", () => {
   });
 
   it("releases an id after worktree creation fails", async () => {
-    vi.mocked(getGitInfo).mockResolvedValue({ root: dir, head: null, branch: null, isDirty: false });
+    vi.mocked(getGitInfo).mockResolvedValue({ root: dir, head: null, branch: null });
     vi.mocked(createWorktree)
       .mockRejectedValueOnce(new Error("worktree unavailable"))
       .mockResolvedValueOnce({ path: path.join(dir, "worktree"), branch: "ra/task-beef", baseCommit: null });

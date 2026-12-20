@@ -86,6 +86,9 @@ function withLiveStatus(s: Session): Session {
 
 // Send-queue cap: bytes, matching MAX_SEND_BODY_BYTES on the web route.
 const MAX_SEND_MESSAGE_BYTES = 64 * 1024;
+// session.logs returns the newest events: a long session must show its end
+// (and its terminal frame, which `run` looks for), not its first page.
+const LOGS_TAIL_LIMIT = 1000;
 
 interface LiveTranscriptCursor extends IncrementalTranscriptState {
   byteOffset: number;
@@ -111,16 +114,19 @@ function sessionPidIdentity(s: Session): PidIdentity {
 // A driver start that rejects before any harness output is a spawn failure:
 // the binary is missing, not executable, or not found on the path. Without
 // this the generic classifier reports UNKNOWN/harness, and an agent retries
-// the prompt instead of fixing the environment.
-const SPAWN_ERROR_CODES = new Set(["ENOENT", "EACCES", "EPERM", "ENOTDIR", "ENOEXEC"]);
+// the prompt instead of fixing the environment. E2BIG is the kernel refusing
+// the argv (Linux caps one argument at 128 KiB, and prompts travel as argv):
+// spawn throws it synchronously, and the same prompt fails the same way again.
+const SPAWN_ERROR_CODES = new Set(["ENOENT", "EACCES", "EPERM", "ENOTDIR", "ENOEXEC", "E2BIG"]);
+const NON_RETRYABLE_SPAWN_CODES = new Set(["ENOENT", "E2BIG"]);
 
-function classifyStartFailure(error: unknown): FailureInfo {
+export function classifyStartFailure(error: unknown): FailureInfo {
   const code = (error as NodeJS.ErrnoException)?.code;
   if (code !== undefined && SPAWN_ERROR_CODES.has(code)) {
     return {
       code: "SPAWN_FAILED",
       blame: "infra",
-      retryable: code !== "ENOENT",
+      retryable: !NON_RETRYABLE_SPAWN_CODES.has(code),
       detail: errorMessage(error).slice(0, 300),
     };
   }
@@ -661,7 +667,9 @@ class Daemon {
       const identityVerified = !alive || (recordedStart !== undefined && currentStart === recordedStart);
 
       if (typeof driver.attach === "function" && pid != null && hasDetachedLogs && identityVerified) {
-        const logGeneration = deriveTierProgress(this.events.listAll(s.id)).usageLimitFallbacks;
+        const logGeneration = deriveTierProgress(
+          this.events.listByType(s.id, "session.fallback"),
+        ).usageLimitFallbacks;
         try {
           await driver.attach({
             sessionId: s.id,
@@ -1120,6 +1128,7 @@ class Daemon {
             failure,
             raw: e,
           };
+          try { this.events.append(sessionId, failEv); } catch {}
           try { this.sessions.setStatus(sessionId, "failed", { lastEvent: msg.slice(0, 200), failure }); } catch {}
           this.broadcast(sessionId, failEv);
         });
@@ -1458,7 +1467,21 @@ class Daemon {
             send({ error: { code, message: errText } });
             return;
           }
-          try { this.sessions.setStatus(s.id, "failed"); } catch {}
+          // The turn may already be on record (turn.started), so the failure
+          // has to be too, with a classified failure: without one `run`/`wait`
+          // read a harness or spawn error as a task failure (exit 1).
+          const failure = classifyStartFailure(e);
+          const failEv: AgentEvent = {
+            type: "session.failed",
+            sessionId: s.id,
+            timestamp: new Date().toISOString(),
+            error: errText,
+            failure,
+            raw: e,
+          };
+          try { this.events.append(s.id, failEv); } catch {}
+          try { this.sessions.setStatus(s.id, "failed", { lastEvent: errText.slice(0, 200), failure }); } catch {}
+          this.broadcast(s.id, failEv);
           send({ error: { code: "SEND_FAILED", message: errText } });
         } finally {
           if (!this.shuttingDown) this.sessionLocks.delete(s.id);
@@ -1588,14 +1611,14 @@ class Daemon {
           // For follow, we upgrade to subscribe behavior? But spec says logs --follow streams
           // We'll handle by keeping socket open and streaming
           // Send existing events as result then keep streaming live
-          const all = this.events.list(s.id, 1000);
+          const all = this.events.listTail(s.id, LOGS_TAIL_LIMIT);
           send({ result: { session: s, events: all } });
           // Then subscribe
           this.addSubscriber(s.id, socket);
           // Don't close socket
           return;
         } else {
-          const all = this.events.list(s.id, 1000);
+          const all = this.events.listTail(s.id, LOGS_TAIL_LIMIT);
           send({ result: { session: s, events: all } });
         }
         break;
@@ -1637,7 +1660,13 @@ class Daemon {
         const p = params as any;
         const s = this.sessions.get(p.id);
         if (!s) { sendSessionNotFound(p.id); return; }
-        const diff = await getDiff({ cwd: s.cwd, worktree: s.worktree, baseCommit: s.baseCommit, repository: s.repository });
+        const diff = await getDiff({
+          cwd: s.cwd,
+          worktree: s.worktree,
+          baseCommit: s.baseCommit,
+          repository: s.repository,
+          filesOnly: p.filesOnly === true,
+        });
         send({ result: diff });
         break;
       }
@@ -1845,12 +1874,14 @@ class Daemon {
   private addSubscriber(sessionId: string, socket: net.Socket): void {
     if (!this.subscribers.has(sessionId)) this.subscribers.set(sessionId, new Set());
     this.subscribers.get(sessionId)!.add(socket);
-    socket.on("close", () => {
-      this.subscribers.get(sessionId)?.delete(socket);
-    });
-    socket.on("error", () => {
-      this.subscribers.get(sessionId)?.delete(socket);
-    });
+    const drop = () => {
+      const subs = this.subscribers.get(sessionId);
+      if (!subs) return;
+      subs.delete(socket);
+      if (subs.size === 0) this.subscribers.delete(sessionId);
+    };
+    socket.on("close", drop);
+    socket.on("error", drop);
   }
 
   private broadcast(sessionId: string, event: AgentEvent): void {
@@ -2107,8 +2138,14 @@ class Daemon {
       throw early;
     }
     // A new turn puts the session back in play: a later failure or question
-    // must reach the console again.
-    this.sessions.setStatus(s.id, "working", { lastEvent: `send: ${message.slice(0, 80)}`, dismissedAt: null });
+    // must reach the console again, and the previous turn's failure and end
+    // time no longer describe it.
+    this.sessions.setStatus(s.id, "working", {
+      lastEvent: `send: ${message.slice(0, 80)}`,
+      dismissedAt: null,
+      failure: null,
+      completedAt: null,
+    });
     const turnEvent: AgentEvent = {
       type: "turn.started",
       sessionId: s.id,
@@ -2122,7 +2159,7 @@ class Daemon {
       nativeSessionId: s.nativeSessionId,
       // Keep the rotated-log namespace: this turn runs on the tier the
       // session is on, and an earlier tier may have written at these offsets.
-      logGeneration: deriveTierProgress(this.events.listAll(s.id)).usageLimitFallbacks,
+      logGeneration: deriveTierProgress(this.events.listByType(s.id, "session.fallback")).usageLimitFallbacks,
       cwd: s.worktree || s.cwd,
       model: s.model,
       effort: s.effort,
@@ -2389,6 +2426,9 @@ class Daemon {
       }
     }
     this.finishHeal(sessionId);
+    // Every event of the turn is persisted: keep only what later lifecycle
+    // checks read, not the runtime's process handle, tailers and emitter.
+    try { driver.release?.(sessionId); } catch {}
     // A message queued while the turn ran starts now as the next turn.
     // tryDispatch rechecks resumability under the lifecycle lock; a stale
     // or unresumable slot stays put for a manual send.

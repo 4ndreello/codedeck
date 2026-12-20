@@ -1,10 +1,9 @@
 import http from "node:http";
 import path from "node:path";
-import type { Command } from "commander";
 import { REVIEW_PAGE } from "../../web/review-page.js";
 import { getLocalReview } from "../../git/review.js";
-import { DEFAULT_WEB_PORT, openBrowser, parseOptionalWebPort, parseWebPort, type WebRoute } from "../../web/server.js";
-import { launchWebPage } from "../web-launch.js";
+import { DEFAULT_WEB_PORT, openBrowser, parseWebPort, type WebRoute } from "../../web/server.js";
+import type { launchWebPage } from "../web-launch.js";
 
 export const DEFAULT_REVIEW_PORT = DEFAULT_WEB_PORT;
 
@@ -89,29 +88,4 @@ export function createReviewRoutes(reviewDeps?: ReviewDeps): WebRoute[] {
   ];
 }
 
-export function registerReviewCommand(program: Command, dependencies: ReviewCommandDependencies = {}): void {
-  program
-    .command("review")
-    .description("Open a local review of the current git changes")
-    .option("--port <n>", "port for a new console (default: web.port from config, else 7777)")
-    .option("--no-open", "print the review URL without opening a browser")
-    .action(async (opts: ReviewCommandOptions) => {
-      let port: number | undefined;
-      try {
-        port = parseOptionalWebPort(opts.port);
-      } catch (error) {
-        console.error(error instanceof Error ? error.message : String(error));
-        process.exitCode = 1;
-        return;
-      }
-
-      const code = await (dependencies.launch ?? launchWebPage)({
-        path: "/review",
-        query: { repo: process.cwd() },
-        title: "CodeDeck review",
-        port,
-        open: opts.open !== false,
-      });
-      if (code !== 0) process.exitCode = code;
-    });
-}
+export { registerReviewCommand } from "../definitions/review.js";

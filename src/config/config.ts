@@ -297,16 +297,23 @@ function assertSecureDirectoryPath(directory: string): void {
   }
 }
 
-function readConfigFile(file: string): ReadFileResult {
-  try {
-    assertSecureDirectoryPath(path.dirname(file));
-  } catch (error) {
-    return { kind: "error", error: error instanceof Error ? error : new Error(String(error)) };
+/**
+ * `strict` is for setup, which writes back: it refuses symbolic links along
+ * the path. Loading only reads, so it follows them (a config kept in a
+ * dotfiles repo and linked into place must still apply).
+ */
+function readConfigFile(file: string, strict = true): ReadFileResult {
+  if (strict) {
+    try {
+      assertSecureDirectoryPath(path.dirname(file));
+    } catch (error) {
+      return { kind: "error", error: error instanceof Error ? error : new Error(String(error)) };
+    }
   }
 
   let stat: fs.Stats;
   try {
-    stat = fs.lstatSync(file);
+    stat = strict ? fs.lstatSync(file) : fs.statSync(file);
   } catch (error) {
     if (isMissing(error)) return { kind: "missing" };
     return { kind: "error", error: error instanceof Error ? error : new Error(String(error)) };
@@ -381,17 +388,20 @@ function setupConfigResult(
   };
 }
 
-/** Reads setup config without replacing malformed JSON with defaults. */
-export function readConfigForSetup(): SetupConfigRead {
+/**
+ * Finds the config the way every reader must: the canonical file, else the
+ * legacy `~/.codedeck/config.json` when no config override is set.
+ */
+function readConfigSource(strict: boolean): SetupConfigRead {
   const paths = getPaths();
-  const canonical = readConfigFile(paths.configFile);
+  const canonical = readConfigFile(paths.configFile, strict);
   if (canonical.kind !== "missing") {
     return setupConfigResult(paths.configFile, "canonical", canonical);
   }
 
   if (!hasConfigOverride()) {
     const legacyPath = getLegacyConfigFile();
-    const legacy = readConfigFile(legacyPath);
+    const legacy = readConfigFile(legacyPath, strict);
     if (legacy.kind !== "missing") return setupConfigResult(legacyPath, "legacy", legacy);
   }
 
@@ -403,6 +413,11 @@ export function readConfigForSetup(): SetupConfigRead {
     raw: null,
     message: null,
   };
+}
+
+/** Reads setup config without replacing malformed JSON with defaults. */
+export function readConfigForSetup(): SetupConfigRead {
+  return readConfigSource(true);
 }
 
 function ensureSecureDirectory(directory: string): void {
@@ -563,16 +578,27 @@ export function writeConfigAtomically(file: string, contents: string): boolean {
   }
 }
 
+const warnedConfigFiles = new Set<string>();
+
+/**
+ * Where the config every command runs with comes from, and whether it parsed.
+ * Same lookup as setup (canonical, then legacy), so both see one config.
+ */
+export function readConfigForLoad(): SetupConfigRead {
+  return readConfigSource(false);
+}
+
 export function loadConfig(): CodedeckConfig {
-  const { configFile } = getPaths();
-  try {
-    if (!fs.existsSync(configFile)) return { ...DEFAULT_CONFIG };
-    const raw = fs.readFileSync(configFile, "utf-8");
-    const parsed: unknown = JSON.parse(raw);
-    return isJsonObject(parsed) ? { ...DEFAULT_CONFIG, ...parsed } : { ...DEFAULT_CONFIG };
-  } catch {
-    return { ...DEFAULT_CONFIG };
+  const read = readConfigForLoad();
+  if (read.status === "ok" && read.config !== null) return read.config;
+  if (read.status === "invalid" && !warnedConfigFiles.has(read.path)) {
+    // Once per file per process: the daemon and the status line call this
+    // often, and one line is enough to say why settings are not applied.
+    warnedConfigFiles.add(read.path);
+    const reason = read.readError?.message ?? "invalid JSON";
+    process.stderr.write(`codedeck: ignoring config ${read.path} (${reason}); using defaults\n`);
   }
+  return { ...DEFAULT_CONFIG };
 }
 
 export function saveConfig(cfg: CodedeckConfig): boolean {

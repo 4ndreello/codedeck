@@ -114,6 +114,42 @@ function tile(name, color, large) {
     style: spinning ? "--spin-at: -" + (Date.now() % 900) + "ms" : null
   }, [iconEl(name, large ? 20 : 16)]);
 }
+// Sections the user folded stay folded on the next visit: one map in
+// localStorage, read once per page. Without storage the fold still works
+// for the visit.
+var FOLD_STORE = "codedeck.folded";
+function readFolds() {
+  try {
+    var parsed = JSON.parse(window.localStorage.getItem(FOLD_STORE) || "{}");
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch (error) { return {}; }
+}
+var folds = readFolds();
+function isFolded(key) { return folds[key] === 1; }
+function setFolded(key, folded) {
+  // Start from what is stored, so a fold made in another tab since this page
+  // read the map is kept. Without storage that is empty, so keep this page's.
+  var stored = readFolds();
+  if (Object.keys(stored).length || !Object.keys(folds).length) folds = stored;
+  if (folded) folds[key] = 1;
+  else delete folds[key];
+  try { window.localStorage.setItem(FOLD_STORE, JSON.stringify(folds)); } catch (error) {}
+}
+// A heading that folds the section under it. The caller leaves the section
+// out while it is folded and repaints in onToggle.
+function foldHead(key, tag, className, label, count, onToggle) {
+  var folded = isFolded(key);
+  return h(tag, { class: className + " fold-head" }, [h("button", {
+    class: "fold", type: "button", "aria-expanded": folded ? "false" : "true", "data-fold": key,
+    on: { click: function () {
+      setFolded(key, !isFolded(key));
+      onToggle();
+      // The repaint replaced the heading; give the keyboard focus back to it.
+      var again = document.querySelector('[data-fold="' + key + '"]');
+      if (again && again.focus) again.focus();
+    } }
+  }, [h("span", { class: "fold-label", text: label }), count == null ? null : h("span", { class: "fold-count", text: String(count) }), iconEl("chevron", 14)])]);
+}
 var ENTER_MS = 220;
 // Marks freshly built nodes so they animate in. Used when the selection
 // changes, never on a later poll, so a pane that refreshes does not flicker.

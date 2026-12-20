@@ -16,9 +16,13 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
 
   function select() {
     var data = state.data;
-    var keys = data.needsYou.map(needKey).concat(data.running.map(runKey));
+    var needs = data.needsYou.map(needKey);
+    var running = data.running.map(runKey);
+    var keys = needs.concat(running);
     if (state.selected && keys.indexOf(state.selected) >= 0) return;
-    state.selected = keys.length ? keys[0] : null;
+    // The first item of an open group; a folded group's rows cannot show the selection.
+    var shown = (isFolded("now:needs") ? [] : needs).concat(isFolded("now:running") ? [] : running);
+    state.selected = shown[0] || keys[0] || null;
   }
 
   // The role and the harness as marks alone: the list is narrow, and the names
@@ -37,24 +41,32 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     }, [tileEl, h("span", { class: "text" }, [h("span", { class: "title", text: title }), h("span", { class: "sub", text: sub })]), who, h("span", { class: "figure", text: figure })]);
   }
 
-  function renderList() {
-    var data = state.data;
-    var children = [h("h2", { class: "group-label", text: "Needs you" })];
-    if (!data.needsYou.length) children.push(h("p", { class: "empty", text: "Nothing is waiting on you." }));
-    else children.push(h("div", { class: "rows" }, data.needsYou.map(function (item) {
+  // What a group shows while it is open: its rows, or the line saying it is empty.
+  function needsRows(data) {
+    if (!data.needsYou.length) return [h("p", { class: "empty", text: "Nothing is waiting on you." })];
+    var rows = [h("div", { class: "rows" }, data.needsYou.map(function (item) {
       var kind = KINDS[item.kind];
       return row(needKey(item), tile(kind.icon, kind.color), item.name || item.id, kind.label + " \\u00b7 " + item.runLabel, ago(item.since, data.generatedAt), marks(item.role, item.agent));
-    })));
-    if (data.more) children.push(h("p", { class: "empty", text: "+" + data.more + " more" }));
-    children.push(h("h2", { class: "group-label", text: "Running" }));
-    if (!data.running.length) children.push(h("p", { class: "empty", text: "No run is active." }));
-    else children.push(h("div", { class: "rows" }, data.running.map(function (run) {
+    }))];
+    if (data.more) rows.push(h("p", { class: "empty", text: "+" + data.more + " more" }));
+    return rows;
+  }
+  function runningRows(data) {
+    if (!data.running.length) return h("p", { class: "empty", text: "No run is active." });
+    return h("div", { class: "rows" }, data.running.map(function (run) {
       return row(runKey(run), tile("spin", "blue"), runTitle(run), run.active + " of " + run.total + " working", ago(run.updatedAt, data.generatedAt), marks(run.roots[0] && run.roots[0].role, run.roots[0] && run.roots[0].agent));
-    })));
+    }));
+  }
+  function renderList() {
+    var data = state.data;
+    var waiting = data.needsYou.length + data.more;
+    var children = [foldHead("now:needs", "h2", "group-label", "Needs you", waiting || null, render)].concat(isFolded("now:needs") ? [] : needsRows(data));
+    children.push(foldHead("now:running", "h2", "group-label", "Running", data.running.length || null, render));
+    if (!isFolded("now:running")) children.push(runningRows(data));
     children.push(h("p", { class: "empty", text: "Showing the last 24 hours" }));
     // Rows are replaced only when what they show changed, so a poll does not
     // take the keyboard focus or the hover off the row under the user.
-    var listed = JSON.stringify([data.needsYou, data.more, data.running, state.selected, String(data.generatedAt).slice(0, 16)]);
+    var listed = JSON.stringify([data.needsYou, data.more, data.running, state.selected, String(data.generatedAt).slice(0, 16), isFolded("now:needs"), isFolded("now:running")]);
     if (listed !== state.listed) {
       var first = !state.listed;
       state.listed = listed;
@@ -132,7 +144,8 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     if (!item.canAct) children.push(h("p", { class: "notice", text: "Interactive session: answer it in its terminal." }));
     children.push(note(item.id));
     var events = state.events && state.events.id === item.id ? state.events.events : null;
-    children.push(h("h3", { class: "section-label", text: "Last events" }));
+    children.push(foldHead("now:events", "h3", "section-label", "Last events", null, renderDetail));
+    if (isFolded("now:events")) return children;
     if (!events) children.push(eventsLoading());
     else if (!events.length) children.push(h("p", { class: "notice", text: "No events yet." }));
     else children.push(eventLines(item.id, events));
@@ -154,8 +167,8 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
         metaItem("flow", run.active + " of " + run.total + " working"),
         metaItem("clock", ago(run.updatedAt, state.data.generatedAt))
       ]),
-      h("h3", { class: "section-label", text: "Workers" }),
-      h("ul", { class: "lines" }, workers.map(function (node) {
+      foldHead("now:workers", "h3", "section-label", "Workers", null, renderDetail),
+      isFolded("now:workers") ? null : h("ul", { class: "lines" }, workers.map(function (node) {
         var doing = tidy(node.activity);
         return h("li", { title: doing.text }, [
           h("span", { class: "what" }, [harnessEl(node.agent, 14), h("span", { text: node.name || node.role || node.agent })]),
@@ -200,7 +213,7 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
   function signatureOf(chosen) {
     if (!chosen) return "";
     var events = !state.drafts[chosen.id] && state.events && state.events.id === chosen.id ? state.events.events : null;
-    return JSON.stringify([state.selected, chosen.value, !!state.busy[chosen.id], state.notes[chosen.id] || null, events]);
+    return JSON.stringify([state.selected, chosen.value, !!state.busy[chosen.id], state.notes[chosen.id] || null, events, isFolded("now:events"), isFolded("now:workers")]);
   }
 
   function renderDetail() {

@@ -167,7 +167,7 @@ async function ipcRecentEvents(id: string): Promise<AgentEvent[]> {
 }
 
 async function ipcSessionDiff(id: string): Promise<{ files: string[] }> {
-  const result = await new IpcClient().request<{ files?: string[] }>("session.diff", { id });
+  const result = await new IpcClient().request<{ files?: string[] }>("session.diff", { id, filesOnly: true });
   return { files: result.files ?? [] };
 }
 

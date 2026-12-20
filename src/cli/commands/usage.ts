@@ -5,14 +5,11 @@ import type { RunUsageSummary } from "../../core/run-usage.js";
 import { buildUsageQueryParams } from "../../core/usage-query.js";
 import type { UsageQueryParams, UsageQueryResult } from "../../daemon/protocol.js";
 import { getPaths } from "../../config/paths.js";
-import { SESSION_ID_PATTERN } from "../../open/runtime.js";
-import { Database } from "../../store/database.js";
-import { SessionStore, resolveUsageDateRange } from "../../store/sessions.js";
+import { SESSION_ID_PATTERN } from "../../open/session-id.js";
 import { renderSnapshot } from "../usage/snapshot.js";
-import { runDashboard, type DashboardFetcher } from "../usage/dashboard.js";
-import { backfillUsage } from "./usage-backfill.js";
-import { parseOptionalWebPort } from "../../web/server.js";
-import { launchWebPage } from "../web-launch.js";
+import type { DashboardFetcher } from "../usage/dashboard.js";
+import type { backfillUsage } from "./usage-backfill.js";
+import type { launchWebPage } from "../web-launch.js";
 
 export interface UsageCommandOptions {
   json?: boolean;
@@ -92,6 +89,7 @@ export async function fetchUsageQuery(params: UsageQueryParams): Promise<UsageQu
   } catch {
     // If daemon is not running or IPC fails, fallback to direct SQLite read-only mode!
     const paths = getPaths();
+    const { SessionStore, resolveUsageDateRange } = await import("../../store/sessions.js");
     if (!fs.existsSync(paths.db)) {
       const { since, until } = resolveUsageDateRange(params);
       return {
@@ -118,6 +116,7 @@ export async function fetchUsageQuery(params: UsageQueryParams): Promise<UsageQu
       };
     }
 
+    const { Database } = await import("../../store/database.js");
     const db = new Database(paths.db, { readOnly: true });
     try {
       const store = new SessionStore(db.getHandle());
@@ -130,7 +129,9 @@ export async function fetchUsageQuery(params: UsageQueryParams): Promise<UsageQu
 
 export function registerUsageCommand(program: Command, dependencies: UsageCommandDependencies = {}): void {
   const queryUsage = dependencies.fetchUsageQuery ?? fetchUsageQuery;
-  const runBackfill = dependencies.backfillUsage ?? backfillUsage;
+  // The statusline runs this command every two seconds, so what only some
+  // branches need (backfill, the web console, the TUI, SQLite) loads there.
+  const runBackfill = dependencies.backfillUsage ?? (async () => (await import("./usage-backfill.js")).backfillUsage());
 
   program
     .command("usage")
@@ -215,6 +216,10 @@ export function registerUsageCommand(program: Command, dependencies: UsageComman
       const queryParams = buildUsageQueryParams(opts, cwd, new Date());
 
       if (opts.web) {
+        const [{ parseOptionalWebPort }, { launchWebPage }] = await Promise.all([
+          import("../../web/server.js"),
+          import("../web-launch.js"),
+        ]);
         let port: number | undefined;
         try {
           port = parseOptionalWebPort(opts.port);
@@ -256,6 +261,7 @@ export function registerUsageCommand(program: Command, dependencies: UsageComman
         const fetcher: DashboardFetcher = {
           fetch: async (p) => queryUsage({ ...queryParams, period: p }),
         };
+        const { runDashboard } = await import("../usage/dashboard.js");
         await runDashboard(fetcher, { input: process.stdin, output: process.stdout });
         return;
       }

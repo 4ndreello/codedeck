@@ -63,6 +63,8 @@ export function runPageScript(script: string, options: {
   confirm?: (message: string) => boolean;
   /** Keep setTimeout callbacks in `timers` until fired, instead of running them at once. */
   deferTimeouts?: boolean;
+  /** Backs window.localStorage; left out, the page has no storage at all. */
+  storage?: Map<string, string>;
 }): PageRun {
   const elements = new Map<string, FakeElement>();
   for (const selector of options.selectors ?? []) elements.set(selector, new FakeElement());
@@ -103,6 +105,14 @@ export function runPageScript(script: string, options: {
     console,
     Date,
   };
+  if (options.storage) {
+    const storage = options.storage;
+    context.localStorage = {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => { storage.set(key, String(value)); },
+      removeItem: (key: string) => { storage.delete(key); },
+    };
+  }
   context.window = context;
   // Run the project-rendered page script in an isolated VM context inside a unit test.
   vm.runInNewContext(script, context); // NOSONAR

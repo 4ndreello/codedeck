@@ -113,12 +113,14 @@ Codedeck is consumed by agents as a subprocess, so failures are machine-readable
 
 ```ts
 AgentEvent =
-  | session.started | turn.started | text.delta | message
+  | session.started | turn.started | text.delta | message | message.queued
   | tool.started | tool.completed | file.changed
   | permission.requested | permission.resolved
   | usage.updated | turn.completed
   | session.completed | session.failed | session.fallback | error
 ```
+
+This is event schema v1, frozen: every event carries `schemaVersion: 1`, and [docs/events.md](docs/events.md) lists each type's fields, the failure codes, the exit codes and which changes would need a v2.
 
 Every event is persisted with its original `raw` payload intact for debugging and future compatibility.
 
@@ -159,7 +161,7 @@ runs skip harnesses on cooldown and emit `session.fallback` with `reason: "COOLD
 }
 ```
 
-### Exit codes (`codedeck run` and `codedeck wait`)
+### Exit codes (`codedeck run`, `codedeck wait` and `codedeck logs --follow`)
 
 | Code | Meaning |
 |------|---------|
@@ -167,6 +169,9 @@ runs skip harnesses on cooldown and emit `session.fallback` with `reason: "COOLD
 | 1 | task failed — the agent's work failed; retrying unchanged won't help |
 | 2 | harness crashed (EPIPE, signal, unhandled rejection) — retryable |
 | 3 | infra — `USAGE_LIMIT` (when no fallback remains), daemon, worktree, spawn, or usage errors; `interrupted` sessions after power loss |
+
+Every command exits 3 on a usage error (bad option, missing argument, unknown
+command) or an unexpected error.
 
 `run` blocks and follows events by default. `run --bg` starts the session,
 prints its session object or ID, and exits without waiting. `--detach` remains
@@ -239,7 +244,7 @@ The CLI displays the first eight characters of a CodeDeck ID.
 | `npx codedeck wait <id> [--json]` | Wait for a session to reach a terminal state without polling |
 | `npx codedeck ps [--all] [--json]` | List recent sessions |
 | `npx codedeck show <id> [--json]` | Show session details |
-| `npx codedeck logs <id> [--follow] [--json] [--raw]` | Show normalized events |
+| `npx codedeck logs <id> [--follow] [--json] [--raw]` | Show normalized events (the newest 1000; `--follow --json` streams NDJSON) |
 | `npx codedeck send <id> "<msg>"` | Continue a session (new turn) |
 | `npx codedeck stop <id>` | Graceful interrupt → SIGTERM → SIGKILL |
 | `npx codedeck diff <id> [--stat] [--json]` | Git diff against base commit |

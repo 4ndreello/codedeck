@@ -3,6 +3,7 @@ import { type Session, type SessionStatus, type AgentId, isActiveStatus } from "
 import type { ReasoningEffort } from "../core/driver.js";
 import type { FailureInfo } from "../core/errors.js";
 import { cachedInInputFor, computeSessionCost, totalTokensFor } from "../core/pricing.js";
+import { getPaths } from "../config/paths.js";
 import type { UsageQueryParams, UsageQueryResult, UsageMetricBucket, UsageTotals } from "../daemon/protocol.js";
 
 export interface SessionRow {
@@ -662,8 +663,34 @@ function stripTrailingSlashes(value: string): string {
   return value.slice(0, end);
 }
 
+// Worktrees live under <CODEDECK_DIR>/worktrees/<repo-hash>/<session>. That
+// root says nothing about the project, and its "codedeck" would match the
+// alias below for every worktree run, so drop it and keep the
+// <repo-hash>/<session> tail (a repo hash is itself an alias key). The default
+// root is matched too, for rows written before CODEDECK_DIR changed.
+const DEFAULT_WORKTREE_ROOT = ".codedeck/worktrees/";
+
+function worktreeRoots(): string[] {
+  const configured = `${stripTrailingSlashes(getPaths().worktreesDir.replaceAll("\\", "/"))}/`;
+  return [configured, DEFAULT_WORKTREE_ROOT];
+}
+
+/** The <repo-hash>/<session> tail of a path under a worktree root, or null. */
+function worktreeTail(value: string, roots: string[]): string | null {
+  const normalized = value.replaceAll("\\", "/");
+  for (const root of roots) {
+    const index = normalized.indexOf(root);
+    if (index !== -1) return normalized.slice(index + root.length);
+  }
+  return null;
+}
+
 export function normalizeProjectName(row: { repository?: string | null; cwd?: string | null; worktree?: string | null }): string {
-  const all = [row.repository, row.cwd, row.worktree].filter(Boolean).join(" ");
+  const roots = worktreeRoots();
+  const all = [row.repository, row.cwd, row.worktree]
+    .filter((value): value is string => Boolean(value))
+    .map((value) => worktreeTail(value, roots) ?? value)
+    .join(" ");
   if (all.includes("codedeck") || all.includes("3189bd7a") || all.includes("orchestrator-presets")) {
     return "codedeck";
   }
@@ -681,13 +708,20 @@ export function normalizeProjectName(row: { repository?: string | null; cwd?: st
   const repository = row.repository?.replaceAll("\\", "/");
 
   // If explicit repository exists and is not a worktree folder
-  if (repository && !repository.includes(".codedeck/worktrees")) {
+  if (repository && worktreeTail(repository, roots) === null) {
     const clean = stripTrailingSlashes(repository);
     const parts = clean.split("/");
     return parts[parts.length - 1] || clean;
   }
 
   const cwd = (row.cwd || "").replaceAll("\\", "/");
+  // Only a worktree path to go on (a run started inside another session's
+  // worktree): its <repo-hash> segment is the one stable per-repo name; the
+  // basename would be a session id.
+  for (const value of [repository, cwd]) {
+    const repoHash = value ? worktreeTail(value, roots)?.split("/")[0] : undefined;
+    if (repoHash) return repoHash;
+  }
   const wtMatch = cwd.match(/(.*?)(?:\.worktrees|-wt)(?:\/.*)?$/);
   if (wtMatch && wtMatch[1]) {
     const parts = stripTrailingSlashes(wtMatch[1]).split("/");

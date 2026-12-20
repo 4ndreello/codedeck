@@ -30,6 +30,7 @@ interface Options {
   older?: SessionsSnapshot;
   events?: Record<string, { message: string | null; events: { time: string; kind: string; argument: string }[] }>;
   post?: (url: string, body: any) => FakeResponse | Promise<FakeResponse>;
+  storage?: Map<string, string>;
 }
 
 function open(initial: SessionsSnapshot | Error, options: Options = {}) {
@@ -40,6 +41,7 @@ function open(initial: SessionsSnapshot | Error, options: Options = {}) {
     deferTimeouts: true,
     selectors: ["#runs-list", "#runs-detail", "#runs-sub"],
     search: options.search,
+    storage: options.storage,
     fetch: async (url, init) => {
       if (init?.method === "POST") {
         const body = JSON.parse(init.body ?? "{}");
@@ -68,6 +70,7 @@ function open(initial: SessionsSnapshot | Error, options: Options = {}) {
     selectedWorker: () => detail.find((element) => element.getAttribute("data-session") !== null && element.getAttribute("aria-selected") === "true")?.getAttribute("data-session"),
     button: (label: string) => detail.find((element) => element.tagName === "button" && element.getAttribute("data-session") === null && element.text.includes(label)),
     field: () => detail.find((element) => element.tagName === "textarea"),
+    fold: (key: string) => [list, detail].map((pane) => pane.find((element) => element.getAttribute("data-fold") === key)).find(Boolean),
     poll: async () => { result.timers[0].fn(); await result.settle(); },
   };
 }
@@ -564,5 +567,39 @@ describe("Runs page script", () => {
     await withoutReset.settle();
     expect(withoutReset.detail.text).toContain("Account limit");
     expect(withoutReset.detail.text).not.toContain("resets");
+  });
+
+  it("folds a group of runs and the sections of the detail, and remembers it", async () => {
+    const storage = new Map<string, string>();
+    const page = open(TWO_RUNS(), { storage, events: { orch: { message: null, events: [{ time: NOW, kind: "Read", argument: "seen.ts" }] } } });
+    await page.settle();
+    const listed = () => page.list.findAll((element) => element.getAttribute("data-run") !== null).map((element) => element.getAttribute("data-run"));
+    expect(listed()).toEqual(["A", "B"]);
+    expect(page.fold("runs:today")!.text).toContain("Finished today");
+
+    page.fold("runs:today")!.click();
+    expect(listed()).toEqual(["A"]);
+    expect(page.fold("runs:today")!.getAttribute("aria-expanded")).toBe("false");
+    await page.poll();
+    expect(listed()).toEqual(["A"]);
+
+    expect(page.detail.text).toContain("seen.ts");
+    page.fold("runs:events")!.click();
+    expect(page.detail.text).not.toContain("seen.ts");
+    page.fold("runs:workers")!.click();
+    expect(page.workerRow("w1")).toBeUndefined();
+    expect(JSON.parse(storage.get("codedeck.folded")!)).toEqual({ "runs:today": 1, "runs:events": 1, "runs:workers": 1 });
+
+    const again = open(TWO_RUNS(), { storage });
+    await again.settle();
+    expect(again.list.findAll((element) => element.getAttribute("data-run") !== null).map((element) => element.getAttribute("data-run"))).toEqual(["A"]);
+    expect(again.fold("runs:workers")!.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("selects the first run of an open group when Running is folded", async () => {
+    const storage = new Map([["codedeck.folded", JSON.stringify({ "runs:running": 1 })]]);
+    const page = open(TWO_RUNS(), { storage });
+    await page.settle();
+    expect(page.selectedRun()).toBe("B");
   });
 });
