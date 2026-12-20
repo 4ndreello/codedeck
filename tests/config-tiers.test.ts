@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   DEFAULT_COOLDOWN_MINUTES,
+  MAX_ROLE_TIERS,
   resolveCooldownMinutes,
+  resolveDroppedRoleTiers,
   resolveRoleTiers,
   type CodedeckConfig,
 } from "../src/config/config.js";
@@ -123,8 +125,80 @@ describe("resolveRoleTiers", () => {
       { harness: "claude", model: "opus" },
       { harness: "codex", model: "gpt-5", effort: "high" },
       { harness: "claude", model: "sonnet" },
+    ]);
+    expect(resolveDroppedRoleTiers("general", config)).toEqual([
       { harness: "opencode", model: "gpt-5" },
     ]);
+  });
+
+  it("caps resolved tiers at MAX_ROLE_TIERS (3) and reports excess valid fallbacks", () => {
+    const config: CodedeckConfig = {
+      agents: {
+        general: {
+          harness: "claude",
+          model: "opus",
+          fallbacks: [
+            { harness: "codex", model: "gpt-5" },
+            { harness: "opencode", model: "deepseek/r1" },
+            { harness: "antigravity", model: "gemini-3", effort: "low" },
+            { harness: "grok", model: "grok-4" },
+          ],
+        },
+      },
+    };
+
+    expect(MAX_ROLE_TIERS).toBe(3);
+    expect(resolveRoleTiers("general", config)).toEqual([
+      { harness: "claude", model: "opus" },
+      { harness: "codex", model: "gpt-5" },
+      { harness: "opencode", model: "deepseek/r1" },
+    ]);
+    expect(resolveDroppedRoleTiers("general", config)).toEqual([
+      { harness: "antigravity", model: "gemini-3", effort: "low" },
+      { harness: "grok", model: "grok-4" },
+    ]);
+  });
+
+  it("does not count invalid or duplicate entries toward the three-tier cap", () => {
+    const config = {
+      agents: {
+        general: {
+          harness: "claude",
+          model: "opus",
+          fallbacks: [
+            { harness: "unknown", model: "invalid" },
+            { harness: "claude", model: "opus" },
+            { harness: "codex", model: "gpt-5" },
+            { harness: "codex", model: "  " },
+            { harness: "codex", model: "gpt-5" },
+            { harness: "opencode", model: "deepseek/r1" },
+          ],
+        },
+      },
+    } as unknown as CodedeckConfig;
+
+    expect(resolveRoleTiers("general", config)).toEqual([
+      { harness: "claude", model: "opus" },
+      { harness: "codex", model: "gpt-5" },
+      { harness: "opencode", model: "deepseek/r1" },
+    ]);
+    expect(resolveDroppedRoleTiers("general", config)).toEqual([]);
+  });
+
+  it("returns no dropped tiers when role is undefined, unbound, or within the cap", () => {
+    expect(resolveDroppedRoleTiers(undefined, {})).toEqual([]);
+    expect(resolveDroppedRoleTiers("reviewer", {})).toEqual([]);
+    expect(
+      resolveDroppedRoleTiers("general", {
+        agents: {
+          general: {
+            harness: "claude",
+            model: "opus",
+            fallbacks: [{ harness: "codex", model: "gpt-5" }],
+          },
+        },
+      }),
+    ).toEqual([]);
   });
 });
 

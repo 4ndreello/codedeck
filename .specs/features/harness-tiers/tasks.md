@@ -1223,10 +1223,10 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] Binding com 4 fallbacks válidos e distintos resolve exatamente 3 tiers: o principal e os 2 primeiros fallbacks
-- [ ] Entradas inválidas ou repetidas não contam para o teto (principal + 1 inválido + 2 válidos resolve 3 tiers)
-- [ ] `codedeck doctor` (humano e `--json`) avisa a role e cada harness e modelo ignorado pelo teto; sem excedente não há aviso
-- [ ] Gate passa: `npx vitest run tests/config-tiers.test.ts tests/doctor-roles.test.ts && npx tsc --noEmit -p .`
+- [x] Binding com 4 fallbacks válidos e distintos resolve exatamente 3 tiers: o principal e os 2 primeiros fallbacks
+- [x] Entradas inválidas ou repetidas não contam para o teto (principal + 1 inválido + 2 válidos resolve 3 tiers)
+- [x] `codedeck doctor` (humano e `--json`) avisa a role e cada harness e modelo ignorado pelo teto; sem excedente não há aviso
+- [x] Gate passa: `npx vitest run tests/config-tiers.test.ts tests/doctor-roles.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: unit
 **Gate**: full

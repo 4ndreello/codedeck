@@ -38,6 +38,7 @@ export interface TiersConfig {
 }
 
 export const DEFAULT_COOLDOWN_MINUTES = 60;
+export const MAX_ROLE_TIERS = 3;
 
 /**
  * Which harness runs a role, and on which model. Both halves are one answer:
@@ -116,21 +117,17 @@ export function resolveRoleBinding(
   return { harness: binding.harness, model: binding.model, ...(effort !== undefined ? { effort } : {}) };
 }
 
-/**
- * Resolve a role's ordered tier list: primary binding followed by valid,
- * deduplicated fallback entries. Invalid entries are skipped individually so
- * a hand-edited JSON typo cannot drop valid tiers.
- */
-export function resolveRoleTiers(
+function partitionRoleTiers(
   role: Role | undefined,
   config: CodedeckConfig = {},
-): RoleTier[] {
+): { tiers: RoleTier[]; dropped: RoleTier[] } {
   const primary = resolveRoleBinding(role, config);
-  if (role === undefined || primary === undefined) return [];
+  if (role === undefined || primary === undefined) return { tiers: [], dropped: [] };
   const rawFallbacks = config.agents?.[role]?.fallbacks;
-  if (!Array.isArray(rawFallbacks)) return [primary];
+  if (!Array.isArray(rawFallbacks)) return { tiers: [primary], dropped: [] };
 
   const tiers: RoleTier[] = [primary];
+  const dropped: RoleTier[] = [];
   const seen = new Set<string>([tierKey(primary.harness, primary.model)]);
 
   for (const entry of rawFallbacks) {
@@ -140,14 +137,39 @@ export function resolveRoleTiers(
     if (seen.has(key)) continue;
     seen.add(key);
     const effort = parseOptionalEffort(entry.effort);
-    tiers.push({
+    const tier: RoleTier = {
       harness: entry.harness,
       model: entry.model,
       ...(effort !== undefined ? { effort } : {}),
-    });
+    };
+    if (tiers.length >= MAX_ROLE_TIERS) dropped.push(tier);
+    else tiers.push(tier);
   }
 
-  return tiers;
+  return { tiers, dropped };
+}
+
+/**
+ * Resolve a role's ordered tier list: primary binding followed by valid,
+ * deduplicated fallback entries, capped at MAX_ROLE_TIERS. Invalid entries are
+ * skipped individually so a hand-edited JSON typo cannot drop valid tiers.
+ */
+export function resolveRoleTiers(
+  role: Role | undefined,
+  config: CodedeckConfig = {},
+): RoleTier[] {
+  return partitionRoleTiers(role, config).tiers;
+}
+
+/**
+ * Return valid, deduplicated fallback entries ignored because the role
+ * already reached MAX_ROLE_TIERS.
+ */
+export function resolveDroppedRoleTiers(
+  role: Role | undefined,
+  config: CodedeckConfig = {},
+): RoleTier[] {
+  return partitionRoleTiers(role, config).dropped;
 }
 
 /**

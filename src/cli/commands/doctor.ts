@@ -5,7 +5,9 @@ import path from "node:path";
 import { IpcClient, isDaemonRunning } from "../../daemon/ipc.js";
 import { getPaths } from "../../config/paths.js";
 import {
+  MAX_ROLE_TIERS,
   loadConfig,
+  resolveDroppedRoleTiers,
   resolveRoleBinding,
   resolveRoleTiers,
   type CodedeckConfig,
@@ -54,6 +56,7 @@ export interface RoleReadiness {
   /** Where `codedeck run --role <role>` actually lands when nobody bound it. */
   fallback: AgentId;
   tiers?: RoleTier[];
+  droppedTiers?: RoleTier[];
 }
 
 export function resolveRoleReadiness(config: CodedeckConfig): RoleReadiness[] {
@@ -61,11 +64,13 @@ export function resolveRoleReadiness(config: CodedeckConfig): RoleReadiness[] {
   return ROLES.map((role) => {
     const binding = resolveRoleBinding(role, config);
     const tiers = resolveRoleTiers(role, config);
+    const droppedTiers = resolveDroppedRoleTiers(role, config);
     return {
       role,
       fallback,
       ...binding,
       ...(tiers.length > 1 ? { tiers } : {}),
+      ...(droppedTiers.length > 0 ? { droppedTiers } : {}),
     };
   });
 }
@@ -81,7 +86,7 @@ export function renderRolesSection(
   installedAgents?: ReadonlySet<string>,
 ): string {
   const lines = ["Roles"];
-  for (const { role, harness, model, fallback, tiers } of rows) {
+  for (const { role, harness, model, fallback, tiers, droppedTiers } of rows) {
     const detail = harness
       ? tiers && tiers.length > 1
         ? tiers.map((tier) => `${tier.harness} / ${tier.model}`).join(" → ")
@@ -94,6 +99,10 @@ export function renderRolesSection(
           lines.push(`  ${check(`${role} fallback`, false, `${tier.harness} not detected`)}`);
         }
       }
+    }
+    if (droppedTiers && droppedTiers.length > 0) {
+      const ignored = droppedTiers.map((tier) => `${tier.harness} / ${tier.model}`).join(", ");
+      lines.push(`  ${check(`${role} limit`, false, `max ${MAX_ROLE_TIERS} tiers; ignored ${ignored}`)}`);
     }
   }
   return lines.join("\n");
