@@ -91,7 +91,7 @@ CodeDeck records sessions, but nothing above a session. The unit a human cares a
 1. WHEN `codedeck board add <title>` runs THEN the system SHALL create a card in the caller's project with stage `backlog`, store the title trimmed, and print the card id. (BOARD-01)
 2. WHEN a board command resolves its project THEN the system SHALL take the real path of the git common dir of the cwd and use its parent directory when its last segment is `.git`, the common dir itself otherwise, and the real path of the cwd outside git, so that a main checkout, its worktrees and a symlink to either share one board. (BOARD-02)
 3. IF a title is empty after trimming or its trimmed form is longer than 200 Unicode code points THEN the system SHALL reject the command with code `INVALID_TITLE` and change nothing. (BOARD-03)
-4. IF a command names a card id that does not exist THEN the system SHALL fail with code `CARD_NOT_FOUND` and change nothing. (BOARD-04)
+4. IF a command names a card id that does not exist, or one that is zero, negative or not a number, THEN the system SHALL fail with code `CARD_NOT_FOUND` and change nothing. (BOARD-04)
 5. WHEN a board command starts THEN it SHALL start the daemon if none is running, as the other commands do; IF the daemon still cannot be reached THEN the command SHALL exit non-zero with code `DAEMON_UNAVAILABLE` and write nothing. (BOARD-05)
 6. WHEN `codedeck board list` runs THEN the system SHALL return the non-archived cards of the caller's project only, ordered by id ascending, each with id, title, stage, column, attention, ref and linked-session count. (BOARD-06)
 7. WHERE `--project <path>` is given to `board list` the system SHALL list that path's project, resolved as in BOARD-02 when the path exists and taken as its absolute form when it does not, so that the board of a removed checkout stays readable. (BOARD-07)
@@ -122,7 +122,7 @@ CodeDeck records sessions, but nothing above a session. The unit a human cares a
 5. WHEN `codedeck board show <id>` runs THEN the system SHALL print the card's title, stage, column, attention, ref, linked sessions, current revision number and the full text of that revision. (BOARD-19)
 6. WHILE a card has no spec revision, `board show` SHALL report revision `0` and, under `--json`, a `spec` of `null`. (BOARD-48)
 7. WHERE `--revision <n>` is given the system SHALL print revision `n` instead of the current one. (BOARD-21)
-8. IF `--revision` is not the number of an existing revision of that card THEN the system SHALL fail with code `REVISION_NOT_FOUND`. (BOARD-45)
+8. IF `--revision` is not the number of an existing revision of that card, including zero, a negative value or a non-number, THEN the system SHALL fail with code `REVISION_NOT_FOUND`. (BOARD-45)
 9. IF the spec text is larger than 262144 UTF-8 bytes THEN the system SHALL fail with code `SPEC_TOO_LARGE` and store nothing. (BOARD-18)
 10. IF the file given to `--file` cannot be read THEN the system SHALL fail with code `SPEC_UNREADABLE` before contacting the daemon. (BOARD-20)
 11. WHERE `board add` is given `--spec-file <path>` or `--spec -` the system SHALL create the card and revision 1 in one transaction and log both a `created` and a `spec_revised` entry. (BOARD-23)
@@ -140,7 +140,7 @@ CodeDeck records sessions, but nothing above a session. The unit a human cares a
 **Acceptance Criteria**:
 
 1. WHEN a card is created, retitled, given a new ref, moved, given a new spec revision, annotated, linked to a session, archived or unarchived THEN the system SHALL append one log entry per change with a type, the author, an ISO 8601 UTC time and the data of the change: old and new value for a title, ref or stage, and the revision number for a spec write. (BOARD-14)
-2. The system SHALL give log entries of a card a strictly increasing sequence, so that `codedeck board log <id>` lists them in the order they were committed. (BOARD-15)
+2. The system SHALL give log entries of a card a strictly increasing sequence, so that `codedeck board log <id>` lists them in the order they were committed, each line carrying its sequence, type, author, time and the data of the change. (BOARD-15)
 3. WHEN a board write runs THEN the system SHALL record as author the first of `--session`, `CODEDECK_SESSION_ID` and the literal `human` that is non-empty after trimming. (BOARD-16)
 4. The system SHALL expose no command, protocol method or store function that deletes a card, or that edits or deletes a log entry or a spec revision. (BOARD-17)
 5. WHEN `codedeck board note <id> <text>` runs THEN the system SHALL append a `note` entry carrying the trimmed text. (BOARD-24)
@@ -221,7 +221,7 @@ CodeDeck records sessions, but nothing above a session. The unit a human cares a
 3. IF `archive` runs while any linked session has a live status of `starting`, `working`, `needs_input` or `idle` (a `dead` session does not count) THEN the system SHALL fail with code `CARD_HAS_ACTIVE_SESSIONS` and change nothing. (BOARD-49)
 4. WHILE a card is archived the system SHALL reject `edit`, `move`, `spec` and `note` on it with code `CARD_ARCHIVED`. (BOARD-40)
 5. WHERE `--ref <text>` is given to `board add` or `board edit` the system SHALL store it and show it on the card. (BOARD-41)
-6. IF a ref is longer than 500 characters THEN the system SHALL fail with code `INVALID_REF` and change nothing. (BOARD-53)
+6. IF a ref is longer than 500 Unicode code points THEN the system SHALL fail with code `INVALID_REF` and change nothing. (BOARD-53)
 7. WHERE `board list --archived` is given the system SHALL include archived cards, each marked as such. (BOARD-42)
 
 ---
