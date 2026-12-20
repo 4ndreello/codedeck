@@ -1,6 +1,7 @@
 import vm from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 import type { UsageMetricBucket, UsageQueryResult } from "../src/daemon/protocol.js";
+import { createFoldStore } from "../src/web/console-client.js";
 import {
   chartRows,
   createUsagePageController,
@@ -23,7 +24,9 @@ import {
   renderUsageTableRows,
   restoreUsageSearchFocus,
   renderUsagePage,
+  renderUsageFoldHead,
   startUsagePage,
+  USAGE_CHEVRON,
   USAGE_DEFAULT_INTERVAL_SECONDS,
   topRows,
   USAGE_CSS,
@@ -95,6 +98,7 @@ function createUsageDashboardDom() {
   let currentSearch: ReturnType<typeof makeElement> | null = null;
   let dashboardHtml = "";
   let writes = 0;
+  let folds: ReturnType<typeof makeElement>[] = [];
   function makeElement() {
     const listeners = new Map<string, (event: Record<string, unknown>) => void>();
     const element = {
@@ -130,8 +134,20 @@ function createUsageDashboardDom() {
       dashboardHtml = html;
       currentSearch = makeElement();
       currentSearch.value = html.match(/<input data-search[^>]* value="([^"]*)"/)?.[1] ?? "";
+      // One element per folding heading in the markup, so a test can press it.
+      folds = [...html.matchAll(/data-fold="([^"]+)"/g)].map((match) => {
+        const button = makeElement();
+        button.dataset.fold = match[1];
+        return button;
+      });
     },
   });
+  dashboard.querySelectorAll = ((selector: string) => selector === "[data-fold]" ? folds : []) as never;
+  dashboard.querySelector = ((selector: string) => {
+    if (selector === "[data-search]") return currentSearch;
+    const fold = /^\[data-fold="(.+)"\]$/.exec(selector);
+    return fold ? folds.find((button) => button.dataset.fold === fold[1]) ?? null : null;
+  }) as never;
   currentSearch = makeElement();
   const root = makeElement();
   root.querySelector = (selector: string) => selector === "[data-dashboard]" ? dashboard : null;
@@ -147,6 +163,7 @@ function createUsageDashboardDom() {
     get writes() { return writes; },
     get search() { return currentSearch; },
     focusSearch() { currentSearch?.focus(); },
+    pressFold(key: string) { folds.find((button) => button.dataset.fold === key)?.dispatch("click"); },
   };
 }
 
@@ -443,13 +460,83 @@ describe("usage page shipped script", () => {
     expect(dom.html).toContain("pts vs previous 7d");
     expect(dom.html).toContain("−50.0% vs previous 7d");
     // The four breakdowns share one grid, so they can sit two by two on a wide screen.
-    const grid = dom.html.slice(dom.html.indexOf('<div class="breakdowns">'), dom.html.indexOf('<div class="section-head"><h3>All rows</h3>'));
+    const grid = dom.html.slice(dom.html.indexOf('<div class="breakdowns">'), dom.html.lastIndexOf('<div class="section-head">'));
+    expect(dom.html.slice(dom.html.lastIndexOf('<div class="section-head">'))).toContain('<span class="fold-label">All rows</span>');
     expect(grid.match(/<div class="breakdown">/g)).toHaveLength(4);
-    for (const title of ["By model", "By repository", "By harness", "By origin"]) expect(grid).toContain(`<h3>${title}</h3>`);
+    for (const title of ["By model", "By repository", "By harness", "By origin"]) expect(grid).toContain(`<span class="fold-label">${title}</span>`);
     // The grid closes before All rows: every div it opens is closed again.
     expect(grid.match(/<div\b/g)?.length).toBe(grid.match(/<\/div>/g)?.length);
     // With the percentage column hidden, the bar's tooltip still says the share.
     expect(grid).toMatch(/<span class="share-bar" title="[0-9.]+% of spend">/);
+  });
+});
+
+describe("usage page folding sections", () => {
+  function memoryStore() {
+    const storage = new Map<string, string>();
+    return { storage, folds: createFoldStore({ localStorage: { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => { storage.set(key, value); } } }) };
+  }
+
+  it("draws a folding heading in the markup Now and Runs use", () => {
+    expect(renderUsageFoldHead("usage:model", "By model", false)).toBe(
+      `<h3 class="fold-head"><button class="fold" type="button" aria-expanded="true" data-fold="usage:model"><span class="fold-label">By model</span><span class="icon">${USAGE_CHEVRON}</span></button></h3>`,
+    );
+    expect(renderUsageFoldHead("usage:rows", "All rows", true)).toContain('aria-expanded="false"');
+  });
+
+  it("gives every section a folding heading, all open by default", async () => {
+    const dom = createUsageDashboardDom();
+    startUsagePage({ by: "run" }, { fetch: async () => response(usageResult), poll: () => ({ stop() {} }), document: dom.document as never, folds: memoryStore().folds });
+    await vi.waitFor(() => expect(dom.html).toContain('class="figures"'));
+    const keys = [...dom.html.matchAll(/data-fold="([^"]+)"/g)].map((match) => match[1]);
+    expect(keys).toEqual(["usage:chart", "usage:model", "usage:repo", "usage:agent", "usage:origin", "usage:rows"]);
+    expect(dom.html).not.toContain('aria-expanded="false"');
+  });
+
+  it("folds a section on a press, leaves out what it holds and remembers it for the next visit", async () => {
+    const { storage, folds } = memoryStore();
+    const dom = createUsageDashboardDom();
+    startUsagePage({ by: "run" }, { fetch: async () => response(usageResult), poll: () => ({ stop() {} }), document: dom.document as never, folds });
+    await vi.waitFor(() => expect(dom.html).toContain("<table>"));
+    expect(dom.html).toContain('class="chart-wrap"');
+
+    dom.pressFold("usage:chart");
+    expect(dom.html).not.toContain('class="chart-wrap"');
+    expect(dom.html).not.toContain("series-switch");
+    expect(dom.html).toContain('aria-expanded="false" data-fold="usage:chart"');
+
+    dom.pressFold("usage:rows");
+    expect(dom.html).not.toContain("<table>");
+    expect(dom.html).not.toContain("data-search");
+    expect(JSON.parse(storage.get("codedeck.folded")!)).toEqual({ "usage:chart": 1, "usage:rows": 1 });
+
+    const again = createUsageDashboardDom();
+    const reread = createFoldStore({ localStorage: { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => { storage.set(key, value); } } });
+    startUsagePage({ by: "run" }, { fetch: async () => response(usageResult), poll: () => ({ stop() {} }), document: again.document as never, folds: reread });
+    await vi.waitFor(() => expect(again.html).toContain('class="figures"'));
+    expect(again.html).not.toContain('class="chart-wrap"');
+    expect(again.html).not.toContain("<table>");
+    again.pressFold("usage:chart");
+    expect(again.html).toContain('class="chart-wrap"');
+    expect(JSON.parse(storage.get("codedeck.folded")!)).toEqual({ "usage:rows": 1 });
+  });
+
+  it("keeps the folds of Now and Runs when it folds a Usage section", () => {
+    const { storage, folds } = memoryStore();
+    storage.set("codedeck.folded", JSON.stringify({ "now:running": 1 }));
+    folds.setFolded("usage:model", true);
+    expect(JSON.parse(storage.get("codedeck.folded")!)).toEqual({ "now:running": 1, "usage:model": 1 });
+  });
+
+  it("folds a breakdown down to its heading", async () => {
+    const { folds } = memoryStore();
+    folds.setFolded("usage:model", true);
+    const dom = createUsageDashboardDom();
+    startUsagePage({ by: "run" }, { fetch: async () => response(usageResult), poll: () => ({ stop() {} }), document: dom.document as never, folds });
+    await vi.waitFor(() => expect(dom.html).toContain('class="figures"'));
+    const model = dom.html.slice(dom.html.indexOf('data-fold="usage:model"'), dom.html.indexOf('data-fold="usage:repo"'));
+    expect(model).not.toContain("usage-lines");
+    expect(dom.html.slice(dom.html.indexOf('data-fold="usage:repo"'))).toContain("usage-lines");
   });
 });
 

@@ -55,6 +55,53 @@ export function poll(run: () => unknown, milliseconds: number, environment: Poll
   };
 }
 
+export interface FoldStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+export interface FoldStore {
+  isFolded(key: string): boolean;
+  setFolded(key: string, folded: boolean): void;
+}
+
+/**
+ * Sections the user folded stay folded on the next visit: one map in
+ * localStorage under "codedeck.folded", read once per page and shared by
+ * every console page. Without storage the fold still works for the visit.
+ *
+ * Shipped to the browser as its source text, so it uses nothing from outside.
+ */
+export function createFoldStore(environment: { localStorage?: FoldStorage }): FoldStore {
+  const name = "codedeck.folded";
+  const read = (): Record<string, number> => {
+    try {
+      const parsed: unknown = JSON.parse(environment.localStorage?.getItem(name) || "{}");
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, number> : {};
+    } catch {
+      return {};
+    }
+  };
+  let folds = read();
+  return {
+    isFolded: (key) => folds[key] === 1,
+    setFolded: (key, folded) => {
+      // Start from what is stored, so a fold made in another tab since this
+      // page read the map is kept. Without storage that is empty, so keep
+      // this page's.
+      const stored = read();
+      if (Object.keys(stored).length || !Object.keys(folds).length) folds = stored;
+      if (folded) folds[key] = 1;
+      else delete folds[key];
+      try {
+        environment.localStorage?.setItem(name, JSON.stringify(folds));
+      } catch {
+        // Storage refused (full, or blocked): the fold still holds for the visit.
+      }
+    },
+  };
+}
+
 /**
  * Browser helpers shared by the console pages. Text from sessions only ever
  * reaches the DOM through textContent; innerHTML is used for the icon set alone.
@@ -114,27 +161,10 @@ function tile(name, color, large) {
     style: spinning ? "--spin-at: -" + (Date.now() % 900) + "ms" : null
   }, [iconEl(name, large ? 20 : 16)]);
 }
-// Sections the user folded stay folded on the next visit: one map in
-// localStorage, read once per page. Without storage the fold still works
-// for the visit.
-var FOLD_STORE = "codedeck.folded";
-function readFolds() {
-  try {
-    var parsed = JSON.parse(window.localStorage.getItem(FOLD_STORE) || "{}");
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
-  } catch (error) { return {}; }
-}
-var folds = readFolds();
-function isFolded(key) { return folds[key] === 1; }
-function setFolded(key, folded) {
-  // Start from what is stored, so a fold made in another tab since this page
-  // read the map is kept. Without storage that is empty, so keep this page's.
-  var stored = readFolds();
-  if (Object.keys(stored).length || !Object.keys(folds).length) folds = stored;
-  if (folded) folds[key] = 1;
-  else delete folds[key];
-  try { window.localStorage.setItem(FOLD_STORE, JSON.stringify(folds)); } catch (error) {}
-}
+${Function.prototype.toString.call(createFoldStore)}
+var foldStore = createFoldStore(window);
+function isFolded(key) { return foldStore.isFolded(key); }
+function setFolded(key, folded) { foldStore.setFolded(key, folded); }
 // A heading that folds the section under it. The caller leaves the section
 // out while it is folded and repaints in onToggle.
 function foldHead(key, tag, className, label, count, onToggle) {
