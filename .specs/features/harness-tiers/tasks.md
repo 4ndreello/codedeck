@@ -621,7 +621,7 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] `RunOptions` inclui `rawPrompt?: string`
+- [x] `RunOptions` inclui `rawPrompt?: string`
 - [ ] Gate passa: `npx tsc --noEmit -p . && npm run build`
 
 **Tests**: none

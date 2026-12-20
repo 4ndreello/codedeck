@@ -30,6 +30,9 @@ export type RequestMethod =
 
 export interface RunOptions {
   prompt: string;
+  // Uncomposed user prompt so tier fallback can reapply the target role contract
+  // without duplicating ultra.md and role instructions.
+  rawPrompt?: string;
   runId?: string | null;
   // Dispatching session, read by `run` from CODEDECK_SESSION_ID.
   parentId?: string | null;
