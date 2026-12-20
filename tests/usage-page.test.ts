@@ -441,6 +441,8 @@ describe("usage page shipped script", () => {
     expect(dom.html).toContain('href="#hi-');
     expect(dom.html).toContain("<table>");
     expect(dom.html).not.toContain("kpi");
+    expect(dom.html).toContain("pts vs previous 7d");
+    expect(dom.html).toContain("−50.0% vs previous 7d");
   });
 });
 

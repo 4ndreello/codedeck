@@ -89,7 +89,7 @@ export function renderBoardProjects(snapshot: BoardSnapshot, selected: string | 
     const label = project.project.split(/[\\/]/).filter(Boolean).pop() || project.project;
     return `<button type="button" data-project="${escapeBoardHtml(project.project)}" aria-pressed="${project.project === selected}" title="${escapeBoardHtml(project.project)}">${escapeBoardHtml(label)}</button>`;
   }).join("");
-  return `<div class="seg projects" role="group" aria-label="Project">${buttons}</div>`;
+  return `<div class="segmented projects" role="group" aria-label="Project">${buttons}</div>`;
 }
 
 export function renderBoardDetail(
@@ -204,7 +204,9 @@ export function startBoardPage(environment: BoardPageEnvironment, intervalMs = 2
   const showError = (failure: unknown) => {
     if (!error) return;
     error.hidden = false;
-    error.textContent = `Could not read the board: ${failure instanceof Error ? failure.message : String(failure)}`;
+    // The alert is announced on each change, so a repeated failure leaves it as it is.
+    const message = `Could not read the board: ${failure instanceof Error ? failure.message : String(failure)}`;
+    if (error.textContent !== message) error.textContent = message;
     // Nothing loaded yet: replace the loading rows so they do not shimmer forever.
     if (!state.snapshot) write(columns, `<p class="empty">The board is not available right now.</p>`);
   };
@@ -270,6 +272,7 @@ export function startBoardPage(environment: BoardPageEnvironment, intervalMs = 2
     if (selected !== null) {
       state.selected = Number(selected);
       state.revision = null;
+      state.detail = null;
       detailLoaded = loadDetail();
       return true;
     }

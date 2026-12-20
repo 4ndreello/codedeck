@@ -555,7 +555,7 @@ function renderUsageDashboard(
     ["Spend", formatCost(totals.costUsd, totals.costComplete, totals.sessionsWithoutCost), formatUsd(totals.costUsd), [deltaLine(totals.costUsd, previous?.costUsd)]],
     ["Sessions", escapeHtml(formatCompact(totals.sessionCount)), new Intl.NumberFormat("en-US").format(totals.sessionCount), [deltaLine(totals.sessionCount, previous?.sessionCount), outcome]],
     ["Tokens", escapeHtml(formatCompact(totals.totalTokens)), new Intl.NumberFormat("en-US").format(totals.totalTokens), [deltaLine(totals.totalTokens, previous?.totalTokens), `${formatCompact(totals.inputTokens)} in · ${formatCompact(totals.outputTokens)} out`]],
-    ["Cache hit", `${cache.toFixed(1)}%`, `${cache.toFixed(2)}%`, [deltaLine(cache, previous ? cacheShare(previous) : undefined), "of input + cached tokens"]],
+    ["Cache hit", `${cache.toFixed(1)}%`, `${cache.toFixed(2)}%`, [previous && ["3d", "7d", "30d"].includes(periodLabel) ? `${cache - cacheShare(previous) >= 0 ? "+" : "−"}${Math.abs(cache - cacheShare(previous)).toFixed(1)} pts vs previous ${escapeHtml(periodLabel)}` : "", "of input + cached tokens"]],
   ] as const;
   const figureHtml = figures.map(([label, value, raw, subs]) => `<div class="figure-cell"><span class="label">${label}</span><strong class="value" title="${raw}">${value}</strong>${subs.filter(Boolean).map((sub) => `<span class="sub">${sub}</span>`).join("")}</div>`).join("");
   const sections = [
@@ -572,11 +572,11 @@ function renderUsageDashboard(
   const seriesSwitch = (["costUsd", "totalTokens", "sessionCount"] as const).map((series) => `<button data-series="${series}" aria-pressed="${chartView.getSeries() === series}">${series === "costUsd" ? "Spend" : series === "totalTokens" ? "Tokens" : "Sessions"}</button>`).join("");
   const tabs = state.breakdowns.map((name) => `<button data-breakdown="${name}" aria-pressed="${name === state.selectedBreakdown}">${name === "repo" ? "Repository" : name === "agent" ? "Harness" : name[0].toUpperCase() + name.slice(1)}</button>`).join("");
   content.innerHTML = `<section class="figures" aria-label="Totals">${figureHtml}</section>`
-    + `<div class="section-head"><h3>Over time</h3><div class="seg series-switch" role="group" aria-label="Chart series">${seriesSwitch}</div></div>`
+    + `<div class="section-head"><h3>Over time</h3><div class="segmented series-switch" role="group" aria-label="Chart series">${seriesSwitch}</div></div>`
     + `<div class="chart-wrap"><div data-chart-svg>${renderLineChartSvg(rows, chartView.getSeries(), 880)}</div><div class="chart-tooltip" data-chart-tooltip hidden></div></div>`
     + sections
     + `<div class="section-head"><h3>All rows</h3><input data-search type="search" placeholder="Search rows" aria-label="Search rows" value="${escapeHtml(tableView.search)}"></div>`
-    + `<nav class="seg tabs" aria-label="Usage breakdowns">${tabs}</nav>${table}`
+    + `<nav class="segmented tabs" aria-label="Usage breakdowns">${tabs}</nav>${table}`
     + (allRows.length > 10 ? `<button class="btn show-all" data-show-all>${tableView.expanded ? "Show top 10" : `Show all ${allRows.length}`}</button>` : "");
   restoreUsageSearchFocus(content.querySelector("[data-search]"), focus);
   renderActiveUsageChart(root, state, chartView);
