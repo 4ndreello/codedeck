@@ -4,6 +4,7 @@ import type { BoardCardView } from "../src/daemon/protocol.js";
 import type { BoardCardSnapshot, BoardSnapshot } from "../src/web/board-routes.js";
 import {
   type BoardPageEvent,
+  formatBoardTime,
   renderBoardColumns,
   renderBoardDetail,
   renderBoardPage,
@@ -12,6 +13,7 @@ import {
 } from "../src/web/board-page.js";
 
 const T = "2026-12-19T12:00:00.000Z";
+const SHOWN_T = formatBoardTime(T);
 
 function card(overrides: Partial<BoardCardView> & { id: number; title: string }): BoardCardView {
   return {
@@ -85,29 +87,38 @@ function fakeDocument(ids: string[]) {
 }
 
 describe("renderBoardColumns", () => {
-  it("renders the five columns in order", () => {
+  it("groups the cards by column, what needs the user first, and names the empty columns in one line", () => {
     const html = renderBoardColumns(snapshot);
-    const positions = ["Backlog", "Doing", "Needs attention", "Review", "Done"].map((label) =>
-      html.indexOf(`>${label}<`),
-    );
+    const positions = ["Needs attention", "Review", "Backlog"].map((label) => html.indexOf(`<span>${label}</span><span class="count">1</span>`));
 
     for (const position of positions) expect(position).toBeGreaterThan(-1);
     expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+    expect(html).toContain('<p class="empty-groups">Nothing in <span>Doing</span>, <span>Done</span></p>');
+    expect(html).not.toContain("No cards.");
   });
 
   it("places each card in the column the API reported", () => {
     const html = renderBoardColumns(snapshot);
-    const column = (key: string) => {
-      const start = html.indexOf(`class="bcolumn column-${key}`);
-      return html.slice(start, html.indexOf("</section>", start));
+    const column = (label: string) => {
+      const start = html.indexOf(`aria-label="${label}"`);
+      return start < 0 ? "" : html.slice(start, html.indexOf("</section>", start));
     };
 
-    expect(column("backlog")).toContain("Login flow");
-    expect(column("backlog")).not.toContain("Search");
-    expect(column("review")).toContain("Search");
-    expect(column("review")).not.toContain("Login flow");
-    expect(column("attention")).toContain("Broken worker");
-    expect(column("doing")).not.toContain("Broken worker");
+    expect(column("Backlog")).toContain("Login flow");
+    expect(column("Backlog")).not.toContain("Search");
+    expect(column("Review")).toContain("Search");
+    expect(column("Review")).not.toContain("Login flow");
+    expect(column("Needs attention")).toContain("Broken worker");
+    expect(column("Needs attention")).toContain("Doing, a session needs you");
+    expect(column("Doing")).toBe("");
+  });
+
+  it("marks the selected card and says how to add the first one", () => {
+    expect(renderBoardColumns(snapshot, 2)).toContain('data-card="2" aria-selected="true"');
+    expect(renderBoardColumns(snapshot, 2)).toContain('data-card="1" aria-selected="false"');
+    const empty = renderBoardColumns({ ...snapshot, cards: [] });
+    expect(empty).toContain("No cards in this project yet");
+    expect(empty).toContain("codedeck board add");
   });
 
   it("escapes every value that comes from a card", () => {
@@ -116,7 +127,7 @@ describe("renderBoardColumns", () => {
     expect(html).not.toContain("<script>alert('title')</script>");
     expect(html).toContain("&lt;script&gt;alert(&#39;title&#39;)&lt;/script&gt;");
     expect(html).not.toContain("<b>ref</b>");
-    expect(html).toContain('<span class="chip ref">&lt;b&gt;ref&lt;/b&gt;</span>');
+    expect(html).toContain('<span class="ref">&lt;b&gt;ref&lt;/b&gt;</span>');
   });
 });
 
@@ -142,10 +153,10 @@ describe("renderBoardDetail", () => {
     expect(html).toContain("revision 2");
     expect(html).toContain("session-a");
     expect(html).toContain("moved on");
-    expect(html).toContain(`<strong>revision 1</strong><span>human · ${T}</span>`);
-    expect(html).toContain(`<strong>revision 2</strong><span>session-a · ${T}</span>`);
-    expect(html).toContain(`<strong>created</strong><span>human · ${T}</span>`);
-    expect(html).toContain(`<strong>note</strong><span>session-a · ${T}</span>`);
+    expect(html).toContain(`<strong>revision 1</strong><span>human · <time title="${T}">${SHOWN_T}</time></span>`);
+    expect(html).toContain(`<strong>revision 2</strong><span>session-a · <time title="${T}">${SHOWN_T}</time></span>`);
+    expect(html).toContain(`<strong>created</strong><span>human · <time title="${T}">${SHOWN_T}</time></span>`);
+    expect(html).toContain(`<strong>note</strong><span>session-a · <time title="${T}">${SHOWN_T}</time></span>`);
   });
 
   it("shows what each log entry changed, escaped", () => {
@@ -167,10 +178,11 @@ describe("renderBoardDetail", () => {
     expect(html).toContain("<p>(none) → MEG-1</p>");
   });
 
-  it("shows the attention chip only when the column differs from the stage", () => {
-    expect(renderBoardDetail(detail)).not.toContain("chip attention");
-    const flagged = { ...detail, card: card({ id: 2, title: "Search", stage: "doing", column: "attention", attention: true }) };
-    expect(renderBoardDetail(flagged)).toContain('<span class="chip attention">needs attention</span>');
+  it("shows the attention note only when the column differs from the stage", () => {
+    expect(renderBoardDetail(detail)).not.toContain("attention-note");
+    const flagged = { ...detail, card: { ...detail.card, column: "attention" as const, attention: true } };
+    expect(renderBoardDetail(flagged)).toContain('<p class="notice attention-note">Needs attention: the card is in Review');
+    expect(renderBoardDetail(flagged)).toContain('<div class="kind amber">Needs attention</div>');
   });
 
   it("asks for a card when none is selected", () => {
@@ -441,6 +453,42 @@ describe("renderBoardPage", () => {
     expect(setInterval.mock.calls[0]![1]).toBe(2000);
     await vi.waitFor(() => expect(elements["board-projects"].innerHTML)
       .toContain('data-project="/other" aria-pressed="true"'));
+    expect(elements["board-columns"].innerHTML).toContain('<span>Needs attention</span><span class="count">1</span>');
+    expect(elements["board-columns"].innerHTML).toContain('<span class="tile amber">');
+  });
+
+  it("renders a selected card's detail from the shipped script", async () => {
+    const { elements, document } = fakeDocument(["board-columns", "board-projects", "board-detail", "board-error"]);
+    const fetch = vi.fn(async (url: string) => ({ ok: true, json: async () => url.startsWith("/api/board/card") ? detail : snapshot }));
+    const page = renderBoardPage();
+    const script = page.slice(page.lastIndexOf("<script>") + 8, page.lastIndexOf("</script>")).replace("boardPage.refresh();", "globalThis.boardPage = boardPage;");
+    const context: Record<string, unknown> = { document, fetch, setInterval: () => 0, localStorage: { getItem: () => null, setItem() {} } };
+    runInNewContext(script, context);
+    const controller = context.boardPage as ReturnType<typeof startBoardPage>;
+    await controller.refresh();
+    controller.act({ target: { closest: (selector: string) => selector === "[data-card]" ? { getAttribute: () => "2" } : null } });
+    await controller.detailLoaded;
+    expect(elements["board-detail"].innerHTML).toContain('<div class="kind blue">Review</div>');
+    expect(elements["board-detail"].innerHTML).toContain("Build search.");
+    expect(elements["board-columns"].innerHTML).toContain('data-card="2" aria-selected="true"');
+  });
+
+  it("leaves unchanged markup alone on a poll and replaces the loading rows when the first read fails", async () => {
+    const { elements, document } = fakeDocument(["board-columns", "board-projects", "board-detail", "board-error"]);
+    let writes = 0;
+    let html = "";
+    Object.defineProperty(elements["board-columns"], "innerHTML", { get: () => html, set: (value: string) => { writes += 1; html = value; } });
+    const fetch = vi.fn(async () => ({ ok: true, json: async () => snapshot }));
+    const controller = startBoardPage({ fetch, setInterval: () => 0, document });
+    await controller.refresh();
+    await controller.refresh();
+    expect(writes).toBe(1);
+
+    const failing = fakeDocument(["board-columns", "board-projects", "board-detail", "board-error"]);
+    failing.elements["board-columns"].innerHTML = "loading";
+    const broken = startBoardPage({ fetch: async () => ({ ok: false, status: 500, json: async () => ({ error: "no daemon" }) }), setInterval: () => 0, document: failing.document });
+    await broken.refresh();
+    expect(failing.elements["board-columns"].innerHTML).toContain("The board is not available right now.");
   });
 
   it("opens cards and revisions through the registered click listeners", async () => {
@@ -501,8 +549,9 @@ describe("renderBoardPage", () => {
     const page = renderBoardPage();
     expect(page).toContain("startBoardPage");
     expect(page).toContain(">Board<");
+    expect(page).toContain('<section class="list-col"');
     for (const label of ["Backlog", "Doing", "Needs attention", "Review", "Done"]) {
-      expect(page).toContain(`>${label}<`);
+      expect(page).toContain(`"label":"${label}"`);
     }
 
     const script = page.slice(page.lastIndexOf("<script>") + 8, page.lastIndexOf("</script>"));
@@ -535,4 +584,12 @@ it.each(["board", "card"])("keeps the last render when the %s request returns HT
   expect(["board-columns", "board-projects", "board-detail"].map(id => elements[id].innerHTML)).toEqual(rendered);
   expect(elements["board-error"].hidden).toBe(false);
   expect(elements["board-error"].textContent).toBe("Could not read the board: no daemon");
+});
+
+describe("board page in the console shell", () => {
+  it("declares no color of its own", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync(new URL("../src/web/board-page.ts", import.meta.url), "utf8");
+    expect(source.match(/#[0-9a-fA-F]{3,8}\b|rgba?\(/g)).toBeNull();
+  });
 });

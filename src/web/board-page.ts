@@ -1,18 +1,31 @@
 import type { BoardCardView } from "../daemon/protocol.js";
 import type { BoardCardSnapshot, BoardSnapshot } from "./board-routes.js";
-import { renderShell } from "./shell.js";
+import { icon } from "./icons.js";
+import { renderShell, skeletonList } from "./shell.js";
 
 // The page script is built from the functions below (Function.toString), so
 // they must stay self-contained: no imports, no closures over module state
-// beyond BOARD_COLUMNS, which the page writes as a literal first.
+// beyond BOARD_COLUMNS, BOARD_GROUP_ORDER and BOARD_ICONS, which the page
+// writes as literals first.
 
 export const BOARD_COLUMNS = [
-  { key: "backlog", label: "Backlog" },
-  { key: "doing", label: "Doing" },
-  { key: "attention", label: "Needs attention" },
-  { key: "review", label: "Review" },
-  { key: "done", label: "Done" },
+  { key: "backlog", label: "Backlog", color: "grey", icon: "backlog" },
+  { key: "doing", label: "Doing", color: "blue", icon: "doing" },
+  { key: "attention", label: "Needs attention", color: "amber", icon: "attention" },
+  { key: "review", label: "Review", color: "blue", icon: "review" },
+  { key: "done", label: "Done", color: "green", icon: "done" },
 ] as const;
+
+/** The order the list shows the columns in: what needs the user first, finished work last. */
+export const BOARD_GROUP_ORDER = ["attention", "review", "doing", "backlog", "done"] as const;
+
+/** Icon markup the render functions use, written into the page script as a literal (see the note above). */
+export const BOARD_ICONS: Record<string, string> = {
+  backlog: icon("clock"), doing: icon("spin"), attention: icon("alert"), review: icon("review"), done: icon("check"),
+  branch: icon("branch"), file: icon("file"), layers: icon("layers"), clock: icon("clock"), terminal: icon("terminal"),
+  "large-backlog": icon("clock", 20), "large-doing": icon("spin", 20), "large-attention": icon("alert", 20),
+  "large-review": icon("review", 20), "large-done": icon("check", 20),
+};
 
 export function escapeBoardHtml(value: unknown): string {
   return String(value ?? "").replace(/[&<>"']/g, (character) => ({
@@ -20,52 +33,99 @@ export function escapeBoardHtml(value: unknown): string {
   })[character] ?? character);
 }
 
-export function renderBoardCard(card: BoardCardView): string {
-  const chips = [
-    card.ref ? `<span class="chip ref">${escapeBoardHtml(card.ref)}</span>` : "",
-    `<span class="chip">rev ${escapeBoardHtml(card.revision)}</span>`,
-    card.sessions.length ? `<span class="chip">${card.sessions.length} session${card.sessions.length === 1 ? "" : "s"}</span>` : "",
-  ].join("");
-  const attention = card.attention ? `<span class="attention" aria-label="needs attention">!</span>` : "";
-  return `<article class="bcard column-${escapeBoardHtml(card.column)}" data-card="${escapeBoardHtml(card.id)}">`
-    + `<header><strong>${escapeBoardHtml(card.title)}</strong>${attention}</header>`
-    + `<div class="chips"><span class="chip stage">${escapeBoardHtml(card.stage)}</span>${chips}</div></article>`;
+/** A log or revision time as the reader's local date and minute; the raw value stays in a title. */
+export function formatBoardTime(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return date.toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
-export function renderBoardColumns(snapshot: BoardSnapshot): string {
-  return `<div class="board">${BOARD_COLUMNS.map((column) => {
-    const cards = snapshot.cards.filter((card) => card.column === column.key);
-    const body = cards.map(renderBoardCard).join("") || `<div class="placeholder">No cards.</div>`;
-    return `<section class="bcolumn column-${column.key}" aria-label="${column.label}">`
-      + `<h2><span><span class="dot" aria-hidden="true"></span>${column.label}</span><span class="count">${cards.length}</span></h2>`
-      + `${body}</section>`;
-  }).join("")}</div>`;
+function boardColumn(key: string) {
+  return BOARD_COLUMNS.find((column) => column.key === key) ?? BOARD_COLUMNS[0];
+}
+
+function boardTile(key: string, large = false): string {
+  const column = boardColumn(key);
+  const tint = column.color === "grey" ? "" : ` ${column.color}`;
+  const spin = column.icon === "doing" ? " spin" : "";
+  return `<span class="tile${large ? " large" : ""}${tint}${spin}">${BOARD_ICONS[(large ? "large-" : "") + column.icon] ?? ""}</span>`;
+}
+
+export function renderBoardCard(card: BoardCardView, selected = false): string {
+  const sessions = card.sessions.length;
+  const stage = boardColumn(card.stage).label;
+  const sub = [
+    card.column === "attention" ? `${stage}, a session needs you` : "",
+    card.ref ? `<span class="ref">${escapeBoardHtml(card.ref)}</span>` : "",
+    sessions ? `${sessions} session${sessions === 1 ? "" : "s"}` : "",
+  ].filter(Boolean).join(" · ") || "No sessions yet";
+  return `<button type="button" class="row" data-card="${escapeBoardHtml(card.id)}" aria-selected="${selected}">`
+    + `${boardTile(card.column)}<span class="text"><span class="title">${escapeBoardHtml(card.title)}</span><span class="sub">${sub}</span></span>`
+    + `<span class="figure">#${escapeBoardHtml(card.id)}</span></button>`;
+}
+
+export function renderBoardColumns(snapshot: BoardSnapshot, selected: number | null = null): string {
+  if (!snapshot.cards.length) {
+    return `<div class="board-groups"><p class="empty">No cards in this project yet. Add one with <span class="mono">codedeck board add "title"</span>.</p></div>`;
+  }
+  const empty: string[] = [];
+  const groups = BOARD_GROUP_ORDER.map((key) => {
+    const column = boardColumn(key);
+    const cards = snapshot.cards.filter((card) => card.column === key);
+    if (!cards.length) {
+      empty.push(column.label);
+      return "";
+    }
+    return `<section class="board-group" aria-label="${column.label}"><h2 class="group-label"><span>${column.label}</span><span class="count">${cards.length}</span></h2>`
+      + `<div class="rows">${cards.map((card) => renderBoardCard(card, card.id === selected)).join("")}</div></section>`;
+  }).join("");
+  const none = empty.length ? `<p class="empty-groups">Nothing in ${empty.map((label) => `<span>${label}</span>`).join(", ")}</p>` : "";
+  return `<div class="board-groups">${groups}${none}</div>`;
 }
 
 export function renderBoardProjects(snapshot: BoardSnapshot, selected: string | null): string {
   if (snapshot.projects.length < 2) return "";
   const buttons = snapshot.projects.map((project) => {
     const label = project.project.split(/[\\/]/).filter(Boolean).pop() || project.project;
-    return `<button data-project="${escapeBoardHtml(project.project)}" aria-pressed="${project.project === selected}" title="${escapeBoardHtml(project.project)}">${escapeBoardHtml(label)}</button>`;
+    return `<button type="button" data-project="${escapeBoardHtml(project.project)}" aria-pressed="${project.project === selected}" title="${escapeBoardHtml(project.project)}">${escapeBoardHtml(label)}</button>`;
   }).join("");
-  return `<div class="projects" role="group" aria-label="Project">${buttons}</div>`;
+  return `<div class="segmented projects" role="group" aria-label="Project">${buttons}</div>`;
 }
 
 export function renderBoardDetail(
   detail: BoardCardSnapshot | null,
   selectedRevision: number | null = null,
 ): string {
-  if (!detail) return `<p class="muted">Select a card to read its spec and history.</p>`;
+  if (!detail) return `<div class="detail"><p class="empty-detail">Select a card to read its spec and history.</p></div>`;
   const { card } = detail;
+  const column = boardColumn(card.column);
   const shownRevision = selectedRevision ?? card.revision;
+  const meta = (name: string, text: string) => `<li><span class="icon">${BOARD_ICONS[name] ?? ""}</span><span>${text}</span></li>`;
+  const sessions = card.sessions.length;
+  const head = `<div class="detail-head">${boardTile(card.column, true)}<div><div class="kind ${column.color}">${column.label}</div><h2>${escapeBoardHtml(card.title)}</h2></div></div>`
+    + `<ul class="meta">${[
+      card.ref ? meta("branch", escapeBoardHtml(card.ref)) : "",
+      meta("file", `Revision ${escapeBoardHtml(card.revision)}`),
+      meta("layers", sessions ? `${sessions} session${sessions === 1 ? "" : "s"}` : "No sessions"),
+      meta("clock", `Updated <span title="${escapeBoardHtml(card.updatedAt)}">${escapeBoardHtml(formatBoardTime(card.updatedAt))}</span>`),
+    ].join("")}</ul>`;
+  const attention = card.column !== card.stage
+    ? `<p class="notice attention-note">Needs attention: the card is in ${boardColumn(card.stage).label} and a linked session stopped or waits for you.</p>`
+    : "";
+  const cli = `<p class="notice cli-note">Change it from the CLI: <span class="mono">codedeck board move ${escapeBoardHtml(card.id)} &lt;stage&gt;</span></p>`;
   const spec = detail.spec === null
-    ? `<p class="muted">No spec yet.</p>`
+    ? `<p class="empty-detail">No spec yet.</p>`
     : `<pre class="spec">${escapeBoardHtml(detail.spec)}</pre>`;
   const revisions = detail.revisions?.length
-    ? `<ol class="revisions">${detail.revisions.map((revision) =>
-      `<li><button data-revision="${escapeBoardHtml(revision.revision)}" aria-pressed="${revision.revision === shownRevision}"><strong>revision ${escapeBoardHtml(revision.revision)}</strong><span>${escapeBoardHtml(revision.author)} · ${escapeBoardHtml(revision.createdAt)}</span></button></li>`,
-    ).join("")}</ol>`
-    : `<p class="muted">No revisions.</p>`;
+    ? `<ul class="lines revisions">${detail.revisions.map((revision) =>
+      `<li><button data-revision="${escapeBoardHtml(revision.revision)}" aria-pressed="${revision.revision === shownRevision}"><strong>revision ${escapeBoardHtml(revision.revision)}</strong><span>${escapeBoardHtml(revision.author)} · <time title="${escapeBoardHtml(revision.createdAt)}">${escapeBoardHtml(formatBoardTime(revision.createdAt))}</time></span></button></li>`,
+    ).join("")}</ul>`
+    : `<p class="empty-detail">No revisions.</p>`;
+  const linked = sessions
+    ? `<h3 class="section-label">Sessions</h3><ul class="lines sessions">${card.sessions.map((session) =>
+      `<li><span class="what"><span class="icon">${BOARD_ICONS.terminal}</span>${escapeBoardHtml(session.role ?? "general")}</span><span class="arg">${escapeBoardHtml(session.agent)} · ${escapeBoardHtml(session.id)}</span><span class="status">${escapeBoardHtml(session.status)}</span></li>`,
+    ).join("")}</ul>`
+    : "";
   // What an entry changed: a note's text, a move's old and new value, a
   // revision number or the linked session.
   const describe = (data: Record<string, unknown> | undefined): string => {
@@ -77,17 +137,16 @@ export function renderBoardDetail(
     return "";
   };
   const log = detail.log?.length
-    ? `<ol class="log">${detail.log.map((event) =>
-      `<li><strong>${escapeBoardHtml(event.type)}</strong><span>${escapeBoardHtml(event.author)} · ${escapeBoardHtml(event.createdAt)}</span>`
+    ? `<ul class="lines log">${detail.log.map((event) =>
+      `<li><strong>${escapeBoardHtml(event.type.replaceAll("_", " "))}</strong><span>${escapeBoardHtml(event.author)} · <time title="${escapeBoardHtml(event.createdAt)}">${escapeBoardHtml(formatBoardTime(event.createdAt))}</time></span>`
       + `${describe(event.data) ? `<p>${escapeBoardHtml(describe(event.data))}</p>` : ""}</li>`,
-    ).join("")}</ol>`
-    : `<p class="muted">No entries.</p>`;
-  return `<section class="detail"><header><h2>${escapeBoardHtml(card.title)}</h2>`
-    + `<div class="chips"><span class="chip stage">${escapeBoardHtml(card.stage)}</span>${card.column !== card.stage ? `<span class="chip attention">needs attention</span>` : ""}`
-    + `${card.ref ? `<span class="chip ref">${escapeBoardHtml(card.ref)}</span>` : ""}</div></header>`
-    + `<h3>Spec · revision ${escapeBoardHtml(shownRevision)}</h3>${spec}`
-    + `<h3>Revisions</h3>${revisions}`
-    + `<h3>Log</h3>${log}</section>`;
+    ).join("")}</ul>`
+    : `<p class="empty-detail">No entries.</p>`;
+  return `<div class="detail">${head}${attention}${cli}`
+    + `<div class="section-head"><h3>Spec · revision ${escapeBoardHtml(shownRevision)}</h3></div>${spec}`
+    + `<h3 class="section-label">Revisions</h3>${revisions}`
+    + linked
+    + `<h3 class="section-label">Log</h3>${log}</div>`;
 }
 
 interface BoardPageTarget {
@@ -127,17 +186,29 @@ export function startBoardPage(environment: BoardPageEnvironment, intervalMs = 2
   };
   let detailLoaded: Promise<void> = Promise.resolve();
 
+  // A poll that changes nothing leaves the markup alone, so keyboard focus on
+  // a card or revision and the live region's announcement survive the 2 s refresh.
+  const shown = new Map<BoardPageElement, string>();
+  const write = (element: BoardPageElement | null, html: string) => {
+    if (!element || shown.get(element) === html) return;
+    shown.set(element, html);
+    element.innerHTML = html;
+  };
   const paint = () => {
     if (!state.snapshot) return;
-    if (projects) projects.innerHTML = renderBoardProjects(state.snapshot, state.project);
-    if (columns) columns.innerHTML = renderBoardColumns(state.snapshot);
-    if (detailElement) detailElement.innerHTML = renderBoardDetail(state.detail, state.revision);
+    write(projects, renderBoardProjects(state.snapshot, state.project));
+    write(columns, renderBoardColumns(state.snapshot, state.selected));
+    write(detailElement, renderBoardDetail(state.detail, state.revision));
   };
 
   const showError = (failure: unknown) => {
     if (!error) return;
     error.hidden = false;
-    error.textContent = `Could not read the board: ${failure instanceof Error ? failure.message : String(failure)}`;
+    // The alert is announced on each change, so a repeated failure leaves it as it is.
+    const message = `Could not read the board: ${failure instanceof Error ? failure.message : String(failure)}`;
+    if (error.textContent !== message) error.textContent = message;
+    // Nothing loaded yet: replace the loading rows so they do not shimmer forever.
+    if (!state.snapshot) write(columns, `<p class="empty">The board is not available right now.</p>`);
   };
 
   const loadDetail = async () => {
@@ -201,6 +272,7 @@ export function startBoardPage(environment: BoardPageEnvironment, intervalMs = 2
     if (selected !== null) {
       state.selected = Number(selected);
       state.revision = null;
+      state.detail = null;
       detailLoaded = loadDetail();
       return true;
     }
@@ -225,31 +297,49 @@ export function startBoardPage(environment: BoardPageEnvironment, intervalMs = 2
 export function renderBoardPage(): string {
   const behavior = [
     `const BOARD_COLUMNS = ${JSON.stringify(BOARD_COLUMNS)};`,
-    escapeBoardHtml, renderBoardCard, renderBoardColumns, renderBoardProjects, renderBoardDetail, startBoardPage,
+    `const BOARD_GROUP_ORDER = ${JSON.stringify(BOARD_GROUP_ORDER)};`,
+    `const BOARD_ICONS = ${JSON.stringify(BOARD_ICONS)};`,
+    escapeBoardHtml, formatBoardTime, boardColumn, boardTile, renderBoardCard, renderBoardColumns, renderBoardProjects, renderBoardDetail, startBoardPage,
   ].map((entry) => typeof entry === "string" ? entry : Function.prototype.toString.call(entry)).join("\n\n");
-  const detail = `<div class="board-page"><header class="page-header"><div><h1>Board</h1><p>Every card of one project, by column. Writes go through the CLI.</p></div><div id="board-projects"></div></header><div id="board-error" class="error" role="alert" hidden></div><div id="board-body"><div id="board-columns">${renderBoardColumns({ projects: [], project: null, cards: [] })}</div><div id="board-detail" aria-live="polite">${renderBoardDetail(null)}</div></div></div>`;
+  const list = `<div class="col-head"><h1>Board</h1><p>Cards of one project. Writes go through the CLI.</p></div>`
+    + `<div id="board-projects"></div><div id="board-error" class="board-error" role="alert" hidden></div>`
+    + `<div id="board-columns">${skeletonList(5)}</div>`;
+  const detail = `<div id="board-detail" aria-live="polite">${renderBoardDetail(null)}</div>`;
   const script = `${behavior}
 const boardPage = startBoardPage({fetch:(url)=>globalThis.fetch(url,{credentials:"same-origin"}),setInterval:(cb,ms)=>globalThis.setInterval(cb,ms),document:globalThis.document,storage:globalThis.localStorage});
 boardPage.refresh();`;
-  return renderShell({ active: "/board", title: "Board", detail, css: BOARD_CSS, script });
+  return renderShell({ active: "/board", title: "Board", list, detail, css: BOARD_CSS, script });
 }
 
+/** Board on top of SHELL_CSS: list and detail like Now and Runs. Colors only from BRAND_CSS. */
 export const BOARD_CSS = `
-.board-page{max-width:1360px;margin:0 auto;padding:24px 30px 60px}
-.page-header{display:flex;align-items:flex-end;justify-content:space-between;flex-wrap:wrap;gap:16px;margin-bottom:20px}.page-header h1{margin:0;font-size:22px;font-weight:600;letter-spacing:-.3px}.page-header p{margin:4px 0 0;color:var(--text-muted);font-size:12px}
-.projects{display:flex;border:1px solid var(--border-strong);border-radius:7px;overflow:hidden}.projects:empty{display:none}.projects button{border:0;border-left:1px solid var(--border-strong);background:transparent;color:var(--text-muted);padding:7px 13px;font-size:12px;cursor:pointer;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.projects button:first-child{border-left:0}.projects button[aria-pressed="true"]{background:var(--surface-raised);color:var(--text)}.projects button:hover{color:var(--text)}
-.error{margin:0 0 14px;padding:10px 12px;border:1px solid #65363a;border-radius:6px;background:#1c0d0e;color:#f2a5a7;font-size:12px}[hidden]{display:none!important}
-.muted{color:var(--text-faint)}.dot{display:inline-block;flex:none;width:8px;height:8px;border-radius:50%;background:var(--neutral)}
-.board{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px;align-items:start}
-.bcolumn{display:flex;flex-direction:column;gap:8px;min-width:0}.bcolumn>h2{display:flex;justify-content:space-between;align-items:center;margin:0 0 2px;font-size:12px;font-weight:500;color:var(--text-muted);text-transform:uppercase;letter-spacing:.06em}.bcolumn>h2>span:first-child{display:flex;align-items:center;gap:8px}.bcolumn>h2 .count{font:12px var(--font-mono)}
-.column-attention>h2 .dot{background:var(--error)}.column-done>h2 .dot{background:var(--neutral-dark)}.column-doing>h2 .dot{background:var(--success)}
-.placeholder{border:1px dashed var(--border);border-radius:10px;padding:16px;color:var(--text-faint);font-size:12px;text-align:center}
-.bcard{border:1px solid var(--border-strong);border-radius:10px;background:var(--surface);padding:12px;display:flex;flex-direction:column;gap:8px;min-width:0;cursor:pointer}.bcard:hover{border-color:var(--neutral)}.bcard header{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}.bcard header strong{font-size:13.5px;font-weight:600;overflow-wrap:anywhere}.bcard.column-attention{border-color:#5c1f22;background:#120607}.bcard .attention{flex:none;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;background:#2a0d0f;color:#ff8a8e;font:600 11px var(--font-mono)}
-.chips{display:flex;flex-wrap:wrap;gap:5px}.chip{font:10.5px var(--font-mono);border:1px solid var(--border-strong);border-radius:99px;padding:1px 7px;color:var(--text-muted);background:var(--bg)}.chip.stage{color:var(--text)}.chip.ref{color:var(--blue-2);border-color:#1e3a8a}
-#board-body{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:18px;align-items:start}
-@media(max-width:1100px){#board-body{grid-template-columns:1fr}}
-.detail{border:1px solid var(--border);border-radius:12px;background:var(--surface);padding:18px;display:flex;flex-direction:column;gap:10px;min-width:0}.detail header{display:flex;flex-direction:column;gap:6px}.detail h2{margin:0;font-size:17px;font-weight:600;overflow-wrap:anywhere}.detail h3{margin:8px 0 0;font-size:11px;font-weight:500;color:var(--text-faint);text-transform:uppercase;letter-spacing:.06em}.detail p{margin:0;font-size:12px}
-.spec{margin:0;padding:12px;border:1px solid var(--border);border-radius:8px;background:#050505;font:11.5px/1.6 var(--font-mono);color:var(--text-muted);white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto}
-.revisions,.log{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}.revisions li,.log li{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid #141414;font:11.5px var(--font-mono)}.revisions li strong,.log li strong{color:var(--text-muted);font-weight:500}.revisions li span,.log li span{color:var(--text-faint);white-space:nowrap}.revisions li>button{display:flex;justify-content:space-between;gap:10px;flex:1;min-width:0;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}.revisions li>button:hover strong,.revisions li>button[aria-pressed="true"] strong{color:var(--text)}.log li{flex-wrap:wrap}.log li p{flex-basis:100%;color:var(--text-muted);white-space:pre-wrap;overflow-wrap:anywhere}
-@media(max-width:640px){main{padding:14px 12px 36px}.topbar{padding:0 14px;gap:12px}}
+[hidden] { display: none !important; }
+#board-projects:not(:empty) { padding: 0 20px 4px; }
+.board-error { margin: 8px 20px 0; padding: 8px 12px; border-radius: var(--radius-tile); background: var(--tint-red); color: var(--red); font-size: 13px; }
+.board-groups { padding: 0 0 24px; }
+.board-group .group-label { display: flex; align-items: center; gap: 8px; }
+.board-group .group-label .count { color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.board-group .row { align-items: flex-start; }
+.board-group .row .tile { margin-top: 2px; }
+.board-group .row .title { white-space: normal; overflow-wrap: anywhere; }
+.board-group .row .figure { margin-top: 2px; font-family: var(--font-mono); }
+.row .sub .ref { font-family: var(--font-mono); font-size: 12px; }
+.empty-groups { margin: 12px 20px 0; color: var(--text-dim); font-size: 12px; }
+.empty-groups span { color: var(--text-muted); }
+.empty-detail { margin: 12px 0 0; color: var(--text-muted); font-size: 13px; }
+.detail h2 { overflow-wrap: anywhere; }
+.attention-note { margin: 20px 0 0; padding: 8px 12px; border-radius: var(--radius-tile); background: var(--tint-amber); color: var(--amber); }
+.cli-note { margin: 16px 0 0; }
+.cli-note .mono { color: var(--text); }
+.spec { margin: 12px 0 0; padding: 0; color: var(--text); font: 13px/22px var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.revisions li { padding: 0; }
+.revisions li > button { display: flex; flex: 1; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; min-height: 36px; padding: 0 10px; border: 0; border-radius: var(--radius-control); background: none; color: var(--text-muted); font: inherit; text-align: left; cursor: pointer; }
+.revisions li > button[aria-pressed="true"] { background: var(--surface-selected); color: var(--text); }
+.revisions strong, .log strong { font-weight: 500; }
+.revisions span, .log li > span { flex: none; color: var(--text-dim); font-size: 12px; }
+.sessions .what { width: 120px; }
+.sessions .status { flex: none; color: var(--text-dim); font-size: 12px; }
+.log li { flex-wrap: wrap; justify-content: space-between; row-gap: 0; padding-top: 8px; padding-bottom: 8px; }
+.log strong { color: var(--text); }
+.log li p { flex-basis: 100%; margin: 2px 0 0; color: var(--text-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 `;
