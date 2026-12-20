@@ -1,7 +1,9 @@
+import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 import type { BoardCardView } from "../src/daemon/protocol.js";
 import type { BoardCardSnapshot, BoardSnapshot } from "../src/web/board-routes.js";
 import {
+  type BoardPageEvent,
   renderBoardColumns,
   renderBoardDetail,
   renderBoardPage,
@@ -67,7 +69,12 @@ function fakeElement() {
     textContent: null as string | null,
     hidden: true,
     setAttribute: vi.fn(),
-    addEventListener: vi.fn(),
+    addEventListener: vi.fn<(type: string, listener: (event: BoardPageEvent) => void) => void>(),
+    dispatchClick(event: BoardPageEvent) {
+      for (const [type, listener] of this.addEventListener.mock.calls) {
+        if (type === "click") listener(event);
+      }
+    },
   };
 }
 
@@ -109,6 +116,7 @@ describe("renderBoardColumns", () => {
     expect(html).not.toContain("<script>alert('title')</script>");
     expect(html).toContain("&lt;script&gt;alert(&#39;title&#39;)&lt;/script&gt;");
     expect(html).not.toContain("<b>ref</b>");
+    expect(html).toContain('<span class="chip ref">&lt;b&gt;ref&lt;/b&gt;</span>');
   });
 });
 
@@ -375,6 +383,66 @@ describe("startBoardPage", () => {
 });
 
 describe("renderBoardPage", () => {
+  it("boots the shipped script with the stored project and a 2 s timer", async () => {
+    const { elements, document } = fakeDocument([
+      "board-columns", "board-projects", "board-detail", "board-error",
+    ]);
+    const fetch = vi.fn(async (_url: string, _options: { credentials: string }) => ({
+      ok: true, json: async () => ({ ...snapshot, project: "/other" }),
+    }));
+    const setInterval = vi.fn((_callback: () => void, _milliseconds: number) => 0);
+    const localStorage = {
+      getItem: vi.fn((key: string) => key === "codedeck.board.project" ? "/other" : null),
+      setItem: vi.fn(),
+    };
+    const page = renderBoardPage();
+    const script = page.slice(page.indexOf("<script>") + 8, page.lastIndexOf("</script>"));
+
+    runInNewContext(script, { document, fetch, setInterval, localStorage });
+
+    expect(fetch.mock.calls).toEqual([["/api/board?project=%2Fother", { credentials: "same-origin" }]]);
+    expect(setInterval).toHaveBeenCalledOnce();
+    expect(setInterval.mock.calls[0]![1]).toBe(2000);
+    await vi.waitFor(() => expect(elements["board-projects"].innerHTML)
+      .toContain('data-project="/other" aria-pressed="true"'));
+  });
+
+  it("opens cards and revisions through the registered click listeners", async () => {
+    const { elements, document } = fakeDocument([
+      "board-columns", "board-projects", "board-detail", "board-error",
+    ]);
+    const fetch = vi.fn(async (url: string) => {
+      if (url === "/api/board/card?id=2&revision=1") {
+        return { ok: true, json: async () => ({ ...detail, spec: "First search spec" }) };
+      }
+      if (url === "/api/board/card?id=2") return { ok: true, json: async () => detail };
+      return { ok: true, json: async () => snapshot };
+    });
+    const controller = startBoardPage({ fetch, setInterval: () => 0, document });
+    const target = (attribute: string, value: string) => ({
+      closest: (selector: string) => selector === `[${attribute}]`
+        ? { getAttribute: (name: string) => name === attribute ? value : null }
+        : null,
+    });
+
+    await controller.refresh();
+    for (const id of ["board-columns", "board-projects", "board-detail"]) {
+      expect(elements[id].addEventListener.mock.calls).toEqual([["click", expect.any(Function)]]);
+    }
+
+    elements["board-columns"].dispatchClick({ target: target("data-card", "2") });
+    await controller.detailLoaded;
+    expect(fetch).toHaveBeenLastCalledWith("/api/board/card?id=2");
+    expect(controller.getState().selected).toBe(2);
+    expect(elements["board-detail"].innerHTML).toContain("Build search.");
+
+    elements["board-detail"].dispatchClick({ target: target("data-revision", "1") });
+    await controller.detailLoaded;
+    expect(fetch).toHaveBeenLastCalledWith("/api/board/card?id=2&revision=1");
+    expect(controller.getState().revision).toBe(1);
+    expect(elements["board-detail"].innerHTML).toContain("First search spec");
+  });
+
   it("embeds a self-contained page script with a 2 s poll", () => {
     const page = renderBoardPage();
     expect(page).toContain("startBoardPage");
