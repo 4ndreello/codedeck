@@ -93,7 +93,7 @@ describe("Now page script", () => {
     expect(page.rows()).toHaveLength(3);
     expect(page.selectedKey()).toBe("need:board-view");
     const text = page.detail.text;
-    for (const part of ["Question", "board-view", "feat/sessions-page", "general · claude · sonnet", "2m", "$0.42", "Keep the Map view or ship without it?"]) {
+    for (const part of ["Question", "board-view", "feat/sessions-page", "general", "claude", "sonnet", "2m", "$0.42", "Keep the Map view or ship without it?"]) {
       expect(text).toContain(part);
     }
   });

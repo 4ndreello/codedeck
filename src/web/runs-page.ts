@@ -1,5 +1,6 @@
 import { CONSOLE_CLIENT_JS } from "./console-client.js";
 import { RETRY_MESSAGE } from "./now-page.js";
+import { renderHarnessSprite } from "./setup-icons.js";
 import { renderShell, skeletonDetail, skeletonList } from "./shell.js";
 
 export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
@@ -149,7 +150,7 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
           h("span", { class: "title", text: node.name || node.role || node.id }),
           workerSub(node, kind)
         ]),
-        h("span", { class: "figure", text: [node.role, node.agent].filter(Boolean).join(" \\u00b7 ") })
+        h("span", { class: "figure who" }, who(node.role, node.agent, 14))
       ]));
       rows = rows.concat(tree(run, node.children, depth + 1));
     });
@@ -170,14 +171,12 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     var head = h("div", { class: "section-head" }, [h("h3", { text: node.name || node.role || node.id })]);
     var children = [
       head,
-      h("ul", { class: "meta" }, [
-        metaItem("user", node.role),
-        metaItem("box", node.agent),
+      h("ul", { class: "meta" }, whoItems(node.role, node.agent).concat([
         metaItem("cpu", node.model),
         metaItem("gauge", node.effort),
         metaItem("file", node.tokens ? node.tokens.toLocaleString("en-US") + " tokens" : ""),
         metaItem("coin", money(node.cost))
-      ])
+      ]))
     ];
     var buttons = [];
     if (node.need === "question") {
@@ -316,7 +315,7 @@ export function renderRunsPage(): string {
   return renderShell({
     active: "/runs",
     title: "Runs",
-    list: `<header class="col-head"><h1>Runs</h1><p id="runs-sub" aria-live="polite"></p></header><div id="runs-list">${skeletonList()}</div>`,
+    list: `${renderHarnessSprite()}<header class="col-head"><h1>Runs</h1><p id="runs-sub" aria-live="polite"></p></header><div id="runs-list">${skeletonList()}</div>`,
     detail: `<div id="runs-detail" class="detail">${skeletonDetail()}</div>`,
     script: RUNS_PAGE_SCRIPT,
   });

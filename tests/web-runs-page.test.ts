@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ICON_PATHS } from "../src/web/icons.js";
 import { RUNS_PAGE_SCRIPT, renderRunsPage } from "../src/web/runs-page.js";
 import type { SessionNode, SessionRun, SessionsSnapshot } from "../src/web/sessions-routes.js";
 import { FakeElement, jsonResponse, runPageScript, type FakeResponse } from "./helpers/page-script.js";
@@ -462,6 +463,29 @@ describe("Runs page script", () => {
     await result.settle();
     expect(detail.find((element) => element.className.startsWith("sk-lines"))).toBeUndefined();
     expect(detail.text).toContain("No events yet.");
+  });
+
+  it("marks each worker with an icon for its role and the logo of its harness", async () => {
+    const page = open(snapshot([run("A", [node({ id: "orch", role: "orchestrator", agent: "codex", children: [
+      node({ id: "rev", parentId: "orch", role: "reviewer", agent: "antigravity" }),
+      node({ id: "odd", parentId: "orch", role: "auditor", agent: "newharness" }),
+    ] })])]));
+    await page.settle();
+    const marks = (id: string) => {
+      const row = page.workerRow(id);
+      const role = row.find((element) => element.getAttribute("data-role") !== null)!;
+      const agent = row.find((element) => element.getAttribute("data-agent") !== null)!;
+      return [role.text.trim(), role.children[0].innerHTML, agent.text.trim(), agent.children[0].innerHTML];
+    };
+    const [role, roleIcon, agent, logo] = marks("orch");
+    expect([role, agent]).toEqual(["orchestrator", "codex"]);
+    expect(roleIcon).toContain(ICON_PATHS.flow);
+    expect(logo).toContain('<use href="#hi-codex"/>');
+    expect(marks("rev")[1]).toContain(ICON_PATHS.eye);
+    expect(marks("rev")[3]).toContain('<use href="#hi-antigravity"/>');
+    expect(marks("odd")[1]).toContain(ICON_PATHS.shield);
+    expect(marks("odd")[3]).toContain(ICON_PATHS.box);
+    expect(renderRunsPage()).toContain('<symbol id="hi-codex"');
   });
 
   it("draws Retry with its own icon, not the spinner", async () => {

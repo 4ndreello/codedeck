@@ -59,6 +59,11 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--link); outline-
 .row .sub { color: var(--text-muted); font-size: 13px; line-height: 18px; }
 .row .figure { flex: none; color: var(--text-dim); font-size: 12px; font-variant-numeric: tabular-nums; }
 .tile { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--radius-tile); background: var(--tint-grey); color: var(--text-muted); }
+.sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+.tag { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.tag .icon { color: var(--text-dim); }
+.who { display: inline-flex; align-items: center; gap: 14px; color: var(--text-muted); }
+.row .who .tag { min-width: 96px; }
 .icon { display: inline-flex; flex: none; align-items: center; justify-content: center; }
 .icon svg, .sidebar svg { display: block; flex: none; }
 .tile.spin svg { animation: spin 900ms linear infinite; animation-delay: var(--spin-at, 0ms); }

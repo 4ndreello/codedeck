@@ -1,4 +1,5 @@
 import { ICON_PATHS } from "./icons.js";
+import { SETUP_HARNESS_ICONS } from "./setup-icons.js";
 
 /**
  * Browser helpers shared by the console pages. Text from sessions only ever
@@ -27,6 +28,27 @@ function iconEl(name, size) {
   size = size || 16;
   span.innerHTML = '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + ICONS[name] + '"/></svg>';
   return span;
+}
+var HARNESSES = ${JSON.stringify(SETUP_HARNESS_ICONS)};
+var ROLE_ICONS = { general: "terminal", orchestrator: "flow", reviewer: "eye", auditor: "shield" };
+// The logo of a harness, from the sprite the page carries. A harness without
+// a logo gets the generic box, so the label never stands without a mark.
+function harnessEl(agent, size) {
+  if (HARNESSES.indexOf(agent) < 0) return iconEl("box", size);
+  var span = h("span", { class: "icon logo" });
+  size = size || 16;
+  span.innerHTML = '<svg width="' + size + '" height="' + size + '" aria-hidden="true"><use href="#hi-' + agent + '"/></svg>';
+  return span;
+}
+function roleEl(role, size) {
+  return iconEl(ROLE_ICONS[role] || "user", size);
+}
+// Who is doing the work: the role and the harness, each with its mark.
+function who(role, agent, size) {
+  return [
+    role ? h("span", { class: "tag", "data-role": role }, [roleEl(role, size), h("span", { text: role })]) : null,
+    agent ? h("span", { class: "tag", "data-agent": agent }, [harnessEl(agent, size), h("span", { text: agent })]) : null
+  ];
 }
 function tile(name, color, large) {
   // Every spinner takes its phase from the clock, so a pane rebuilt by a poll
@@ -110,6 +132,9 @@ function money(cost) {
 }
 function metaItem(name, text) {
   return text ? h("li", {}, [iconEl(name, 14), h("span", { text: text })]) : null;
+}
+function whoItems(role, agent) {
+  return who(role, agent, 14).map(function (tag) { return tag ? h("li", {}, [tag]) : null; });
 }
 function getJson(url) {
   return fetch(url, { credentials: "same-origin" }).then(function (response) {

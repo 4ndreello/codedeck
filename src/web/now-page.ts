@@ -1,4 +1,5 @@
 import { CONSOLE_CLIENT_JS } from "./console-client.js";
+import { renderHarnessSprite } from "./setup-icons.js";
 import { renderShell, skeletonDetail, skeletonList } from "./shell.js";
 
 export const RETRY_MESSAGE = "Continue from where you stopped.";
@@ -88,11 +89,12 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
       ])]),
       h("ul", { class: "meta" }, [
         metaItem("layers", item.runLabel),
-        metaItem("branch", item.branch),
-        metaItem("cpu", [item.role, item.agent, item.model].filter(Boolean).join(" \\u00b7 ")),
+        metaItem("branch", item.branch)
+      ].concat(whoItems(item.role, item.agent), [
+        metaItem("cpu", item.model),
         metaItem("clock", ago(item.since, state.data.generatedAt)),
         metaItem("coin", money(item.cost))
-      ]),
+      ])),
       h("p", { class: "body-text", text: item.detail })
     ];
     var buttons = [];
@@ -145,7 +147,11 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
       ]),
       h("h3", { class: "section-label", text: "Workers" }),
       h("ul", { class: "lines" }, workers.map(function (node) {
-        return h("li", {}, [h("span", { class: "what", text: node.name || node.role || node.agent }), h("span", { class: "arg", text: node.activity })]);
+        var doing = tidy(node.activity);
+        return h("li", { title: doing.text }, [
+          h("span", { class: "what" }, [harnessEl(node.agent, 14), h("span", { text: node.name || node.role || node.agent })]),
+          h("span", { class: "arg" + (doing.command ? " command" : ""), text: doing.text })
+        ]);
       }))
     ];
     var buttons = [h("a", { class: "btn", href: "/runs?run=" + encodeURIComponent(run.runId) }, [iconEl("layers"), h("span", { text: "Open run" })])];
@@ -254,7 +260,7 @@ export function renderNowPage(): string {
   return renderShell({
     active: "/",
     title: "Now",
-    list: `<header class="col-head"><h1>Now</h1><p id="now-sub" aria-live="polite"></p></header><div id="now-list">${skeletonList()}</div>`,
+    list: `${renderHarnessSprite()}<header class="col-head"><h1>Now</h1><p id="now-sub" aria-live="polite"></p></header><div id="now-list">${skeletonList()}</div>`,
     detail: `<div id="now-detail" class="detail">${skeletonDetail()}</div>`,
     script: NOW_PAGE_SCRIPT,
   });
