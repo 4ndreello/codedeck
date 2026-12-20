@@ -74,23 +74,25 @@ export interface FoldStore {
  */
 export function createFoldStore(environment: { localStorage?: FoldStorage }): FoldStore {
   const name = "codedeck.folded";
-  const read = (): Record<string, number> => {
+  // Null when there is no storage to read, as opposed to an empty map, which
+  // means every section was unfolded (perhaps in another tab).
+  const read = (): Record<string, number> | null => {
     try {
-      const parsed: unknown = JSON.parse(environment.localStorage?.getItem(name) || "{}");
+      const storage = environment.localStorage;
+      if (!storage) return null;
+      const parsed: unknown = JSON.parse(storage.getItem(name) || "{}");
       return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, number> : {};
     } catch {
-      return {};
+      return null;
     }
   };
-  let folds = read();
+  let folds = read() ?? {};
   return {
     isFolded: (key) => folds[key] === 1,
     setFolded: (key, folded) => {
-      // Start from what is stored, so a fold made in another tab since this
-      // page read the map is kept. Without storage that is empty, so keep
-      // this page's.
-      const stored = read();
-      if (Object.keys(stored).length || !Object.keys(folds).length) folds = stored;
+      // Start from what is stored, so a fold made or undone in another tab
+      // since this page read the map is kept. Without storage, keep this page's.
+      folds = read() ?? folds;
       if (folded) folds[key] = 1;
       else delete folds[key];
       try {

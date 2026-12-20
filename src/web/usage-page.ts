@@ -156,7 +156,6 @@ export function topRows(rows: UsageMetricBucket[], limit = 6): UsageMetricBucket
   return [...top, other];
 }
 
-/** Icon markup per breakdown, written into the page script as a literal so the render functions stay self-contained. */
 /** The chevron of a folding heading, the same mark Now and Runs use. */
 export const USAGE_CHEVRON = icon("chevron", 14);
 
@@ -165,9 +164,10 @@ export const USAGE_CHEVRON = icon("chevron", 14);
  * console's other pages build. The section is left out while it is folded.
  */
 export function renderUsageFoldHead(key: string, label: string, folded: boolean): string {
-  return `<h3 class="fold-head"><button class="fold" type="button" aria-expanded="${folded ? "false" : "true"}" data-fold="${key}"><span class="fold-label">${label}</span><span class="icon">${USAGE_CHEVRON}</span></button></h3>`;
+  return `<h3 class="fold-head"><button class="fold" type="button" aria-expanded="${folded ? "false" : "true"}" data-fold="${escapeHtml(key)}"><span class="fold-label">${escapeHtml(label)}</span><span class="icon">${USAGE_CHEVRON}</span></button></h3>`;
 }
 
+/** Icon markup per breakdown, written into the page script as a literal so the render functions stay self-contained. */
 export const USAGE_ICONS: Record<"model" | "repo" | "run" | "origin" | "day", string> = {
   model: icon("cpu"), repo: icon("folder"), run: icon("layers"), origin: icon("user"), day: icon("clock"),
 };
@@ -494,10 +494,16 @@ export function startUsagePage(options: UsagePageOptions, environment: UsagePage
     anchor.click();
   });
   environment.document.addEventListener("keydown", (event) => {
-    if (event.key === "/" && !["INPUT", "TEXTAREA"].includes(environment.document.activeElement?.tagName ?? "")) {
-      event.preventDefault?.();
-      root.querySelector("[data-search]")?.focus();
+    if (event.key !== "/" || ["INPUT", "TEXTAREA"].includes(environment.document.activeElement?.tagName ?? "")) return;
+    // The search sits in All rows; a folded All rows opens to show it.
+    if (folds.isFolded("usage:rows") && controller.getState().result) {
+      folds.setFolded("usage:rows", false);
+      renderUsageDashboard(root, controller.getState(), environment.document, controller, tableView, chartView, folds);
     }
+    const search = root.querySelector("[data-dashboard]")?.querySelector("[data-search]");
+    if (!search) return;
+    event.preventDefault?.();
+    search.focus();
   });
   void controller.start();
   return controller;
@@ -752,6 +758,10 @@ export const USAGE_CSS = `
 .usage-lines .dim { flex: none; width: 104px; color: var(--text-dim); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .usage-lines .num { flex: none; width: 88px; font-family: var(--font-mono); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .section-head input[type="search"] { width: 200px; padding: 0 10px; }
+/* A folding heading keeps its focus ring, which the clipped h3 would cut, and
+   its chevron brightens on hover since the label is already full text colour. */
+.section-head .fold-head { overflow: visible; }
+.section-head .fold:hover .icon { color: var(--text); }
 /* Model, repository, harness and origin sit two by two when there is room. */
 .breakdowns { display: grid; grid-template-columns: minmax(0, 1fr); }
 @media (min-width: 1440px) {

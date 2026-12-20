@@ -132,8 +132,9 @@ function createUsageDashboardDom() {
     set: (html: string) => {
       writes += 1;
       dashboardHtml = html;
-      currentSearch = makeElement();
-      currentSearch.value = html.match(/<input data-search[^>]* value="([^"]*)"/)?.[1] ?? "";
+      const searchValue = html.match(/<input data-search[^>]* value="([^"]*)"/)?.[1];
+      currentSearch = searchValue === undefined ? null : makeElement();
+      if (currentSearch) currentSearch.value = searchValue ?? "";
       // One element per folding heading in the markup, so a test can press it.
       folds = [...html.matchAll(/data-fold="([^"]+)"/g)].map((match) => {
         const button = makeElement();
@@ -151,11 +152,12 @@ function createUsageDashboardDom() {
   currentSearch = makeElement();
   const root = makeElement();
   root.querySelector = (selector: string) => selector === "[data-dashboard]" ? dashboard : null;
+  const keydown: ((event: Record<string, unknown>) => void)[] = [];
   const document = {
     get activeElement() { return activeElement; },
     getElementById: (id: string) => id === "usage-root" ? root : null,
     createElement: () => makeElement(),
-    addEventListener() {},
+    addEventListener(type: string, listener: (event: Record<string, unknown>) => void) { if (type === "keydown") keydown.push(listener); },
   };
   return {
     document,
@@ -164,6 +166,11 @@ function createUsageDashboardDom() {
     get search() { return currentSearch; },
     focusSearch() { currentSearch?.focus(); },
     pressFold(key: string) { folds.find((button) => button.dataset.fold === key)?.dispatch("click"); },
+    pressKey(key: string) {
+      let prevented = false;
+      for (const listener of keydown) listener({ key, preventDefault() { prevented = true; } });
+      return prevented;
+    },
   };
 }
 
@@ -506,6 +513,7 @@ describe("usage page folding sections", () => {
     expect(dom.html).toContain('aria-expanded="false" data-fold="usage:chart"');
 
     dom.pressFold("usage:rows");
+    expect((dom.document.activeElement as { dataset: Record<string, string> }).dataset.fold).toBe("usage:rows");
     expect(dom.html).not.toContain("<table>");
     expect(dom.html).not.toContain("data-search");
     expect(JSON.parse(storage.get("codedeck.folded")!)).toEqual({ "usage:chart": 1, "usage:rows": 1 });
@@ -519,6 +527,19 @@ describe("usage page folding sections", () => {
     again.pressFold("usage:chart");
     expect(again.html).toContain('class="chart-wrap"');
     expect(JSON.parse(storage.get("codedeck.folded")!)).toEqual({ "usage:rows": 1 });
+  });
+
+  it("opens a folded All rows to focus its search on /", async () => {
+    const { folds } = memoryStore();
+    folds.setFolded("usage:rows", true);
+    const dom = createUsageDashboardDom();
+    startUsagePage({ by: "run" }, { fetch: async () => response(usageResult), poll: () => ({ stop() {} }), document: dom.document as never, folds });
+    await vi.waitFor(() => expect(dom.html).toContain('class="figures"'));
+    expect(dom.search).toBeNull();
+    expect(dom.pressKey("/")).toBe(true);
+    expect(dom.html).toContain("<table>");
+    expect(dom.document.activeElement).toBe(dom.search);
+    expect(folds.isFolded("usage:rows")).toBe(false);
   });
 
   it("keeps the folds of Now and Runs when it folds a Usage section", () => {
@@ -537,6 +558,46 @@ describe("usage page folding sections", () => {
     const model = dom.html.slice(dom.html.indexOf('data-fold="usage:model"'), dom.html.indexOf('data-fold="usage:repo"'));
     expect(model).not.toContain("usage-lines");
     expect(dom.html.slice(dom.html.indexOf('data-fold="usage:repo"'))).toContain("usage-lines");
+  });
+});
+
+describe("createFoldStore", () => {
+  const map = (storage: Map<string, string>) => JSON.parse(storage.get("codedeck.folded") ?? "null");
+  function store(storage: Map<string, string>) {
+    return { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => { storage.set(key, value); } };
+  }
+
+  it("folds for the visit when there is no storage, or storage throws", () => {
+    const refusing = { getItem: () => { throw new Error("denied"); }, setItem: () => { throw new Error("full"); } };
+    const blocked = Object.defineProperty({}, "localStorage", { get: () => { throw new Error("SecurityError"); } });
+    for (const environment of [{}, { localStorage: refusing }, blocked]) {
+      const folds = createFoldStore(environment);
+      folds.setFolded("a", true);
+      folds.setFolded("b", true);
+      expect([folds.isFolded("a"), folds.isFolded("b"), folds.isFolded("c")]).toEqual([true, true, false]);
+      folds.setFolded("a", false);
+      expect(folds.isFolded("a")).toBe(false);
+    }
+  });
+
+  it.each(["not json", "[1]", "null", "7"])("reads %s as no folds", (stored) => {
+    const storage = new Map([["codedeck.folded", stored]]);
+    expect(createFoldStore({ localStorage: store(storage) }).isFolded("0")).toBe(false);
+  });
+
+  it("keeps a fold made in another tab and an unfold done there", () => {
+    const storage = new Map([["codedeck.folded", JSON.stringify({ "now:running": 1 })]]);
+    const here = createFoldStore({ localStorage: store(storage) });
+    const there = createFoldStore({ localStorage: store(storage) });
+    there.setFolded("runs:older", true);
+    here.setFolded("usage:chart", true);
+    expect(map(storage)).toEqual({ "now:running": 1, "runs:older": 1, "usage:chart": 1 });
+    there.setFolded("now:running", false);
+    there.setFolded("runs:older", false);
+    there.setFolded("usage:chart", false);
+    expect(map(storage)).toEqual({});
+    here.setFolded("usage:model", true);
+    expect(map(storage)).toEqual({ "usage:model": 1 });
   });
 });
 
