@@ -233,3 +233,40 @@ describe("board show --revision", () => {
     expect(JSON.parse(logs[0]!).spec).toBe(fileBody);
   });
 });
+
+describe("author precedence on board writes", () => {
+  it.each([
+    ["move", "7", "review"],
+    ["spec", "7", "-"],
+    ["edit", "7", "--title", "New"],
+    ["archive", "7"],
+    ["note", "7", "Note"],
+  ])("uses flag, environment and human for %s", async (...argv) => {
+    request.mockResolvedValue({ card, revision: 1, changed: true, event: {} });
+    for (const [env, flag, author] of [
+      [" env-session ", " flag-session ", "flag-session"],
+      [" env-session ", " ", "env-session"],
+      [" env-session ", undefined, "env-session"],
+      [" ", undefined, "human"],
+      [undefined, undefined, "human"],
+    ] as const) {
+      if (env === undefined) delete process.env.CODEDECK_SESSION_ID;
+      else process.env.CODEDECK_SESSION_ID = env;
+      request.mockClear();
+      await runProgram([...argv, ...(flag === undefined ? [] : ["--session", flag])]);
+      expect(request).toHaveBeenCalledOnce();
+      expect(request).toHaveBeenCalledWith(
+        `board.${argv[0]}`, expect.objectContaining({ author }),
+      );
+      expect(process.exitCode).toBeUndefined();
+    }
+  });
+});
+
+it("rejects an unreadable add spec file before contacting the daemon", async () => {
+  await runProgram(["add", "Card", "--spec-file", path.join(dir, "missing.md"), "--json"]);
+  expect(ensureDaemonStarted).not.toHaveBeenCalled();
+  expect(request).not.toHaveBeenCalled();
+  expect(JSON.parse(errors[0]!).error.code).toBe("SPEC_UNREADABLE");
+  expect(process.exitCode).toBe(1);
+});
