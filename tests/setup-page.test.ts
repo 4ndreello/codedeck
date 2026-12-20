@@ -154,6 +154,12 @@ function makeController(overrides: Partial<SetupPageControllerOptions> = {}, han
   return { controller, posts, ...fake };
 }
 
+async function startedController(...args: Parameters<typeof makeController>) {
+  const fixture = makeController(...args);
+  await fixture.controller.start();
+  return fixture;
+}
+
 function dryRunEnvelope(overrides: Record<string, unknown> = {}) {
   return {
     proposta: { agents: { ...STATE.bindings, reviewer: { harness: "claude", model: "claude-sonnet-5", effort: "low" } }, orchestrator: STATE.orchestrator, defaultSandbox: "workspace-write", autocompact: { enabled: false } },
@@ -222,8 +228,7 @@ describe("setup page markup", () => {
 
 describe("setup page controller", () => {
   it("renders the saved bindings, policy, and runtime settings after start", async () => {
-    const { controller, el } = makeController();
-    await controller.start();
+    const { controller, el } = await startedController();
 
     expect(el("setup-config-path").textContent).toBe(STATE.config!.path);
     expect(el("catalog-status").textContent).toBe("Catalog updated 5 min ago");
@@ -276,8 +281,7 @@ describe("setup page controller", () => {
   });
 
   it("tracks role edits in the draft and sends only changed roles", async () => {
-    const { controller, el } = makeController();
-    await controller.start();
+    const { controller, el } = await startedController();
 
     controller.setEffort("reviewer", "low");
     expect(controller.changeNames()).toEqual(["Reviewer"]);
@@ -327,8 +331,7 @@ describe("setup page controller", () => {
   });
 
   it("maps presets, custom picks, and parallelism to the orchestrator selection", async () => {
-    const { controller, el } = makeController();
-    await controller.start();
+    const { controller, el } = await startedController();
 
     controller.choosePreset("explorer");
     expect(el("policy-table").className).toBe("cmp col-2");
@@ -355,8 +358,7 @@ describe("setup page controller", () => {
   });
 
   it("sends sandbox and autocompact only when they change", async () => {
-    const { controller, el } = makeController();
-    await controller.start();
+    const { controller, el } = await startedController();
 
     controller.setSandbox("workspace-write");
     controller.setAutocompact(false);
@@ -372,8 +374,7 @@ describe("setup page controller", () => {
   });
 
   it("filters the picker, offers a typed off-catalog entry, and picks with the keyboard", async () => {
-    const { controller, el } = makeController();
-    await controller.start();
+    const { controller, el } = await startedController();
 
     controller.openPicker("general");
     expect(el("setup-picker").className).toBe("picker open");
@@ -409,8 +410,7 @@ describe("setup page controller", () => {
         bindings: [{ role: "reviewer", harness: "claude", model: "claude-sonnet-5", status: "accepted", message: "" }],
       },
     });
-    const { controller, el, posts } = makeController({}, (path) => path === "/api/setup/dry-run" ? response(envelope) : undefined);
-    await controller.start();
+    const { controller, el, posts } = await startedController({}, (path) => path === "/api/setup/dry-run" ? response(envelope) : undefined);
     controller.setEffort("reviewer", "low");
 
     await controller.openReview();
@@ -621,8 +621,7 @@ describe("setup page controller", () => {
   });
 
   it("shows the exact reload and restart message after a protected action returns 403", async () => {
-    const { controller } = makeController({}, (_path, init) => init?.method === "POST" ? response({ error: "forbidden" }, 403) : undefined);
-    await controller.start();
+    const { controller } = await startedController({}, (_path, init) => init?.method === "POST" ? response({ error: "forbidden" }, 403) : undefined);
 
     await controller.apply(form());
 
@@ -662,8 +661,7 @@ describe("setup page effort meter per model", () => {
   const handler: Handler = (path) => (path === "/api/setup/catalog" ? response(catalog) : undefined);
 
   it("EFF-15: disables every level and says so for a model that takes no effort", async () => {
-    const { controller, el } = makeController({}, handler, state);
-    await controller.start();
+    const { controller, el } = await startedController({}, handler, state);
 
     expect(el("effort-auditor").className).toContain("none");
     expect(el("effort-note-auditor").textContent).toBe("This model takes no effort");
@@ -671,8 +669,7 @@ describe("setup page effort meter per model", () => {
   });
 
   it("EFF-15: switching from a model with an effort to one that takes none saves no effort", async () => {
-    const { controller } = makeController({}, handler, state);
-    await controller.start();
+    const { controller } = await startedController({}, handler, state);
 
     controller.selectBinding("general", "antigravity", "gemini-pro-orchestrator");
 
@@ -685,8 +682,7 @@ describe("setup page effort meter per model", () => {
   });
 
   it("keeps the meter live, within the model's levels, for a model that lists them on the same harness", async () => {
-    const { controller, el } = makeController({}, handler, state);
-    await controller.start();
+    const { controller, el } = await startedController({}, handler, state);
 
     expect(el("effort-general").className).not.toContain("none");
     expect(el("effort-general-high").disabled).toBe(false);
@@ -817,16 +813,14 @@ describe("setup page fallback tier editor", () => {
       raw: null,
       message: null,
     });
-    const { controller, el } = makeController({}, () => undefined, state);
-    await controller.start();
+    const { controller, el } = await startedController({}, () => undefined, state);
 
     expect(el("fallbacks-reviewer").innerHTML).toContain("GPT Known");
     expect((el("fallbacks-reviewer").innerHTML.match(/class="fb-row/g) ?? [])).toHaveLength(1);
   });
 
   it("adds, reorders, and removes fallbacks and sends them in the displayed order", async () => {
-    const { controller, el } = makeController();
-    await controller.start();
+    const { controller, el } = await startedController();
 
     expect(el("fallbacks-reviewer").innerHTML).toContain('id="add-fallback-reviewer"');
     expect(el("fallbacks-general").innerHTML).toBe("");
@@ -877,8 +871,7 @@ describe("setup page fallback tier editor", () => {
   });
 
   it("hides the add-fallback control once a role has 3 tiers and enforces the cap", async () => {
-    const { controller, el } = makeController();
-    await controller.start();
+    const { controller, el } = await startedController();
 
     controller.addFallback("reviewer");
     controller.selectFallbackBinding("reviewer", 0, "codex", "gpt-known");
@@ -897,8 +890,7 @@ describe("setup page fallback tier editor", () => {
   });
 
   it("marks duplicate tier rows and blocks review and apply until resolved", async () => {
-    const { controller, el, posts } = makeController();
-    await controller.start();
+    const { controller, el, posts } = await startedController();
 
     controller.addFallback("reviewer");
     controller.selectFallbackBinding("reviewer", 0, "claude", "claude-sonnet-5");
@@ -939,8 +931,7 @@ describe("setup page fallback tier editor", () => {
         },
       },
     };
-    const { controller, el } = makeController({}, () => undefined, stateWithFallbacks);
-    await controller.start();
+    const { controller, el } = await startedController({}, () => undefined, stateWithFallbacks);
 
     expect(el("fallbacks-reviewer").innerHTML).toContain("GPT Known");
     controller.removeFallback("reviewer", 0);
@@ -987,8 +978,7 @@ describe("setup page fallback tier editor", () => {
       },
     };
     const handler: Handler = (path) => (path === "/api/setup/catalog" ? response(catalog) : undefined);
-    const { controller } = makeController({}, handler, state);
-    await controller.start();
+    const { controller } = await startedController({}, handler, state);
 
     // opencode qwen lists levels, so the fallback row carries the effort like
     // any other harness. The old `harness === "opencode"` special case blanked it.

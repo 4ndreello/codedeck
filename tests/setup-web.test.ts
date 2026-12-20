@@ -113,6 +113,17 @@ function json(response: ResponseValue): Record<string, unknown> {
   return JSON.parse(response.body) as Record<string, unknown>;
 }
 
+async function expectRejectedProposal(handle: WebServerHandle, payload: unknown, ...fragments: string[]) {
+  const dryRun = await post(handle, "/api/setup/dry-run", payload);
+  const apply = await post(handle, "/api/setup/apply", payload);
+  for (const response of [dryRun, apply]) {
+    expect(response.status).toBe(422);
+    expect(resultOf(response)).toMatchObject({ status: "error", saved: false });
+    const message = String(resultOf(response).message);
+    for (const fragment of fragments) expect(message).toContain(fragment);
+  }
+}
+
 function resultOf(response: ResponseValue): Record<string, unknown> {
   return json(response).resultado as Record<string, unknown>;
 }
@@ -524,17 +535,21 @@ describe("setup role fallbacks", () => {
     ]);
   }
 
+  function fallbackServer(
+    config: CodedeckConfig,
+    saveConfig: Parameters<typeof createSetupRoutes>[0]["saveConfig"],
+    getBatchModels: Parameters<typeof createSetupRoutes>[0]["getBatchModels"] = async () => multiHarnessCatalog(),
+  ) {
+    return makeServer({ readConfig: () => readConfig(config), saveConfig, getBatchModels });
+  }
+
   it("saves agents.<role>.fallbacks in the submitted order and validates changed fallback entries", async () => {
     const config: CodedeckConfig = {
       agents: { general: { harness: "claude", model: "sonnet" } },
     };
     const saveConfig = vi.fn(() => true);
     const getBatchModels = vi.fn(async (_options: BatchModelsOptions) => multiHarnessCatalog());
-    const handle = await makeServer({
-      readConfig: () => readConfig(config),
-      saveConfig,
-      getBatchModels,
-    });
+    const handle = await fallbackServer(config, saveConfig, getBatchModels);
 
     const fallbacks = [
       { harness: "opencode", model: "deepseek-r1" },
@@ -562,11 +577,7 @@ describe("setup role fallbacks", () => {
     };
     const saveConfig = vi.fn(() => true);
     const getBatchModels = vi.fn(async () => multiHarnessCatalog());
-    const handle = await makeServer({
-      readConfig: () => readConfig(config),
-      saveConfig,
-      getBatchModels,
-    });
+    const handle = await fallbackServer(config, saveConfig, getBatchModels);
 
     const payload = {
       agents: {
@@ -577,17 +588,7 @@ describe("setup role fallbacks", () => {
         },
       },
     };
-    const dryRun = await post(handle, "/api/setup/dry-run", payload);
-    const apply = await post(handle, "/api/setup/apply", payload);
-
-    for (const response of [dryRun, apply]) {
-      expect(response.status).toBe(422);
-      expect(resultOf(response)).toMatchObject({ status: "error", saved: false });
-      const message = String(resultOf(response).message);
-      expect(message).toContain("general");
-      expect(message).toContain("fallback #1");
-      expect(message).toContain("claude:sonnet");
-    }
+    await expectRejectedProposal(handle, payload, "general", "fallback #1", "claude:sonnet");
     expect(saveConfig).not.toHaveBeenCalled();
     expect(getBatchModels).not.toHaveBeenCalled();
   });
@@ -597,11 +598,7 @@ describe("setup role fallbacks", () => {
       agents: { reviewer: { harness: "claude", model: "sonnet" } },
     };
     const saveConfig = vi.fn(() => true);
-    const handle = await makeServer({
-      readConfig: () => readConfig(config),
-      saveConfig,
-      getBatchModels: async () => multiHarnessCatalog(),
-    });
+    const handle = await fallbackServer(config, saveConfig);
 
     const payload = {
       agents: {
@@ -615,17 +612,7 @@ describe("setup role fallbacks", () => {
         },
       },
     };
-    const dryRun = await post(handle, "/api/setup/dry-run", payload);
-    const apply = await post(handle, "/api/setup/apply", payload);
-
-    for (const response of [dryRun, apply]) {
-      expect(response.status).toBe(422);
-      expect(resultOf(response)).toMatchObject({ status: "error", saved: false });
-      const message = String(resultOf(response).message);
-      expect(message).toContain("reviewer");
-      expect(message).toContain("fallback #2");
-      expect(message).toContain("codex:gpt-known");
-    }
+    await expectRejectedProposal(handle, payload, "reviewer", "fallback #2", "codex:gpt-known");
     expect(saveConfig).not.toHaveBeenCalled();
   });
 
@@ -634,11 +621,7 @@ describe("setup role fallbacks", () => {
       agents: { auditor: { harness: "claude", model: "sonnet" } },
     };
     const saveConfig = vi.fn(() => true);
-    const handle = await makeServer({
-      readConfig: () => readConfig(config),
-      saveConfig,
-      getBatchModels: async () => multiHarnessCatalog(),
-    });
+    const handle = await fallbackServer(config, saveConfig);
 
     const payload = {
       agents: {
@@ -653,16 +636,7 @@ describe("setup role fallbacks", () => {
         },
       },
     };
-    const dryRun = await post(handle, "/api/setup/dry-run", payload);
-    const apply = await post(handle, "/api/setup/apply", payload);
-
-    for (const response of [dryRun, apply]) {
-      expect(response.status).toBe(422);
-      expect(resultOf(response)).toMatchObject({ status: "error", saved: false });
-      const message = String(resultOf(response).message);
-      expect(message).toContain("auditor");
-      expect(message).toContain("3");
-    }
+    await expectRejectedProposal(handle, payload, "auditor", "3");
     expect(saveConfig).not.toHaveBeenCalled();
   });
 
@@ -677,28 +651,14 @@ describe("setup role fallbacks", () => {
       },
     };
     const saveConfig = vi.fn(() => true);
-    const handle = await makeServer({
-      readConfig: () => readConfig(config),
-      saveConfig,
-      getBatchModels: async () => multiHarnessCatalog(),
-    });
+    const handle = await fallbackServer(config, saveConfig);
 
     // The page omits `fallbacks` when they were not edited; the plan keeps the
     // saved list, so the changed primary now repeats the saved fallback.
     const payload = {
       agents: { general: { harness: "codex", model: "gpt-known" } },
     };
-    const dryRun = await post(handle, "/api/setup/dry-run", payload);
-    const apply = await post(handle, "/api/setup/apply", payload);
-
-    for (const response of [dryRun, apply]) {
-      expect(response.status).toBe(422);
-      expect(resultOf(response)).toMatchObject({ status: "error", saved: false });
-      const message = String(resultOf(response).message);
-      expect(message).toContain("general");
-      expect(message).toContain("fallback #1");
-      expect(message).toContain("codex:gpt-known");
-    }
+    await expectRejectedProposal(handle, payload, "general", "fallback #1", "codex:gpt-known");
     expect(saveConfig).not.toHaveBeenCalled();
   });
 
@@ -734,16 +694,7 @@ describe("setup role fallbacks", () => {
     const payload = {
       agents: { auditor: { harness: "claude", model: "sonnet" } },
     };
-    const dryRun = await post(handle, "/api/setup/dry-run", payload);
-    const apply = await post(handle, "/api/setup/apply", payload);
-
-    for (const response of [dryRun, apply]) {
-      expect(response.status).toBe(422);
-      expect(resultOf(response)).toMatchObject({ status: "error", saved: false });
-      const message = String(resultOf(response).message);
-      expect(message).toContain("auditor");
-      expect(message).toContain("3");
-    }
+    await expectRejectedProposal(handle, payload, "auditor", "3");
     expect(saveConfig).not.toHaveBeenCalled();
   });
 
@@ -809,11 +760,7 @@ describe("setup role fallbacks", () => {
     };
     const saveConfig = vi.fn(() => true);
     const getBatchModels = vi.fn(async () => multiHarnessCatalog());
-    const handle = await makeServer({
-      readConfig: () => readConfig(config),
-      saveConfig,
-      getBatchModels,
-    });
+    const handle = await fallbackServer(config, saveConfig, getBatchModels);
 
     const reorder = await post(handle, "/api/setup/apply", {
       agents: {
