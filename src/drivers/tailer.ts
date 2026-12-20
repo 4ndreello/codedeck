@@ -1,23 +1,36 @@
 import fs from "node:fs";
-import { StringDecoder } from "node:string_decoder";
 
-const MAX_READ_BYTES = 64 * 1024;
+// Bytes read per readSync call, and per pump before yielding to the event
+// loop. A pump with more unread bytes continues on setImmediate instead of
+// waiting for the next watch event or poll tick, so a backlog drains at disk
+// speed without one pump monopolizing the loop.
+const READ_CHUNK_BYTES = 1024 * 1024;
+const PUMP_BUDGET_BYTES = 8 * 1024 * 1024;
+// After a drain has read everything present when it started, follow a file
+// that still grows (a surviving process-group member) for at most this long.
+const DRAIN_FOLLOW_MS = 1000;
+const NEWLINE = 0x0a;
 
 // Incremental line reader over a FILE — the replacement for stdio pipes.
 // The harness writes its output to disk, so a daemon restart never breaks
 // the stream: the new daemon reopens the file at the persisted offset and
 // keeps parsing where the old one stopped. A pipe, by contrast, dies with
 // the daemon and EPIPEs the child (the crash class this removes).
+//
+// Lines are split on raw 0x0A bytes (never part of a multibyte UTF-8
+// sequence) and each complete line is decoded on its own, so offsets are
+// byte positions in the file and invalid UTF-8 cannot make them drift.
 export class FileTailer {
   // Bytes actually read (including a partial trailing line held back).
   private readOffset = 0;
   // Bytes up to the end of the last COMPLETE line — the persistable cursor.
   private lineOffset = 0;
-  private leftover = "";
-  private decoder = new StringDecoder("utf8");
-  private decoderEnded = false;
+  // Bytes of the unterminated trailing line, kept raw until its newline.
+  private partial: Buffer[] = [];
+  private partialLength = 0;
   private watcher: fs.FSWatcher | null = null;
   private pollTimer: NodeJS.Timeout | null = null;
+  private continuation: NodeJS.Immediate | null = null;
   private stopped = false;
 
   constructor(
@@ -46,8 +59,10 @@ export class FileTailer {
       this.watcher?.close();
     } catch {}
     if (this.pollTimer) clearInterval(this.pollTimer);
+    if (this.continuation) clearImmediate(this.continuation);
     this.watcher = null;
     this.pollTimer = null;
+    this.continuation = null;
   }
 
   // Byte position after the last fully consumed line. A partial trailing
@@ -58,8 +73,7 @@ export class FileTailer {
   }
 
   // Drain the entire file to EOF, including a partial trailing line. The
-  // regular pump is bounded to avoid allocating the whole unread history;
-  // flush loops over bounded chunks because the process is known to be dead.
+  // writer is known to be dead, so everything on disk is read, however large.
   flush(): void {
     if (this.stopped) return;
     this.drainToEof();
@@ -73,88 +87,112 @@ export class FileTailer {
   drainForShutdown(): void {
     if (this.stopped) return;
     this.drainToEof();
-    this.leftover = "";
-    try {
-      this.decoder.end();
-    } catch {}
-    this.decoderEnded = true;
+    this.partial = [];
+    this.partialLength = 0;
   }
 
   private drainToEof(): void {
-    const deadline = Date.now() + 1000;
-    while (Date.now() < deadline) {
+    // Everything present now is read with no cutoff: the bytes a dead writer
+    // left are finite, and the terminal frame is usually the last line.
+    this.readAvailable(Number.POSITIVE_INFINITY);
+    // A process-group survivor may still append; follow it briefly.
+    const deadline = Date.now() + DRAIN_FOLLOW_MS;
+    while (!this.stopped && Date.now() < deadline) {
       const before = this.readOffset;
-      this.pump();
+      this.readAvailable(Number.POSITIVE_INFINITY);
       if (this.readOffset === before) break;
-      let size: number;
-      try {
-        size = fs.statSync(this.filePath).size;
-      } catch {
-        break;
-      }
-      if (size <= this.readOffset) break;
     }
   }
 
   private pump(): void {
     if (this.stopped) return;
+    const more = this.readAvailable(PUMP_BUDGET_BYTES);
+    if (more && !this.stopped && !this.continuation) {
+      this.continuation = setImmediate(() => {
+        this.continuation = null;
+        this.pump();
+      });
+    }
+  }
+
+  // Reads up to `budget` bytes of what the file holds now and delivers every
+  // complete line in them. Returns true when unread bytes remain.
+  private readAvailable(budget: number): boolean {
     let size: number;
     try {
       size = fs.statSync(this.filePath).size;
     } catch {
-      return; // not created yet
+      return false; // not created yet
     }
     if (size < this.readOffset) {
-      // Truncated (log rewritten): both cursors and the UTF-8 decoder restart.
+      // Truncated (log rewritten): both cursors and the partial line restart.
       this.readOffset = 0;
       this.lineOffset = 0;
-      this.leftover = "";
-      this.decoder = new StringDecoder("utf8");
-      this.decoderEnded = false;
+      this.partial = [];
+      this.partialLength = 0;
     }
-    if (size === this.readOffset) return;
+    if (size === this.readOffset) return false;
 
-    let chunk: string;
+    let fd: number;
     try {
-      const fd = fs.openSync(this.filePath, "r");
-      try {
-        const len = Math.min(size - this.readOffset, MAX_READ_BYTES);
-        const buf = Buffer.allocUnsafe(len);
-        const bytesRead = fs.readSync(fd, buf, 0, len, this.readOffset);
-        if (bytesRead === 0) return;
-        this.readOffset += bytesRead;
-        chunk = this.decoder.write(buf.subarray(0, bytesRead));
-      } finally {
-        fs.closeSync(fd);
-      }
+      fd = fs.openSync(this.filePath, "r");
     } catch {
-      return;
+      return false;
     }
-    this.processText(chunk);
+    try {
+      const end = Math.min(size, this.readOffset + budget);
+      while (this.readOffset < end && !this.stopped) {
+        const len = Math.min(end - this.readOffset, READ_CHUNK_BYTES);
+        const buf = Buffer.allocUnsafe(len);
+        let bytesRead: number;
+        try {
+          bytesRead = fs.readSync(fd, buf, 0, len, this.readOffset);
+        } catch {
+          return false;
+        }
+        if (bytesRead === 0) return false; // shrank under us; next pump resets
+        const base = this.readOffset;
+        this.readOffset += bytesRead;
+        this.consume(buf.subarray(0, bytesRead), base);
+      }
+    } finally {
+      try {
+        fs.closeSync(fd);
+      } catch {}
+    }
+    return this.readOffset < size;
   }
 
-  private processText(chunk: string): void {
-    const data = this.leftover + chunk;
-    const lines = data.split("\n");
-    this.leftover = lines.pop() ?? "";
-    for (const line of lines) {
-      this.lineOffset += Buffer.byteLength(line, "utf8") + 1;
+  // `chunk` holds the file bytes starting at absolute position `base`.
+  private consume(chunk: Buffer, base: number): void {
+    let start = 0;
+    let newline = chunk.indexOf(NEWLINE, start);
+    while (newline !== -1) {
+      const tail = chunk.subarray(start, newline);
+      const bytes =
+        this.partialLength > 0 ? Buffer.concat([...this.partial, tail], this.partialLength + tail.length) : tail;
+      this.partial = [];
+      this.partialLength = 0;
+      this.lineOffset = base + newline + 1;
       // Empty lines still advance the safe cursor; parsers may ignore them.
-      this.opts.onLine(line, this.lineOffset);
+      this.opts.onLine(bytes.toString("utf8"), this.lineOffset);
+      start = newline + 1;
+      newline = chunk.indexOf(NEWLINE, start);
+    }
+    if (start < chunk.length) {
+      const rest = chunk.subarray(start);
+      // Copy a short remainder so it does not pin the whole read buffer.
+      this.partial.push(start === 0 ? rest : Buffer.from(rest));
+      this.partialLength += rest.length;
     }
   }
 
   private finishPartial(): void {
-    if (!this.decoderEnded) {
-      const finalChunk = this.decoder.end();
-      this.decoderEnded = true;
-      if (finalChunk) this.processText(finalChunk);
-    }
-    if (this.leftover) {
-      const line = this.leftover;
-      this.lineOffset += Buffer.byteLength(line, "utf8");
-      this.leftover = "";
-      this.opts.onLine(line, this.lineOffset);
-    }
+    if (this.partialLength === 0) return;
+    const bytes = Buffer.concat(this.partial, this.partialLength);
+    this.partial = [];
+    this.partialLength = 0;
+    this.lineOffset += bytes.length;
+    this.opts.onLine(bytes.toString("utf8"), this.lineOffset);
   }
 }
