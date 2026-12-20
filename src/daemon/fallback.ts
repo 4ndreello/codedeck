@@ -1,7 +1,7 @@
 import type { RoleTier } from "../config/config.js";
 import type { ReasoningEffort } from "../core/driver.js";
 import type { FailureInfo } from "../core/errors.js";
-import type { AgentEvent, SessionFallbackEvent, TurnStartedEvent } from "../core/events.js";
+import type { AgentEvent, SessionFallbackEvent, SessionFailedEvent, TurnStartedEvent } from "../core/events.js";
 import type { AgentId, Session } from "../core/session.js";
 
 export const FALLBACK_NOTICE =
@@ -192,7 +192,10 @@ export function findPendingBootFallback(
   const ordered = sortBySequence(events);
   const progress = deriveTierProgress(ordered, tiers[0]);
 
-  if (session.status === "failed" && session.failure?.code === "USAGE_LIMIT") {
+  // A USAGE_LIMIT failure owed a tier: the daemon died between persisting it
+  // and executeFallback, so the row may still be failed (nothing flipped it
+  // back) or already active with no failure mirrored on it.
+  const owedTierPlan = (): PendingBootFallback | null => {
     const nextIndex = progress.currentTierIndex + 1;
     if (nextIndex >= tiers.length) return null;
 
@@ -203,8 +206,12 @@ export function findPendingBootFallback(
         break;
       }
     }
-    const startedAfterFailure =
-      lastFailedIdx >= 0 && ordered.slice(lastFailedIdx + 1).some((event) => event.type === "turn.started");
+    if (lastFailedIdx < 0) return null;
+    const failure = (ordered[lastFailedIdx] as SessionFailedEvent).failure;
+    if (failure?.code !== "USAGE_LIMIT") return null;
+    const startedAfterFailure = ordered
+      .slice(lastFailedIdx + 1)
+      .some((event) => event.type === "turn.started");
     if (startedAfterFailure) return null;
 
     return {
@@ -217,6 +224,10 @@ export function findPendingBootFallback(
       to: tiers[nextIndex],
       logGeneration: progress.usageLimitFallbacks + 1,
     };
+  };
+
+  if (session.status === "failed" && session.failure?.code === "USAGE_LIMIT") {
+    return owedTierPlan();
   }
 
   if (session.status === "starting" || session.status === "working") {
@@ -238,6 +249,10 @@ export function findPendingBootFallback(
         },
         logGeneration: progress.usageLimitFallbacks,
       };
+    }
+    // Active row whose last meaningful event is the owed USAGE_LIMIT failure.
+    if (last?.type === "session.failed" && last.failure?.code === "USAGE_LIMIT") {
+      return owedTierPlan();
     }
   }
 

@@ -338,6 +338,68 @@ describe("findPendingBootFallback", () => {
     });
   });
 
+  it("returns emit_and_start when a starting/working session already recorded the USAGE_LIMIT failure", () => {
+    // Daemon died between the COMMIT of session.failed and executeFallback.
+    // The row is still active with no failure recorded on it, so only the
+    // last meaningful event says a tier is owed (TIER-13).
+    const events: AgentEvent[] = [
+      createEvent({ type: "turn.started", sessionId: "sess-1", sequence: 1, prompt: "go" }),
+      createEvent({ type: "session.failed", sessionId: "sess-1", sequence: 2, error: "limit", failure: USAGE_LIMIT }),
+    ];
+    const plan = findPendingBootFallback(makeSession({ status: "working", failure: undefined }), events, TIERS);
+    expect(plan).toEqual({
+      mode: "emit_and_start",
+      index: 1,
+      from: { harness: "claude", model: "opus" },
+      to: TIERS[1],
+      logGeneration: 1,
+    });
+  });
+
+  it("returns emit_and_start for a starting row whose last meaningful event is the USAGE_LIMIT failure", () => {
+    const events: AgentEvent[] = [
+      createEvent({ type: "turn.started", sessionId: "sess-1", sequence: 1, prompt: "go" }),
+      createEvent({ type: "session.failed", sessionId: "sess-1", sequence: 2, error: "limit", failure: USAGE_LIMIT }),
+      createEvent({ type: "usage.updated", sessionId: "sess-1", sequence: 3, usage: { inputTokens: 10 } }),
+    ];
+    const plan = findPendingBootFallback(makeSession({ status: "starting" }), events, TIERS);
+    expect(plan).toEqual({
+      mode: "emit_and_start",
+      index: 1,
+      from: { harness: "claude", model: "opus" },
+      to: TIERS[1],
+      logGeneration: 1,
+    });
+  });
+
+  it("returns null for an active row whose failure was followed by a new turn or has no next tier", () => {
+    const failedThenTurn: AgentEvent[] = [
+      createEvent({ type: "session.failed", sessionId: "sess-1", sequence: 1, error: "limit", failure: USAGE_LIMIT }),
+      createEvent({ type: "turn.started", sessionId: "sess-1", sequence: 2, prompt: "retried" }),
+    ];
+    expect(findPendingBootFallback(makeSession({ status: "working" }), failedThenTurn, TIERS)).toBeNull();
+
+    const lastTier: AgentEvent[] = [
+      makeFallback(1, { harness: "claude", model: "opus" }, { harness: "opencode", model: "deepseek-r1" }, "USAGE_LIMIT", 1),
+      makeFallback(2, { harness: "opencode", model: "deepseek-r1" }, { harness: "codex", model: "gpt-5" }, "USAGE_LIMIT", 2),
+      createEvent({ type: "session.failed", sessionId: "sess-1", sequence: 3, error: "limit", failure: USAGE_LIMIT }),
+    ];
+    expect(
+      findPendingBootFallback(makeSession({ status: "working", agent: "codex", model: "gpt-5" }), lastTier, TIERS),
+    ).toBeNull();
+
+    const taskError: AgentEvent[] = [
+      createEvent({
+        type: "session.failed",
+        sessionId: "sess-1",
+        sequence: 1,
+        error: "tests failed",
+        failure: { code: "TASK_ERROR", blame: "task", retryable: false },
+      }),
+    ];
+    expect(findPendingBootFallback(makeSession({ status: "working" }), taskError, TIERS)).toBeNull();
+  });
+
   it("returns null for open sessions, COOLDOWN fallback as last event, or exhausted tiers", () => {
     const cooldownEvents: AgentEvent[] = [
       makeFallback(1, { harness: "claude", model: "opus" }, { harness: "opencode", model: "deepseek-r1" }, "COOLDOWN", 1),

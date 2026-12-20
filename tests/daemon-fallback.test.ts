@@ -1013,6 +1013,64 @@ describe("Daemon harness tier fallback (TIER-07..TIER-13)", { timeout: 15000 }, 
     expect(tier2.starts.map((s) => s.sessionId).sort()).toEqual(["sess-boot-emit", "sess-boot-start"]);
   });
 
+  // TIER-13: the daemon died between the COMMIT of the intermediate
+  // USAGE_LIMIT failure and session.fallback. The row is working with no
+  // failure and a dead PID; recover() must start the next tier instead of
+  // attaching and synthesizing a HARNESS_CRASH.
+  it("boot recovery starts the next tier when the failure was committed but the fallback was not", async () => {
+    writeConfig({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus-4",
+          effort: "high",
+          fallbacks: [{ harness: "opencode", model: "deepseek-r1" }],
+        },
+      },
+    });
+    daemon = new Daemon();
+
+    const tier2 = makeFakeDriver("opencode", {
+      eventsForStart: (start) => [completedEvent(start.sessionId)],
+    });
+    const tier1 = makeFakeDriver("claude", {
+      eventsForStart: (start) => [usageLimitEvent(start.sessionId)],
+    });
+    seam(daemon).registry.register(tier1.driver);
+    seam(daemon).registry.register(tier2.driver);
+
+    const sessionId = "sess-boot-owed";
+    seed(daemon, sessionId, "working", {
+      agent: "claude",
+      model: "claude-opus-4",
+      effort: "high",
+      role: "general",
+      cwd: workDir,
+      pid: 999999999,
+    });
+    seam(daemon).events.append(sessionId, {
+      type: "turn.started",
+      sessionId,
+      timestamp: new Date().toISOString(),
+      prompt: "composed",
+      raw: { rawPrompt: "task owed" },
+    } as AgentEvent);
+    seam(daemon).events.append(sessionId, usageLimitEvent(sessionId));
+
+    await seam(daemon).recover();
+
+    await vi.waitFor(() => expect(seam(daemon!).sessions.get(sessionId)?.status).toBe("completed"), { timeout: 5000 });
+
+    expect(tier2.starts).toHaveLength(1);
+    expect(tier1.starts).toHaveLength(0);
+    const finalSession = seam(daemon).sessions.get(sessionId)!;
+    expect(finalSession.failure).toBeUndefined();
+    expect(finalSession.agent).toBe("opencode");
+    const fallbacks = seam(daemon).events.listByType(sessionId, "session.fallback") as SessionFallbackEvent[];
+    expect(fallbacks).toHaveLength(1);
+    expect(fallbacks[0]).toMatchObject({ from: { harness: "claude" }, to: { harness: "opencode" }, reason: "USAGE_LIMIT" });
+  });
+
   it("send after a fallback runs on the harness the session ended on", async () => {
     writeConfig({
       agents: {
