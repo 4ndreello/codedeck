@@ -115,6 +115,17 @@ describe("codedeck run --role", () => {
     expect(params.prompt).toContain("You are the CodeDeck reviewer.");
     expect(params.prompt).toMatch(/\n\n---\n\ndo the thing$/);
     expect(params.prompt).not.toMatch(/^---/);
+    expect(params.rawPrompt).toBe("do the thing");
+  });
+
+  it("sends rawPrompt alongside the composed prompt when no role is specified", async () => {
+    await expect(runProgram(["do the thing", "--agent", "codex", "--effort", "high", "--bg"]))
+      .rejects.toThrow(Exited);
+
+    const [, params] = request.mock.calls[0];
+    expect(params.rawPrompt).toBe("do the thing");
+    expect(params.prompt).toMatch(/\n\n---\n\ndo the thing$/);
+    expect(params.prompt).not.toBe(params.rawPrompt);
   });
 
   it("sends only the headless run section before the task without the flag", async () => {

@@ -198,6 +198,7 @@ Resume with: ${getCliName()} send <id> "continue"
       // configured binding and defaults.
       const params: any = {
         prompt: rolePrompt,
+        rawPrompt: prompt,
         runId: runIdFromEnvironment(),
         parentId: parentIdFromEnvironment(),
         role: parseRole(opts.role),

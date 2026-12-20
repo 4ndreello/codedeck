@@ -646,9 +646,9 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] `session.create` recebe tanto `prompt: rolePrompt` quanto `rawPrompt: prompt`
-- [ ] Caso adicionado em `tests/run-role.test.ts`
-- [ ] Gate passa: `npx vitest run tests/run-role.test.ts && npx tsc --noEmit -p .`
+- [x] `session.create` recebe tanto `prompt: rolePrompt` quanto `rawPrompt: prompt`
+- [x] Caso adicionado em `tests/run-role.test.ts`
+- [x] Gate passa: `npx vitest run tests/run-role.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: unit
 **Gate**: full
