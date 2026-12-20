@@ -637,11 +637,11 @@ T23 → T24 → T25 → T26
 
 **Done when**:
 
-- [ ] `/api/board` returns `projects`, the selected `project` (the parameter, else the most recently changed) and its non-archived cards
-- [ ] `/api/board/card` returns the card, spec, revisions and log, the given revision's text with `revision=`, and 404 for an unknown id or revision
-- [ ] A failing daemon call answers 500
-- [ ] Tests live in `tests/board-routes.test.ts` and assert the outcomes the spec states for the requirements above
-- [ ] Gate check passes: `npx vitest run tests/board-routes.test.ts`
+- [x] `/api/board` returns `projects`, the selected `project` (the parameter, else the most recently changed) and its non-archived cards
+- [x] `/api/board/card` returns the card, spec, revisions and log, the given revision's text with `revision=`, and 404 for an unknown id or revision
+- [x] A failing daemon call answers 500
+- [x] Tests live in `tests/board-routes.test.ts` and assert the outcomes the spec states for the requirements above
+- [x] Gate check passes: `npx vitest run tests/board-routes.test.ts`
 
 **Tests**: unit
 **Gate**: quick
