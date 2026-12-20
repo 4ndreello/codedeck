@@ -431,10 +431,10 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] `SessionFallbackEvent` exportado e incluído em `AgentEvent`
-- [ ] `isTerminalEvent` retorna `false` para `session.fallback`
-- [ ] Caso adicionado em `tests/events.test.ts`
-- [ ] Gate passa: `npx vitest run tests/events.test.ts && npx tsc --noEmit -p .`
+- [x] `SessionFallbackEvent` exportado e incluído em `AgentEvent`
+- [x] `isTerminalEvent` retorna `false` para `session.fallback`
+- [x] Caso adicionado em `tests/events.test.ts`
+- [x] Gate passa: `npx vitest run tests/events.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: unit
 **Gate**: full

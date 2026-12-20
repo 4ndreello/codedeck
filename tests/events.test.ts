@@ -1,6 +1,12 @@
 import { describe, it, expect } from "vitest";
 import { parseClaudeLine } from "../src/drivers/claude/parser.js";
 import { parseCodexLine } from "../src/drivers/codex/parser.js";
+import {
+  createEvent,
+  isTerminalEvent,
+  type AgentEvent,
+  type SessionFallbackEvent,
+} from "../src/core/events.js";
 
 describe("Claude parser", () => {
   it("parses system init to session.started", () => {
@@ -80,5 +86,37 @@ describe("Codex parser", () => {
     expect(started.some(e => e.type === "file.changed")).toBe(false);
     const empty = parseCodexLine(JSON.stringify({ type: "item.completed", item: { id: "i3", type: "file_change", changes: [] } }), "s1");
     expect(empty.some(e => e.type === "file.changed")).toBe(false);
+  });
+});
+
+describe("session.fallback event", () => {
+  it("supports SessionFallbackEvent as a non-terminal AgentEvent", () => {
+    const usageLimitFallback = createEvent<SessionFallbackEvent>({
+      type: "session.fallback",
+      sessionId: "s1",
+      from: { harness: "codex", model: "gpt-5" },
+      to: { harness: "opencode", model: "deepseek-r1" },
+      reason: "USAGE_LIMIT",
+      tier: 1,
+    });
+    const cooldownFallback = createEvent<SessionFallbackEvent>({
+      type: "session.fallback",
+      sessionId: "s1",
+      from: { harness: "codex", model: "gpt-5" },
+      to: { harness: "claude", model: "sonnet" },
+      reason: "COOLDOWN",
+      tier: 2,
+    });
+    const events: AgentEvent[] = [usageLimitFallback, cooldownFallback];
+
+    expect(events[0].type).toBe("session.fallback");
+    expect(usageLimitFallback.from).toEqual({ harness: "codex", model: "gpt-5" });
+    expect(usageLimitFallback.to).toEqual({ harness: "opencode", model: "deepseek-r1" });
+    expect(usageLimitFallback.reason).toBe("USAGE_LIMIT");
+    expect(usageLimitFallback.tier).toBe(1);
+    expect(cooldownFallback.reason).toBe("COOLDOWN");
+    expect(cooldownFallback.tier).toBe(2);
+    expect(isTerminalEvent(usageLimitFallback)).toBe(false);
+    expect(isTerminalEvent(cooldownFallback)).toBe(false);
   });
 });
