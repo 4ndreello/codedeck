@@ -114,6 +114,28 @@ export async function execCommand(
   return { stdout: String(stdout), stderr: String(stderr) };
 }
 
+const LOGIN_PATH_TTL_MS = 60_000;
+const LOGIN_PATH_MARKER = "__codedeck_path__";
+let loginPathCache: { at: number; value: Promise<string | undefined> } | undefined;
+
+// The login shell's PATH, asked once and shared: a login shell runs the whole
+// profile (mise, nvm), and every harness that is not on PATH used to pay for
+// its own. The marker skips whatever the profile prints before it.
+function loginShellPath(): Promise<string | undefined> {
+  const now = Date.now();
+  if (loginPathCache && now - loginPathCache.at < LOGIN_PATH_TTL_MS) return loginPathCache.value;
+  const value = execFileAsync("bash", ["-lc", `printf '%s%s' ${LOGIN_PATH_MARKER} "$PATH"`], { timeout: 3000 }).then(
+    ({ stdout }) => {
+      const text = String(stdout);
+      const at = text.lastIndexOf(LOGIN_PATH_MARKER);
+      return at < 0 ? undefined : text.slice(at + LOGIN_PATH_MARKER.length).trim() || undefined;
+    },
+    () => undefined,
+  );
+  loginPathCache = { at: now, value };
+  return value;
+}
+
 export async function detectBinary(
   cmd: string,
   versionArgs: string[] = ["--version"],
@@ -124,10 +146,8 @@ export async function detectBinary(
   if (!resolved && process.platform !== "win32") {
     // Login-shell fallback for installs only the user's shell profile puts on
     // PATH (the daemon may have started with a minimal environment).
-    try {
-      const { stdout } = await execFileAsync("bash", ["-lc", `command -v ${cmd}`], { timeout: 3000 });
-      resolved = stdout.trim().split("\n")[0] || undefined;
-    } catch {}
+    const loginPath = await loginShellPath();
+    if (loginPath) resolved = resolveCommand(cmd, { env: { ...process.env, PATH: loginPath } });
     if (resolved) return { installed: true, path: resolved, version: undefined };
   }
   if (!resolved) return { installed: false, error: `${cmd} not found on PATH` };

@@ -280,7 +280,8 @@ export function validateBindings(
           '": catalog unavailable.',
       };
     }
-    if (catalog.status === "offline" && !catalogContains(found, binding.model)) {
+    const stale = catalog.status === "offline" || catalog.stale?.includes(binding.harness) === true;
+    if (stale && !catalogContains(found, binding.model)) {
       return {
         role,
         harness: binding.harness,

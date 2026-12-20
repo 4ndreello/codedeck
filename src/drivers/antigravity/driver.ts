@@ -331,8 +331,8 @@ export class AntigravityDriver extends SessionDriver {
     };
   }
 
-  async listModels(_options?: ListModelsOptions): Promise<ProviderModels[]> {
-    const install = await this.detect();
+  async listModels(options?: ListModelsOptions): Promise<ProviderModels[]> {
+    const install = options?.install ?? (await this.detect());
     if (!install.installed || !install.path) return [];
 
     try {

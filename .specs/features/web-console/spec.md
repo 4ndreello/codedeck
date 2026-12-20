@@ -23,7 +23,7 @@ Setup and usage analytics currently require the terminal, while review already s
 - The setup wizard allows typed harness:model values through src/cli/picker-state.ts:113-141 and keeps configured models that are absent from the catalog in src/cli/commands/setup.ts:499-518. It also preserves a role's binding and effort when their screens are skipped; first-run skips produce an empty agents object sentinel. Tests are in tests/setup-wizard.test.ts:579-592, :757-764, and :1179-1183.
 - The setup command resolves explicit and active profiles in src/cli/commands/setup.ts:831-853. An active profile that does not exist raises SetupUsageError. An explicit profile without a saved snapshot starts from profile defaults with agents: {}.
 - SetupEnvelope in src/cli/commands/setup.ts:1000-1036 uses top-level fields proposta, validacoes, mudancas, and resultado. runSetupBatch reads config without replacing invalid JSON and returns code 14 for invalid config or 15 for a read error at :1369-1387. It validates only winning --bind entries at :1404 and :1444-1459. loadConfig in src/config/config.ts:531-540 swallows read and parse errors, so web setup must use readConfigForSetup.
-- getBatchModels in src/core/models.ts:276-389 supports allowNetwork:false for cached reads and refresh:true for network discovery, with a default 25,000 ms timeout (`CATALOG_DISCOVERY_TIMEOUT_MS`). If discovery is incomplete or a requested harness reports an error, it discards partial network results and returns the cache fallback with status and discoveryError.
+- getBatchModels in src/core/models.ts:276-389 supports allowNetwork:false for cached reads and refresh:true for network discovery, with a default 25,000 ms timeout (`CATALOG_DISCOVERY_TIMEOUT_MS`). Discovery and its timeout run per harness. Harnesses that answer are written to the cache and returned; a harness that fails or times out keeps its cached entry and is named in `stale` and discoveryError. Only when no harness answers does it return the cache fallback with status offline or unavailable.
 - Custom orchestrator parallelism accepts positive finite numbers in src/cli/commands/setup.ts:319-345 and :361-394. README.md:149-186 currently describes setup as a terminal picker.
 
 ## Out of Scope
@@ -182,7 +182,7 @@ Setup and usage analytics currently require the terminal, while review already s
 29. WHEN the setup page is rendered THEN it SHALL offer workspace-write and danger-full-access for sandbox. WEB-40
 30. WHEN the setup page is rendered THEN it SHALL offer autocompact on and off. WEB-41
 31. WHEN setup starts with --profile <name> THEN the state response SHALL identify that profile and apply its proposal only to that profile. WEB-42
-32. IF model discovery is incomplete or any requested harness returns an error THEN the refresh response SHALL return getBatchModels cache fallback and discoveryError without partial network results. WEB-59
+32. IF model discovery fails for some requested harnesses THEN the refresh response SHALL return the fresh result of the harnesses that answered, the cached entry of each harness that failed, the failed harnesses in `stale`, and discoveryError. IF no requested harness answers THEN it SHALL return the getBatchModels cache fallback and discoveryError. WEB-59
 33. IF codedeck setup runs without batch flags and either stdin or stdout is not a TTY THEN it SHALL exit with code 1, print `${getCliName()} setup needs a terminal on both stdin and stdout.`, and start no server. WEB-69
 34. IF codedeck setup receives both --json and --port THEN it SHALL report a setup usage error and start no server. WEB-70
 35. WHEN setup guidance is updated THEN the README.md setup and usage command sections SHALL describe browser setup as the default, --tui as the picker entry, and --refresh as the catalog refresh option. WEB-82
@@ -233,7 +233,7 @@ Setup and usage analytics currently require the terminal, while review already s
 - IF an HTML GET lacks a valid token query parameter THEN the response SHALL NOT set the session cookie.
 - IF a protected POST returns 403 THEN the page SHALL show the session-expired reload/restart message.
 - IF a user port is invalid or already in use THEN the command SHALL exit without claiming the server started.
-- IF a model refresh returns partial network results THEN the page SHALL show only the getBatchModels result and its status, not a partial merged network catalog.
+- IF a model refresh returns partial network results THEN the page SHALL show the getBatchModels result and name the harnesses listed in `stale` in the catalog status.
 - IF a changed binding fails catalog validation THEN apply SHALL save none of the proposal.
 - IF config reading returns invalid JSON or an I/O error THEN web apply SHALL return code 14 or 15 respectively and SHALL NOT write.
 - IF an older daemon omits byOrigin THEN the page SHALL render totals and every other breakdown.

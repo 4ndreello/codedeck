@@ -283,3 +283,26 @@ describe("totalTokensFor", () => {
     expect(totalTokensFor("claude", usage)).toBe(1_900);
   });
 });
+
+describe("resolveModelPrice for current harness models", () => {
+  it.each([
+    ["gemini-helium", 1.5],
+    ["gemini-4-neon", 3],
+    ["gpt-6.2-sol", 2],
+    ["gpt-6.1-terra", 1],
+    ["claude-fable-5-2", 8],
+    ["opencode-go/deepseek-v4.1-flash-fast", 0.05],
+  ])("prices %s", (model, input) => {
+    expect(resolveModelPrice(model)?.input).toBe(input);
+  });
+
+  it("bills an effort suffix at the base model's price", () => {
+    expect(resolveModelPrice("gemini-4-neon-medium")).toBe(MODEL_PRICES["gemini-4-neon"]);
+    expect(resolveModelPrice("gemini-helium-high")).toBe(MODEL_PRICES["gemini-helium"]);
+    expect(resolveModelPrice("gemini-4-hydrogen-xhigh")).toBe(MODEL_PRICES["gemini-4-hydrogen"]);
+  });
+
+  it("keeps an unknown model unpriced even with an effort suffix", () => {
+    expect(resolveModelPrice("gemini-pro-orchestrator-high")).toBeUndefined();
+  });
+});

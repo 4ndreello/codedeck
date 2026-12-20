@@ -573,6 +573,8 @@ export function createSetupPageController(options: SetupPageControllerOptions) {
       return state.loading ? "Loading catalog" : "Catalog not loaded";
     }
     const age = typeof catalog.ageMs === "number" ? formatAge(catalog.ageMs) : "";
+    // Some harnesses answered: the catalog is current except for the ones named.
+    if (catalog.stale?.length) return `Catalog updated ${age}, except ${catalog.stale.join(", ")}`;
     if (error) return age ? `${error} Showing models from ${age}.` : error;
     if (catalog.status === "fresh") return `Catalog updated ${age}`.trim();
     if (catalog.status === "offline") return `Catalog offline, cached ${age}`.trim();
