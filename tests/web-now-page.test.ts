@@ -98,6 +98,17 @@ describe("Now page script", () => {
     }
   });
 
+  it("marks each row with the role and the harness of its session", async () => {
+    const page = open(snapshot([need({ id: "board-view", kind: "question", role: "general", agent: "claude" })]));
+    await page.settle();
+    const row = page.rows()[0];
+    const role = row.find((element) => element.getAttribute("data-role") !== null)!;
+    const agent = row.find((element) => element.getAttribute("data-agent") !== null)!;
+    expect([role.getAttribute("title"), agent.getAttribute("title")]).toEqual(["general", "claude"]);
+    expect(role.children[0].innerHTML).toContain("M4 17l6-5-6-5");
+    expect(agent.children[0].innerHTML).toContain('<use href="#hi-claude"/>');
+  });
+
   it("polls /api/now every 2 s", async () => {
     const page = open(snapshot([]));
     await page.settle();

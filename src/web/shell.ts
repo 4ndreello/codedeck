@@ -64,6 +64,9 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--link); outline-
 .tag .icon { color: var(--text-dim); }
 .who { display: inline-flex; align-items: center; gap: 14px; color: var(--text-muted); }
 .row .who .tag { min-width: 96px; }
+.row .marks { display: inline-flex; flex: none; align-items: center; gap: 8px; color: var(--text-dim); }
+.row .marks > span { display: inline-flex; }
+.row .figure { min-width: 28px; text-align: right; }
 .icon { display: inline-flex; flex: none; align-items: center; justify-content: center; }
 .icon svg, .sidebar svg { display: block; flex: none; }
 .tile.spin svg { animation: spin 900ms linear infinite; animation-delay: var(--spin-at, 0ms); }

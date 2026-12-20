@@ -21,11 +21,20 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     state.selected = keys.length ? keys[0] : null;
   }
 
-  function row(key, tileEl, title, sub, figure) {
+  // The role and the harness as marks alone: the list is narrow, and the names
+  // are in the detail and in the tooltip.
+  function marks(role, agent) {
+    return h("span", { class: "marks" }, [
+      role ? h("span", { title: role, "data-role": role }, [roleEl(role, 14)]) : null,
+      agent ? h("span", { title: agent, "data-agent": agent }, [harnessEl(agent, 14)]) : null
+    ]);
+  }
+
+  function row(key, tileEl, title, sub, figure, who) {
     return h("button", {
       class: "row", type: "button", "aria-selected": state.selected === key ? "true" : "false", "data-key": key,
       on: { click: function () { state.selected = key; render(); loadEvents(); } }
-    }, [tileEl, h("span", { class: "text" }, [h("span", { class: "title", text: title }), h("span", { class: "sub", text: sub })]), h("span", { class: "figure", text: figure })]);
+    }, [tileEl, h("span", { class: "text" }, [h("span", { class: "title", text: title }), h("span", { class: "sub", text: sub })]), who, h("span", { class: "figure", text: figure })]);
   }
 
   function renderList() {
@@ -34,13 +43,13 @@ export const NOW_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     if (!data.needsYou.length) children.push(h("p", { class: "empty", text: "Nothing is waiting on you." }));
     else children.push(h("div", { class: "rows" }, data.needsYou.map(function (item) {
       var kind = KINDS[item.kind];
-      return row(needKey(item), tile(kind.icon, kind.color), item.name || item.id, kind.label + " \\u00b7 " + item.runLabel, ago(item.since, data.generatedAt));
+      return row(needKey(item), tile(kind.icon, kind.color), item.name || item.id, kind.label + " \\u00b7 " + item.runLabel, ago(item.since, data.generatedAt), marks(item.role, item.agent));
     })));
     if (data.more) children.push(h("p", { class: "empty", text: "+" + data.more + " more" }));
     children.push(h("h2", { class: "group-label", text: "Running" }));
     if (!data.running.length) children.push(h("p", { class: "empty", text: "No run is active." }));
     else children.push(h("div", { class: "rows" }, data.running.map(function (run) {
-      return row(runKey(run), tile("spin", "blue"), runTitle(run), run.active + " of " + run.total + " working", ago(run.updatedAt, data.generatedAt));
+      return row(runKey(run), tile("spin", "blue"), runTitle(run), run.active + " of " + run.total + " working", ago(run.updatedAt, data.generatedAt), marks(run.roots[0] && run.roots[0].role, run.roots[0] && run.roots[0].agent));
     })));
     children.push(h("p", { class: "empty", text: "Showing the last 24 hours" }));
     // Rows are replaced only when what they show changed, so a poll does not
