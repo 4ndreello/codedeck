@@ -6,6 +6,7 @@ import type {
   ListCardsResult,
   ListProjectsResult,
 } from "../daemon/protocol.js";
+import { renderBoardPage } from "./board-page.js";
 import type { WebPageLink } from "./brand.js";
 import type { WebRoute } from "./server.js";
 
@@ -69,6 +70,15 @@ function messageOf(error: unknown): string {
 export function createBoardRoutes(options: BoardRoutesOptions = {}): WebRoute[] {
   const request = options.request ?? ipcRequest;
   return [
+    {
+      path: "/board",
+      kind: "page",
+      label: "Board",
+      handler: (_incoming, response) => {
+        response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        response.end(renderBoardPage({ pages: options.pages }));
+      },
+    },
     {
       path: "/api/board",
       kind: "api",

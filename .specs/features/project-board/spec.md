@@ -283,8 +283,8 @@ CodeDeck records sessions, but nothing above a session. The unit a human cares a
 | BOARD-56 | P1: Sessions linked to cards | Design | Implementing |
 | BOARD-32 | P2: Board page | Design | Implementing |
 | BOARD-33 | P2: Board page | Design | In Tasks |
-| BOARD-34 | P2: Board page | Design | In Tasks |
-| BOARD-35 | P2: Board page | Design | In Tasks |
+| BOARD-34 | P2: Board page | Design | Implementing |
+| BOARD-35 | P2: Board page | Design | Implementing |
 | BOARD-36 | P2: Board page | Design | Implementing |
 | BOARD-51 | P2: Board page | Design | Implementing |
 | BOARD-37 | P2: Agents are taught the board | Design | In Tasks |

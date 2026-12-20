@@ -1,0 +1,297 @@
+import { describe, expect, it, vi } from "vitest";
+import type { BoardCardView } from "../src/daemon/protocol.js";
+import type { BoardCardSnapshot, BoardSnapshot } from "../src/web/board-routes.js";
+import {
+  renderBoardColumns,
+  renderBoardDetail,
+  renderBoardPage,
+  renderBoardProjects,
+  startBoardPage,
+} from "../src/web/board-page.js";
+
+const T = "2026-12-19T12:00:00.000Z";
+
+function card(overrides: Partial<BoardCardView> & { id: number; title: string }): BoardCardView {
+  return {
+    project: "/repo",
+    stage: "backlog",
+    ref: null,
+    revision: 0,
+    archived: false,
+    createdAt: T,
+    updatedAt: T,
+    column: "backlog",
+    attention: false,
+    sessions: [],
+    ...overrides,
+  };
+}
+
+const snapshot: BoardSnapshot = {
+  projects: [
+    { project: "/repo", cards: 3, updatedAt: T },
+    { project: "/other", cards: 1, updatedAt: T },
+  ],
+  project: "/repo",
+  cards: [
+    card({ id: 1, title: "Login flow" }),
+    card({ id: 2, title: "Search", stage: "review", column: "review" }),
+    card({ id: 3, title: "Broken worker", stage: "doing", column: "attention", attention: true }),
+  ],
+};
+
+function escapeTestSnapshot(): BoardSnapshot {
+  return {
+    projects: [{ project: "/repo", cards: 1, updatedAt: T }],
+    project: "/repo",
+    cards: [card({ id: 1, title: "<script>alert('title')</script>", ref: "<b>ref</b>" })],
+  };
+}
+
+const detail: BoardCardSnapshot = {
+  card: card({ id: 2, title: "Search", stage: "review", column: "review", revision: 2 }),
+  spec: "Build search.\n<script>alert('spec')</script>",
+  revisions: [
+    { cardId: 2, revision: 1, author: "human", createdAt: T },
+    { cardId: 2, revision: 2, author: "session-a", createdAt: T },
+  ],
+  log: [
+    { seq: 1, cardId: 2, type: "created", author: "human", createdAt: T, data: {} },
+    { seq: 2, cardId: 2, type: "note", author: "session-a", createdAt: T, data: { text: "moved on" } },
+  ],
+};
+
+function fakeElement() {
+  return {
+    innerHTML: "",
+    textContent: null as string | null,
+    hidden: true,
+    setAttribute: vi.fn(),
+    addEventListener: vi.fn(),
+  };
+}
+
+function fakeDocument(ids: string[]) {
+  const elements: Record<string, ReturnType<typeof fakeElement>> = {};
+  for (const id of ids) elements[id] = fakeElement();
+  return { elements, document: { getElementById: (id: string) => elements[id] ?? null } };
+}
+
+describe("renderBoardColumns", () => {
+  it("renders the five columns in order", () => {
+    const html = renderBoardColumns(snapshot);
+    const positions = ["Backlog", "Doing", "Needs attention", "Review", "Done"].map((label) =>
+      html.indexOf(`>${label}<`),
+    );
+
+    for (const position of positions) expect(position).toBeGreaterThan(-1);
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+  });
+
+  it("places each card in the column the API reported", () => {
+    const html = renderBoardColumns(snapshot);
+    const column = (key: string) => {
+      const start = html.indexOf(`class="bcolumn column-${key}`);
+      return html.slice(start, html.indexOf("</section>", start));
+    };
+
+    expect(column("backlog")).toContain("Login flow");
+    expect(column("backlog")).not.toContain("Search");
+    expect(column("review")).toContain("Search");
+    expect(column("review")).not.toContain("Login flow");
+    expect(column("attention")).toContain("Broken worker");
+    expect(column("doing")).not.toContain("Broken worker");
+  });
+
+  it("escapes every value that comes from a card", () => {
+    const html = renderBoardColumns(escapeTestSnapshot());
+
+    expect(html).not.toContain("<script>alert('title')</script>");
+    expect(html).toContain("&lt;script&gt;alert(&#39;title&#39;)&lt;/script&gt;");
+    expect(html).not.toContain("<b>ref</b>");
+  });
+});
+
+describe("renderBoardProjects", () => {
+  it("offers a selector only when more than one project has cards", () => {
+    expect(renderBoardProjects(snapshot, "/repo")).toContain('data-project="/other"');
+    expect(renderBoardProjects(snapshot, "/repo")).toContain('aria-pressed="true"');
+
+    const single: BoardSnapshot = { ...snapshot, projects: [snapshot.projects[0]] };
+    expect(renderBoardProjects(single, "/repo")).toBe("");
+  });
+});
+
+describe("renderBoardDetail", () => {
+  it("renders the spec as escaped plain text, the revisions and the log", () => {
+    const html = renderBoardDetail(detail);
+
+    expect(html).toContain("<pre class=\"spec\">");
+    expect(html).toContain("Build search.");
+    expect(html).not.toContain("<script>alert('spec')</script>");
+    expect(html).toContain("&lt;script&gt;alert(&#39;spec&#39;)&lt;/script&gt;");
+    expect(html).toContain("revision 1");
+    expect(html).toContain("revision 2");
+    expect(html).toContain("session-a");
+    expect(html).toContain("moved on");
+  });
+
+  it("asks for a card when none is selected", () => {
+    expect(renderBoardDetail(null)).toContain("Select a card");
+  });
+
+  it("says so when a card has no spec", () => {
+    expect(renderBoardDetail({ ...detail, spec: null })).toContain("No spec yet");
+  });
+});
+
+describe("startBoardPage", () => {
+  it("loads the board, keeps the project in storage, and loads a selected card", async () => {
+    const { elements, document } = fakeDocument([
+      "board-columns",
+      "board-projects",
+      "board-detail",
+      "board-error",
+    ]);
+    const stored = new Map<string, string>();
+    const fetch = vi.fn(async (url: string) => {
+      if (url.startsWith("/api/board/card")) return { ok: true, json: async () => detail };
+      return { ok: true, json: async () => snapshot };
+    });
+    const controller = startBoardPage({
+      fetch,
+      setInterval: () => 0,
+      now: () => Date.parse(T),
+      document,
+      storage: { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => { stored.set(key, value); } },
+    });
+
+    await controller.refresh();
+
+    expect(fetch).toHaveBeenCalledWith("/api/board");
+    expect(stored.get("codedeck.board.project")).toBe("/repo");
+    expect(elements["board-columns"].innerHTML).toContain("Login flow");
+
+    const target = (attribute: string, value: string) => ({
+      closest: (selector: string) => selector === `[${attribute}]` ? { getAttribute: () => value } : null,
+    });
+    expect(controller.act({ target: target("data-card", "2") })).toBe(true);
+    await controller.detailLoaded;
+
+    expect(fetch).toHaveBeenCalledWith("/api/board/card?id=2");
+    expect(elements["board-detail"].innerHTML).toContain("Build search.");
+    expect(controller.act({ target: {} })).toBe(false);
+  });
+
+  it("keeps the selected card and project across a repaint", async () => {
+    const { elements, document } = fakeDocument([
+      "board-columns",
+      "board-projects",
+      "board-detail",
+      "board-error",
+    ]);
+    const fetch = vi.fn(async (url: string) => {
+      if (url.startsWith("/api/board/card")) return { ok: true, json: async () => detail };
+      return { ok: true, json: async () => snapshot };
+    });
+    const controller = startBoardPage({
+      fetch,
+      setInterval: () => 0,
+      now: () => Date.parse(T),
+      document,
+    });
+    const target = (attribute: string, value: string) => ({
+      closest: (selector: string) => selector === `[${attribute}]` ? { getAttribute: () => value } : null,
+    });
+
+    await controller.refresh();
+    controller.act({ target: target("data-card", "2") });
+    await controller.detailLoaded;
+    const rendered = elements["board-detail"].innerHTML;
+
+    await controller.refresh();
+
+    expect(controller.getState().selected).toBe(2);
+    expect(controller.getState().project).toBe("/repo");
+    expect(elements["board-detail"].innerHTML).toBe(rendered);
+    expect(elements["board-detail"].innerHTML).toContain("Build search.");
+  });
+
+  it("switches project from the selector and remembers it", async () => {
+    const { elements, document } = fakeDocument([
+      "board-columns",
+      "board-projects",
+      "board-detail",
+      "board-error",
+    ]);
+    const stored = new Map<string, string>();
+    const fetch = vi.fn(async (url: string) => {
+      const project = new URL(url, "http://127.0.0.1").searchParams.get("project") ?? "/repo";
+      return { ok: true, json: async () => ({ ...snapshot, project }) };
+    });
+    const controller = startBoardPage({
+      fetch,
+      setInterval: () => 0,
+      now: () => Date.parse(T),
+      document,
+      storage: { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => { stored.set(key, value); } },
+    });
+    const target = (attribute: string, value: string) => ({
+      closest: (selector: string) => selector === `[${attribute}]` ? { getAttribute: () => value } : null,
+    });
+
+    await controller.refresh();
+    const act = controller.act({ target: target("data-project", "/other") });
+    expect(act).toBe(true);
+    await controller.refresh();
+
+    expect(stored.get("codedeck.board.project")).toBe("/other");
+    expect(fetch).toHaveBeenCalledWith("/api/board?project=%2Fother");
+    expect(elements["board-projects"].innerHTML).toContain('data-project="/other" aria-pressed="true"');
+  });
+
+  it("keeps the last render and shows an error line when a fetch fails", async () => {
+    const { elements, document } = fakeDocument([
+      "board-columns",
+      "board-projects",
+      "board-detail",
+      "board-error",
+    ]);
+    let fail = false;
+    const fetch = vi.fn(async () => {
+      if (fail) throw new Error("no daemon");
+      return { ok: true, json: async () => snapshot };
+    });
+    const controller = startBoardPage({
+      fetch,
+      setInterval: () => 0,
+      now: () => Date.parse(T),
+      document,
+    });
+
+    await controller.refresh();
+    const rendered = elements["board-columns"].innerHTML;
+    expect(elements["board-error"].hidden).toBe(true);
+
+    fail = true;
+    await controller.refresh();
+
+    expect(elements["board-columns"].innerHTML).toBe(rendered);
+    expect(elements["board-error"].hidden).toBe(false);
+    expect(elements["board-error"].textContent).toContain("no daemon");
+  });
+});
+
+describe("renderBoardPage", () => {
+  it("embeds a self-contained page script with a 2 s poll", () => {
+    const page = renderBoardPage();
+    expect(page).toContain("startBoardPage");
+    expect(page).toContain(">Board<");
+    for (const label of ["Backlog", "Doing", "Needs attention", "Review", "Done"]) {
+      expect(page).toContain(`>${label}<`);
+    }
+
+    const script = page.slice(page.indexOf("<script>") + 8, page.lastIndexOf("</script>"));
+    expect(() => new Function(script)).not.toThrow();
+  });
+});

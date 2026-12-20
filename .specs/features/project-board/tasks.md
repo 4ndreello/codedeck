@@ -665,11 +665,11 @@ T23 → T24 → T25 → T26
 
 **Done when**:
 
-- [ ] The pure render functions place each card in the column the API reported
-- [ ] Spec text containing `<script>` is rendered escaped
-- [ ] The selected card and project survive a repaint; a failed fetch keeps the last render and shows an error line
-- [ ] Tests live in `tests/board-page.test.ts` and assert the outcomes the spec states for the requirements above
-- [ ] Gate check passes: `npx vitest run tests/board-page.test.ts`
+- [x] The pure render functions place each card in the column the API reported
+- [x] Spec text containing `<script>` is rendered escaped
+- [x] The selected card and project survive a repaint; a failed fetch keeps the last render and shows an error line
+- [x] Tests live in `tests/board-page.test.ts` and assert the outcomes the spec states for the requirements above
+- [x] Gate check passes: `npx vitest run tests/board-page.test.ts`
 
 **Tests**: unit
 **Gate**: quick
