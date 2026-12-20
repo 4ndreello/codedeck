@@ -160,6 +160,31 @@ describe("archive with linked sessions", () => {
     expect((await listCards())[0].archived).toBe(false);
   });
 
+  it("refuses to archive a card whose linked session needs input", async () => {
+    const cardId = await addCard();
+    seed(daemon, "session-a", "needs_input", { cardId, pid: process.pid });
+
+    const response = await request("board.archive", { cardId, archived: true, author: "human" });
+
+    expect(response.error?.code).toBe("CARD_HAS_ACTIVE_SESSIONS");
+    expect(seam(daemon).board.get(cardId).archived).toBe(false);
+  });
+
+  it("archives a card whose linked session process is gone", async () => {
+    const cardId = await addCard();
+    seed(daemon, "s-corpse", "working", { cardId, pid: 999999999 });
+    expect((await listCards())[0].sessions[0].status).toBe("dead");
+
+    const response = await request("board.archive", { cardId, archived: true, author: "human" });
+
+    expect(response.error).toBeUndefined();
+    expect(response.result!.card.archived).toBe(true);
+    expect(seam(daemon).board.log(cardId).map((event) => event.type)).toEqual([
+      "created",
+      "archived",
+    ]);
+  });
+
   it("archives a card whose linked session is finished", async () => {
     const cardId = await addCard();
     seed(daemon, "session-a", "completed", { cardId });

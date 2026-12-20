@@ -17,6 +17,23 @@ export interface BoardHandlerDeps {
 
 type Params = Record<string, unknown>;
 
+class InvalidBoardRequestError extends CodedeckError {
+  constructor(field: string) {
+    super(`${field} is required`, "INVALID_REQUEST");
+  }
+}
+
+// The CLI always resolves both before sending, but the socket is a public
+// boundary: a missing or empty field must be refused here instead of becoming
+// the literal "undefined" or a card under the empty project.
+function requiredString(params: Params, field: string): string {
+  const value = params[field];
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new InvalidBoardRequestError(field);
+  }
+  return value;
+}
+
 function decorate(card: Card, sessions: BoardSession[], deps: BoardHandlerDeps): BoardCardView {
   const views = sessions.map((session) => ({
     id: session.id,
@@ -58,11 +75,11 @@ export function handleBoardRequest(
     switch (method) {
       case "board.add": {
         const card = deps.board.add({
-          project: typeof params.project === "string" ? params.project : "",
+          project: requiredString(params, "project"),
           title: typeof params.title === "string" ? params.title : "",
           ref: typeof params.ref === "string" ? params.ref : undefined,
           spec: typeof params.spec === "string" ? params.spec : undefined,
-          author: String(params.author),
+          author: requiredString(params, "author"),
         });
         send({ result: { card: decorateOne(card, deps) } });
         return;
@@ -70,7 +87,7 @@ export function handleBoardRequest(
 
       case "board.list": {
         const cards = deps.board.list(
-          typeof params.project === "string" ? params.project : "",
+          requiredString(params, "project"),
           { archived: params.archived === true },
         );
         send({ result: { cards: decorateMany(cards, deps) } });
@@ -107,7 +124,7 @@ export function handleBoardRequest(
             title: typeof params.title === "string" ? params.title : undefined,
             ref: typeof params.ref === "string" ? params.ref : undefined,
           },
-          String(params.author),
+          requiredString(params, "author"),
         );
         send({ result: { card: decorateOne(card, deps) } });
         return;
@@ -117,7 +134,7 @@ export function handleBoardRequest(
         const card = deps.board.move(
           Number(params.cardId),
           String(params.stage),
-          String(params.author),
+          requiredString(params, "author"),
         );
         send({ result: { card: decorateOne(card, deps) } });
         return;
@@ -127,7 +144,7 @@ export function handleBoardRequest(
         const written = deps.board.writeSpec(
           Number(params.cardId),
           typeof params.body === "string" ? params.body : "",
-          String(params.author),
+          requiredString(params, "author"),
         );
         send({
           result: {
@@ -143,7 +160,7 @@ export function handleBoardRequest(
         const event = deps.board.note(
           Number(params.cardId),
           typeof params.text === "string" ? params.text : "",
-          String(params.author),
+          requiredString(params, "author"),
         );
         send({ result: { event } });
         return;
@@ -151,13 +168,14 @@ export function handleBoardRequest(
 
       case "board.archive": {
         const cardId = Number(params.cardId);
+        const author = requiredString(params, "author");
         const hasActiveSessions = deps.sessions
           .listByCards([cardId])
           .some((session) => isActiveStatus(deps.liveStatus(session) as SessionStatus));
         const card = deps.board.setArchived(
           cardId,
           params.archived === true,
-          String(params.author),
+          author,
           hasActiveSessions,
         );
         send({ result: { card: decorateOne(card, deps) } });

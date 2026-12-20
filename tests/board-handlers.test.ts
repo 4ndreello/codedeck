@@ -359,6 +359,93 @@ describe("handleBoardRequest notes and archive", () => {
   });
 });
 
+describe("handleBoardRequest required fields", () => {
+  it("answers INVALID_REQUEST for board.add and board.list without a project and writes nothing", () => {
+    const calls: Array<[string, Record<string, unknown>]> = [
+      ["board.add", { title: "No project", author: "human" }],
+      ["board.add", { project: "", title: "Empty project", author: "human" }],
+      ["board.add", { project: "   ", title: "Blank project", author: "human" }],
+      ["board.list", {}],
+      ["board.list", { project: "" }],
+      ["board.list", { project: "   " }],
+    ];
+
+    for (const [method, params] of calls) {
+      expect(request(method, params).error).toEqual({
+        code: "INVALID_REQUEST",
+        message: "project is required",
+      });
+    }
+
+    expect(store.projects()).toEqual([]);
+    expect(store.list("/repo", { archived: true })).toEqual([]);
+  });
+
+  it("answers INVALID_REQUEST for every board write without an author and changes nothing", () => {
+    request("board.add", { project: "/repo", title: "Login flow", author: "human" });
+    const before = store.get(1);
+    const logBefore = store.log(1);
+
+    const calls: Array<[string, Record<string, unknown>]> = [
+      ["board.add", { project: "/repo", title: "No author" }],
+      ["board.add", { project: "/repo", title: "Empty author", author: "" }],
+      ["board.add", { project: "/repo", title: "Blank author", author: "   " }],
+      ["board.edit", { cardId: 1, title: "Renamed" }],
+      ["board.edit", { cardId: 1, title: "Renamed", author: "" }],
+      ["board.move", { cardId: 1, stage: "done" }],
+      ["board.spec", { cardId: 1, body: "Spec" }],
+      ["board.note", { cardId: 1, text: "Note" }],
+      ["board.archive", { cardId: 1, archived: true }],
+    ];
+
+    for (const [method, params] of calls) {
+      expect(request(method, params).error).toEqual({
+        code: "INVALID_REQUEST",
+        message: "author is required",
+      });
+    }
+
+    expect(store.get(1)).toEqual(before);
+    expect(store.log(1)).toEqual(logBefore);
+    expect(store.list("/repo", { archived: true })).toEqual([before]);
+  });
+});
+
+describe("handleBoardRequest refs", () => {
+  it("stores and returns the ref given to board.add", () => {
+    const response = request("board.add", {
+      project: "/repo",
+      title: "Login flow",
+      ref: "  LINEAR-7  ",
+      author: "human",
+    });
+
+    expect(response.result.card.ref).toBe("LINEAR-7");
+    expect(store.get(1).ref).toBe("LINEAR-7");
+    expect(request("board.list", { project: "/repo" }).result.cards[0].ref).toBe("LINEAR-7");
+    expect(store.log(1).map((event) => event.type)).toEqual(["created"]);
+  });
+
+  it("stores and returns the ref given to board.edit and logs the change", () => {
+    request("board.add", { project: "/repo", title: "Login flow", author: "human" });
+
+    const response = request("board.edit", {
+      cardId: 1,
+      ref: "LINEAR-8",
+      author: "session-a",
+    });
+
+    expect(response.result.card.ref).toBe("LINEAR-8");
+    expect(store.get(1).ref).toBe("LINEAR-8");
+    expect(store.log(1).map((event) => event.type)).toEqual(["created", "ref_changed"]);
+    expect(store.log(1).at(-1)).toMatchObject({
+      type: "ref_changed",
+      author: "session-a",
+      data: { from: null, to: "LINEAR-8" },
+    });
+  });
+});
+
 describe("handleBoardRequest errors", () => {
   it("maps a CodedeckError to the error envelope", () => {
     const response = request("board.get", { cardId: 99 });
