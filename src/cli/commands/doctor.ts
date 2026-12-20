@@ -4,7 +4,13 @@ import os from "node:os";
 import path from "node:path";
 import { IpcClient, isDaemonRunning } from "../../daemon/ipc.js";
 import { getPaths } from "../../config/paths.js";
-import { loadConfig, resolveRoleBinding, type CodedeckConfig } from "../../config/config.js";
+import {
+  loadConfig,
+  resolveRoleBinding,
+  resolveRoleTiers,
+  type CodedeckConfig,
+  type RoleTier,
+} from "../../config/config.js";
 import { ROLES, type Role } from "../../core/roles.js";
 import type { AgentId } from "../../core/session.js";
 
@@ -47,11 +53,21 @@ export interface RoleReadiness {
   model?: string;
   /** Where `codedeck run --role <role>` actually lands when nobody bound it. */
   fallback: AgentId;
+  tiers?: RoleTier[];
 }
 
 export function resolveRoleReadiness(config: CodedeckConfig): RoleReadiness[] {
   const fallback = config.defaultAgent ?? "claude";
-  return ROLES.map((role) => ({ role, fallback, ...resolveRoleBinding(role, config) }));
+  return ROLES.map((role) => {
+    const binding = resolveRoleBinding(role, config);
+    const tiers = resolveRoleTiers(role, config);
+    return {
+      role,
+      fallback,
+      ...binding,
+      ...(tiers.length > 1 ? { tiers } : {}),
+    };
+  });
 }
 
 /**
@@ -60,13 +76,27 @@ export function resolveRoleReadiness(config: CodedeckConfig): RoleReadiness[] {
  * and nobody could see why: the bindings lived in a JSON file no command
  * printed. Reading them costs nothing, so `doctor` reads them.
  */
-export function renderRolesSection(rows: RoleReadiness[]): string {
-  return [
-    "Roles",
-    ...rows.map(({ role, harness, model, fallback }) =>
-      `  ${check(role, harness !== undefined, harness ? `${harness} / ${model}` : `unbound, runs on ${fallback}`)}`,
-    ),
-  ].join("\n");
+export function renderRolesSection(
+  rows: RoleReadiness[],
+  installedAgents?: ReadonlySet<string>,
+): string {
+  const lines = ["Roles"];
+  for (const { role, harness, model, fallback, tiers } of rows) {
+    const detail = harness
+      ? tiers && tiers.length > 1
+        ? tiers.map((tier) => `${tier.harness} / ${tier.model}`).join(" → ")
+        : `${harness} / ${model}`
+      : `unbound, runs on ${fallback}`;
+    lines.push(`  ${check(role, harness !== undefined, detail)}`);
+    if (installedAgents && tiers && tiers.length > 1) {
+      for (const tier of tiers.slice(1)) {
+        if (!installedAgents.has(tier.harness)) {
+          lines.push(`  ${check(`${role} fallback`, false, `${tier.harness} not detected`)}`);
+        }
+      }
+    }
+  }
+  return lines.join("\n");
 }
 
 function check(label: string, ok: boolean, detail?: string): string {
@@ -157,7 +187,12 @@ export function registerDoctorCommand(program: Command): void {
       console.log(renderPowerSection(resolvePowerInfo(result)));
       console.log("");
 
-      console.log(renderRolesSection(roles));
+      const installedAgents = new Set(
+        Object.entries(result.agents as Record<string, any>)
+          .filter(([, info]) => Boolean(info?.installed))
+          .map(([agent]) => agent),
+      );
+      console.log(renderRolesSection(roles, installedAgents));
       console.log("");
 
       const paths = getPaths();

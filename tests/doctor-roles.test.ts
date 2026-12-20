@@ -133,4 +133,106 @@ describe("doctor roles section", () => {
     expect(text).toContain("Roles");
     expect(text).not.toContain("Profile");
   });
+
+  it("includes ordered tiers only when a role has valid fallbacks", () => {
+    const rows = resolveRoleReadiness({
+      defaultAgent: "claude",
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus",
+          fallbacks: [
+            { harness: "codex", model: "gpt-5" },
+            { harness: "opencode", model: "deepseek/r1" },
+          ],
+        },
+        reviewer: {
+          harness: "claude",
+          model: "claude-sonnet",
+          fallbacks: [{ harness: "claude", model: "claude-sonnet" }],
+        },
+      },
+    });
+
+    expect(rows.find((row) => row.role === "general")?.tiers).toEqual([
+      { harness: "claude", model: "claude-opus" },
+      { harness: "codex", model: "gpt-5" },
+      { harness: "opencode", model: "deepseek/r1" },
+    ]);
+    const reviewer = rows.find((row) => row.role === "reviewer")!;
+    expect(Object.hasOwn(reviewer, "tiers")).toBe(false);
+  });
+
+  it("renders the tier chain in order and warns when a fallback harness is not detected", () => {
+    const rows = resolveRoleReadiness({
+      defaultAgent: "claude",
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus",
+          fallbacks: [
+            { harness: "codex", model: "gpt-5" },
+            { harness: "opencode", model: "deepseek/r1" },
+          ],
+        },
+      },
+    });
+
+    const output = strip(renderRolesSection(rows, new Set(["claude", "opencode"])));
+    const lines = output.split("\n");
+    expect(lines.find((line) => line.startsWith("  general "))).toContain(
+      "claude / claude-opus → codex / gpt-5 → opencode / deepseek/r1",
+    );
+    const warning = lines.find((line) => line.includes("general") && line.includes("codex") && line.includes("✗"));
+    expect(warning).toBeDefined();
+    expect(warning).toContain("codex not detected");
+    expect(lines.some((line) => line.includes("opencode not detected"))).toBe(false);
+  });
+
+  it("exposes tiers in --json and warns about undetected fallback harnesses in text output", async () => {
+    const configDir = mkdtempSync(path.join(tmpdir(), "codedeck-doctor-tiers-"));
+    process.env.CODEDECK_CONFIG_DIR = configDir;
+    writeFileSync(path.join(configDir, "config.json"), JSON.stringify({
+      agents: {
+        general: {
+          harness: "claude",
+          model: "claude-opus",
+          fallbacks: [{ harness: "opencode", model: "deepseek/r1" }],
+        },
+      },
+    }));
+    const doctorResult = {
+      node: { version: "v24" },
+      git: { installed: true, version: "git" },
+      agents: {
+        claude: { installed: true },
+        opencode: { installed: false },
+      },
+      daemon: { running: true, pid: 1, uptime: 1000 },
+      database: { path: "/tmp/db", exists: true },
+      power: { serviceInstalled: false },
+    };
+    mocks.isDaemonRunning.mockResolvedValue(true);
+    mocks.request.mockResolvedValue(doctorResult);
+
+    const output = vi.spyOn(console, "log").mockImplementation(() => {});
+    const jsonProgram = new Command();
+    registerDoctorCommand(jsonProgram);
+    await jsonProgram.parseAsync(["node", "codedeck", "doctor", "--json"]);
+    const payload = JSON.parse(String(output.mock.calls[0]?.[0]));
+    expect(payload.roles.find((row: { role: string }) => row.role === "general")?.tiers).toEqual([
+      { harness: "claude", model: "claude-opus" },
+      { harness: "opencode", model: "deepseek/r1" },
+    ]);
+
+    output.mockClear();
+    mocks.request.mockResolvedValue(doctorResult);
+    const textProgram = new Command();
+    registerDoctorCommand(textProgram);
+    await textProgram.parseAsync(["node", "codedeck", "doctor"]);
+    const text = strip(output.mock.calls.map((call) => String(call[0])).join("\n"));
+    expect(text).toContain("claude / claude-opus → opencode / deepseek/r1");
+    expect(text).toContain("general fallback");
+    expect(text).toContain("opencode not detected");
+  });
 });

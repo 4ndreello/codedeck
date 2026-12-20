@@ -401,11 +401,11 @@ T33 -> T34 -> T35
 
 **Done when**:
 
-- [ ] Role com fallbacks mostra a cadeia em ordem na seção `Roles` e no `--json`
-- [ ] Role sem fallbacks mantém o formato atual de `RoleReadiness` (sem quebrar `tests/doctor-roles.test.ts:37-42`)
-- [ ] Fallback apontando para harness com `installed: false` emite aviso explícito nomeando a role e o harness
-- [ ] Testes adicionados em `tests/doctor-roles.test.ts`
-- [ ] Gate passa: `npx vitest run tests/doctor-roles.test.ts && npx tsc --noEmit -p .`
+- [x] Role com fallbacks mostra a cadeia em ordem na seção `Roles` e no `--json`
+- [x] Role sem fallbacks mantém o formato atual de `RoleReadiness` (sem quebrar `tests/doctor-roles.test.ts:37-42`)
+- [x] Fallback apontando para harness com `installed: false` emite aviso explícito nomeando a role e o harness
+- [x] Testes adicionados em `tests/doctor-roles.test.ts`
+- [x] Gate passa: `npx vitest run tests/doctor-roles.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: unit
 **Gate**: full
