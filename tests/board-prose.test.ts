@@ -59,6 +59,9 @@ describe("use-codedeck skill: the board flow", () => {
     expect(worktree).not.toMatch(/draft spec/i);
     expect(worktree).toMatch(/spec (stored )?on (the |a )card/i);
     expect(worktree).toMatch(/card spec[^.]*worktree|worktree[^.]*card spec/i);
+    expect(worktree).toContain(
+      "A spec stored on a card is not such a file: the worker reads it with `codedeck board show <id>` from any worktree, so a card spec never forces `--no-worktree`.",
+    );
     // The untracked-file rule itself stays for files that are not on a card.
     expect(worktree).toContain("always runs `--no-worktree`");
     expect(worktree).toContain("`.specs/`");
