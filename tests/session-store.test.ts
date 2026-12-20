@@ -322,3 +322,42 @@ describe("SessionStore dismissedAt", () => {
     expect(second.store.get("old")?.dismissedAt).toBe("2026-12-19T12:00:00.000Z");
   });
 });
+
+describe("SessionStore clearing nativeSessionId and effort", () => {
+  it("persists NULL and reads back undefined when nativeSessionId and effort are set to null", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "session-clear-"));
+    const db = new Database(path.join(dir, "test.db"));
+    const store = new SessionStore(db.getHandle());
+    const at = new Date("2026-12-19T10:00:00.000Z");
+
+    try {
+      store.create({
+        id: "s-clear",
+        agent: "claude",
+        nativeSessionId: "native-123",
+        effort: "high",
+        status: "starting",
+        cwd: dir,
+        createdAt: at,
+        updatedAt: at,
+      });
+      expect(store.get("s-clear")?.nativeSessionId).toBe("native-123");
+      expect(store.get("s-clear")?.effort).toBe("high");
+
+      store.update("s-clear", { nativeSessionId: null, effort: null });
+
+      const raw = db
+        .getHandle()
+        .prepare("SELECT native_session_id, effort FROM sessions WHERE id = ?")
+        .get("s-clear") as { native_session_id: string | null; effort: string | null };
+      expect(raw).toEqual({ native_session_id: null, effort: null });
+
+      const loaded = store.get("s-clear");
+      expect(loaded?.nativeSessionId).toBeUndefined();
+      expect(loaded?.effort).toBeUndefined();
+    } finally {
+      db.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
