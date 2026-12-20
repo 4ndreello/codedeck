@@ -2,7 +2,6 @@ import { isIP } from "node:net";
 import type { Command } from "commander";
 import { createReviewRoutes } from "./review.js";
 import { fetchUsageQuery } from "./usage.js";
-import { createBoardRoutes, type BoardRoutesOptions } from "../../web/board-routes.js";
 import { createSetupRoutes, type SetupRoutesDependencies } from "../../web/setup-routes.js";
 import { parseOptionalWebPort, type WebRoute } from "../../web/server.js";
 import { createUsageRoutes, type UsageRoutesOptions } from "../../web/usage-routes.js";
@@ -25,7 +24,6 @@ export interface UiRoutesDependencies {
   setup?: SetupRoutesDependencies;
   usage?: UsageRoutesOptions;
   sessions?: SessionsRoutesOptions;
-  board?: BoardRoutesOptions;
   /** Extra sources of the Now snapshot; sessions and events default to the ones in `sessions`. */
   now?: NowDependencies;
   shell?: Omit<ShellRoutesOptions, "loadNow">;
@@ -75,7 +73,6 @@ export function createUiRoutes(dependencies: UiRoutesDependencies = {}): WebRout
     ...createShellRoutes({ ...dependencies.shell, loadNow }),
     // An accepted action changes what the next poll must show: drop the reused snapshot.
     ...createSessionActionRoutes(dependencies.daemonRequest, loadNow.invalidate),
-    ...createBoardRoutes(dependencies.board),
     ...createFontRoutes(dependencies.fontDir),
     ...createReviewRoutes().filter((route) => route.path !== "/"),
     ...createSetupRoutes(dependencies.setup),

@@ -312,3 +312,9 @@ CodeDeck records sessions, but nothing above a session. The unit a human cares a
 - [ ] For any card, `codedeck board log <id>` and `board show <id> --revision <n>` reproduce every stage, title and ref it had and every spec text it held, with author and time.
 - [ ] An orchestration that only uses `board add`, `board spec` and `run --card` leaves a card that shows its sessions and the correct column, with no `board move` until review.
 - [ ] No file under `src/drivers/` changes.
+
+---
+
+## Revision 2026-12-20: console page removed
+
+The console page `/board` and its API routes `/api/board` and `/api/board/card` were removed on 2026-12-20, along with the "Board" entry in the console navigation. The board stays as the record agents write to: the store, the schema and its data, the `board.*` socket methods and the `codedeck board` command are unchanged. A human now reads the board through `codedeck board` (CLI) and the `board.*` methods (IPC) only, so the P2 "Board page in the console" story (BOARD-32 to BOARD-36) and the success criterion about opening one page in `codedeck ui` no longer apply. The other design, tasks and validation files are kept as the historical record.
