@@ -144,7 +144,8 @@ describe("resolveCommand on POSIX", () => {
     dir = undefined;
   });
 
-  it("finds an executable on PATH and ignores a non-executable file", () => {
+  // Windows has no executable bit.
+  it.skipIf(process.platform === "win32")("finds an executable on PATH and ignores a non-executable file", () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "codedeck-which-"));
     const bin = path.join(dir, "bin");
     const other = path.join(dir, "other");

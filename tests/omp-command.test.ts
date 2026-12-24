@@ -14,6 +14,8 @@ import { SessionRuntime } from "../src/drivers/session-runtime.js";
 import { classifyStartFailure } from "../src/daemon/daemon.js";
 
 const mockedDetect = vi.mocked(detectBinary);
+// What makes a file runnable by its bare name; POSIX uses the mode instead.
+const EXE = process.platform === "win32" ? ".exe" : "";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -46,7 +48,7 @@ describe("OmpDriver command", () => {
   it("falls back to pi on PATH when the daemon starts a session before detect()", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "codedeck-omp-pi-"));
     try {
-      const pi = path.join(dir, "pi");
+      const pi = path.join(dir, `pi${EXE}`);
       fs.writeFileSync(pi, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
       vi.stubEnv("PATH", dir);
       expect((new OmpDriver() as any).getCommand()).toBe(pi);
@@ -59,10 +61,10 @@ describe("OmpDriver command", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "codedeck-omp-both-"));
     try {
       for (const name of ["omp", "pi"]) {
-        fs.writeFileSync(path.join(dir, name), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+        fs.writeFileSync(path.join(dir, `${name}${EXE}`), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
       }
       vi.stubEnv("PATH", dir);
-      expect((new OmpDriver() as any).getCommand()).toBe(path.join(dir, "omp"));
+      expect((new OmpDriver() as any).getCommand()).toBe(path.join(dir, `omp${EXE}`));
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

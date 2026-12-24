@@ -2,12 +2,10 @@ import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 import { buildScopedSpawn } from "../utils/process.js";
 import { resolveCommand, spawnTarget, type SpawnTarget } from "../utils/command.js";
-
-const execFileAsync = promisify(execFile);
+import { execFileAsync } from "../utils/exec.js";
 
 // Scope override for a detached worker. Absent = isolate when a systemd
 // user manager is available (the default). false = plain spawn, for flows
@@ -24,6 +22,21 @@ export interface DetachedSpawn {
   // tailer starts exactly where the previous turn's output ended.
   stdoutOffset: number;
   stderrOffset: number;
+}
+
+/**
+ * The same target behind hidden-console.ts, so nothing a Windows harness
+ * starts opens a window. A command that did not resolve to a real path is
+ * left alone: spawning it directly is what reports ENOENT.
+ */
+export function withHiddenConsole(target: SpawnTarget, platform: NodeJS.Platform = process.platform): SpawnTarget {
+  if (platform !== "win32" || !path.win32.isAbsolute(target.cmd)) return target;
+  const self = import.meta.url;
+  const launcher = fileURLToPath(new URL(`./hidden-console${self.endsWith(".ts") ? ".ts" : ".js"}`, self));
+  return {
+    cmd: process.execPath,
+    args: [launcher, target.windowsVerbatimArguments ? "verbatim" : "quoted", target.cmd, ...target.args],
+  };
 }
 
 // Spawn the harness DETACHED with stdout/stderr in FILES instead of pipes.
@@ -74,7 +87,7 @@ export function spawnDetached(opts: {
           swapMax: opts.scope?.swapMax,
         });
   // Scoping is Linux-only, so a scoped spawn never needs the Windows target.
-  const target: SpawnTarget = scoped ?? spawnTarget(opts.cmd, opts.args);
+  const target: SpawnTarget = scoped ?? withHiddenConsole(spawnTarget(opts.cmd, opts.args));
   try {
     const proc = spawn(target.cmd, target.args, {
       cwd: opts.cwd,
@@ -106,12 +119,10 @@ export async function execCommand(
   opts: Parameters<typeof execFileAsync>[2] = {},
 ): Promise<{ stdout: string; stderr: string }> {
   const target = spawnTarget(cmd, args);
-  const { stdout, stderr } = await execFileAsync(target.cmd, target.args, {
-    windowsHide: true,
+  return execFileAsync(target.cmd, target.args, {
     ...opts,
     ...(target.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
   });
-  return { stdout: String(stdout), stderr: String(stderr) };
 }
 
 const LOGIN_PATH_TTL_MS = 60_000;

@@ -1,7 +1,4 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-
-const execFileAsync = promisify(execFile);
+import { execFileAsync } from "../utils/exec.js";
 
 // Node's execFile default is 1 MB of stdout and no timeout: a larger patch
 // rejects (and reads as "no diff"), and a wedged git holds its caller forever.

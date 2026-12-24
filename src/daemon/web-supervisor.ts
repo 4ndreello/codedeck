@@ -81,6 +81,9 @@ export function spawnWebChild(
   try {
     const child = io.spawn(process.execPath, [entry, ...args], {
       stdio: ["pipe", "pipe", stderr],
+      // The daemon has no console, so Windows would open a visible one for
+      // this child, and closing that window kills the web console.
+      windowsHide: true,
       env: { ...process.env },
     });
     return child as unknown as WebChildProcess;

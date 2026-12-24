@@ -6,6 +6,7 @@ import { SessionRuntime, readSessionProcessMetadata, rotateSessionLogs, sessionL
 import { finishOpenSession } from "../src/open/runtime.js";
 import { processAlive, processStartTime, sleep } from "../src/utils/process.js";
 import type { AgentEvent } from "../src/core/events.js";
+import { killHarness } from "./helpers/platform.js";
 
 // Isolate the GLOBAL log dir: tests share session ids, and session log paths
 // are derived from CODEDECK_DIR (honored by config/paths.ts) — without this,
@@ -37,7 +38,7 @@ describe("finishOpenSession", () => {
     try {
       expect(finishOpenSession("reviewer", sessionFile, () => {}, false)).toBe(lastId);
     } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     }
   });
 });
@@ -117,7 +118,7 @@ describe("SessionRuntime.spawn — file transport", () => {
     // a future daemon reattach.
     expect(runtime.offsets.log).toBeGreaterThan(0);
     expect(readSessionProcessMetadata("s")?.pid).toBe(runtime.pid);
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }, 15000);
 
   it("passes the CodeDeck session id to the child environment", async () => {
@@ -136,7 +137,7 @@ describe("SessionRuntime.spawn — file transport", () => {
     for await (const _event of runtime.events()) {}
 
     expect(runtime.nativeSessionId).toBe("env-session");
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }, 15000);
 
   it("exit 0 with stderr but NO output synthesizes a harness-style failure", async () => {
@@ -158,7 +159,7 @@ describe("SessionRuntime.spawn — file transport", () => {
     for await (const ev of runtime.events()) collected.push(ev);
     expect(collected).toHaveLength(1);
     expect(collected[0]!.type).toBe("session.failed");
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }, 15000);
 
   it("kill -9 mid-run synthesizes a failed terminal with the signal", async () => {
@@ -183,11 +184,11 @@ setInterval(() => h({ type: "text", text: "tick" }), 100);
     })();
     // Wait for proof the stream is live before killing.
     await waitFor(() => collected.filter((e) => e.type === "text.delta").length >= 2, "streaming ticks");
-    process.kill(-runtime.pid, "SIGKILL");
+    killHarness(runtime.pid);
     await consume;
     const last = collected[collected.length - 1]!;
     expect(last.type).toBe("session.failed");
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }, 15000);
   it("keeps the persisted offset behind a multi-event line until all events yield", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "runtime-"));
@@ -212,7 +213,7 @@ setInterval(() => h({ type: "text", text: "tick" }), 100);
       if (collected.length === 2) expect(runtime.offsets.log).toBeGreaterThan(0);
     }
     expect(collected).toHaveLength(2);
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }, 15000);
 
   it("shutdown drain drops partial output and waits for the consumer", async () => {
@@ -261,8 +262,8 @@ setInterval(() => {}, 1000);
 
     expect(collected).toHaveLength(1);
     expect(collected[0]!.type).toBe("message");
-    try { process.kill(-runtime.pid, "SIGKILL"); } catch {}
-    fs.rmSync(dir, { recursive: true, force: true });
+    try { killHarness(runtime.pid); } catch {}
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }, 15000);
 
 });
@@ -319,11 +320,11 @@ process.on("SIGTERM", () => { clearInterval(t); });
 
     // Kill the harness; BOTH runtimes must conclude with a synthesized
     // terminal event (the harness never writes one).
-    process.kill(-runtime.pid, "SIGKILL");
+    killHarness(runtime.pid);
     await Promise.all([consumeFirst, consumeReattached]);
     expect(firstBatch[firstBatch.length - 1]!.type).toBe("session.failed");
     expect(reattachedCollected[reattachedCollected.length - 1]!.type).toBe("session.failed");
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }, 20000);
 });
 
@@ -354,7 +355,7 @@ describe("SessionRuntime.stop — pid-based kill works without in-memory proc", 
     // The daemon owns the single stopped terminal event; the runtime only
     // closes its feed here, so it cannot produce a duplicate terminal.
     expect(reattachedCollected).toEqual([]);
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }, 20000);
 
   it("refuses to signal a reattached runtime with a mismatched identity", async () => {
@@ -377,7 +378,7 @@ describe("SessionRuntime.stop — pid-based kill works without in-memory proc", 
     await reattached.stop(100);
     expect(processAlive(runtime.pid)).toBe(true);
     await runtime.stop(500);
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }, 15000);
 });
 

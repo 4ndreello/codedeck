@@ -1,5 +1,5 @@
 import vm from "node:vm";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { UsageMetricBucket, UsageQueryResult } from "../src/daemon/protocol.js";
 import {
   chartRows,
@@ -673,7 +673,9 @@ describe("usage page formatting and chart helpers", () => {
 });
 
 describe("hourly chart", () => {
-  const now = new Date(2026, 8, 24, 3, 40);
+  // Per test: another one switches TZ, and Windows does not switch back.
+  let now: Date;
+  beforeEach(() => { now = new Date(2026, 8, 24, 3, 40); });
 
   it("zero-fills hours from the first day through the current hour and flags it partial", () => {
     const rows = chartRows({

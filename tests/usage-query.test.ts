@@ -473,14 +473,14 @@ describe("normalizeProjectName", () => {
     });
 
     it("drops the configured worktree root, whose path may itself say codedeck", () => {
-      process.env.CODEDECK_DIR = "/srv/codedeck";
-      const worktree = "/srv/codedeck/worktrees/a1b2c3d4/s-42";
+      process.env.CODEDECK_DIR = path.resolve("/srv/codedeck");
+      const worktree = path.resolve("/srv/codedeck/worktrees/a1b2c3d4/s-42");
       expect(normalizeProjectName({ repository: "/src/payments-api", cwd: worktree, worktree }, ALIASES)).toBe("payments-api");
     });
 
     it("groups a worktree-only run under the configured root by its repo hash", () => {
-      process.env.CODEDECK_DIR = "/data/cd";
-      const cwd = "/data/cd/worktrees/a1b2c3d4/s-42";
+      process.env.CODEDECK_DIR = path.resolve("/data/cd");
+      const cwd = path.resolve("/data/cd/worktrees/a1b2c3d4/s-42");
       expect(normalizeProjectName({ repository: cwd, cwd }, ALIASES)).toBe("a1b2c3d4");
     });
 

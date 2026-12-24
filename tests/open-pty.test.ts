@@ -26,6 +26,7 @@ import {
 } from "../src/open/pty.js";
 import { ptyLaunchForHarness } from "../src/cli/commands/open.js";
 import { ptyLaunchFor } from "../src/open/runtime.js";
+import { onWindows } from "./helpers/platform.js";
 
 const SHIM = "/plugin/pty-shim.mjs";
 const preconditions = (overrides: Record<string, unknown> = {}) => ({
@@ -119,7 +120,7 @@ describe("pty invocation", () => {
   });
 
   it("finds the shim inside the plugin directory", () => {
-    expect(ptyShimPath("/opt/codedeck/plugin")).toBe("/opt/codedeck/plugin/pty-shim.mjs");
+    expect(ptyShimPath("/opt/codedeck/plugin")).toBe(path.join("/opt/codedeck/plugin", "pty-shim.mjs"));
   });
 
   it("reads PATH entries rather than shelling out to look for a binary", () => {
@@ -254,7 +255,7 @@ describe("watchNameSidecar", () => {
 
   // The prune covers what is already there; this covers a symlink appearing
   // while the session runs, which is the only window left.
-  it("refuses a symlink planted under a sidecar's name", async () => {
+  it.skipIf(onWindows)("refuses a symlink planted under a sidecar's name", async () => {
     const sessionFile = tempSessionFile();
     const secret = path.join(path.dirname(sessionFile), "secret");
     fs.writeFileSync(secret, "conteudo-que-nao-deve-ser-digitado", "utf8");
@@ -1105,7 +1106,7 @@ describe("startPtySession", () => {
     const traces = fs.readdirSync(sessions).filter((file) => file.startsWith("pty-trace-") && file.endsWith(".ndjson"));
     expect(traces).toHaveLength(1);
     expect(traces[0]).toMatch(new RegExp(`^pty-trace-${process.pid}-[0-9a-z]+\\.ndjson$`));
-    expect(fs.statSync(path.join(sessions, traces[0])).mode & 0o777).toBe(0o600);
+    if (!onWindows) expect(fs.statSync(path.join(sessions, traces[0])).mode & 0o777).toBe(0o600);
   });
 
   it.each(["off", "0"])("does not create a trace when CODEDECK_PTY_DEBUG is %s", (value) => {
@@ -1217,7 +1218,7 @@ describe("startPtySession", () => {
     terminal.stdin.emit("data", Buffer.from("typed"));
     session.dispose();
 
-    expect(fs.statSync(debugFile).mode & 0o777).toBe(0o600);
+    if (!onWindows) expect(fs.statSync(debugFile).mode & 0o777).toBe(0o600);
     expect(fs.readFileSync(debugFile, "utf8").startsWith("{\"old\":true}\n")).toBe(true);
   });
 
@@ -1285,7 +1286,7 @@ describe("startPtySession", () => {
 
     session.dispose();
 
-    expect(fs.statSync(debugFile).mode & 0o777).toBe(0o600);
+    if (!onWindows) expect(fs.statSync(debugFile).mode & 0o777).toBe(0o600);
     const lines = fs.readFileSync(debugFile, "utf8").trim().split("\n");
     expect(lines).toHaveLength(2);
     expect(JSON.parse(lines[0])).toEqual({ kind: "start", input: "raw", t: expect.any(Number) });
@@ -1403,7 +1404,8 @@ describe("startPtySession", () => {
 
   // The shim binds the socket a moment after the pty exists. A resize landing
   // in that window used to be dropped, and nothing sent the size again.
-  it("sends the size as soon as there is a wire, not only on resize", async () => {
+  // Windows never gets here: no script(1), so no pty (ptyUnavailableReason).
+  it.skipIf(onWindows)("sends the size as soon as there is a wire, not only on resize", async () => {
     const { spawnChild, session, terminal } = start();
     const spawnOptions = (spawnChild.mock.calls[0] as unknown[])[2] as { env: Record<string, string> };
     const control = spawnOptions.env.CODEDECK_PTY_CONTROL;
@@ -1439,7 +1441,7 @@ describe("startPtySession", () => {
 
 // The workflow runs these as `./scripts/<name>.sh`, so a mode that lost its
 // executable bit is a red job and nothing else. It has happened once.
-describe("gate scripts", () => {
+describe.skipIf(onWindows)("gate scripts", () => {
   it.each(["pty-gate.sh", "rename-gate.sh"])("ships %s executable", (name) => {
     const file = fileURLToPath(new URL(`../scripts/${name}`, import.meta.url));
 

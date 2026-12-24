@@ -10,7 +10,7 @@ import {
   isAutoResumeEligible,
 } from "../src/daemon/auto-resume.js";
 import { Daemon } from "../src/daemon/daemon.js";
-import { processStartTime } from "../src/utils/process.js";
+import { processStartTime, startTimeSupported } from "../src/utils/process.js";
 import {
   makeDaemonTestContext,
   makeTempDir,
@@ -271,7 +271,8 @@ describe("auto-resume on daemon boot", () => {
     expect(seam(daemon).sessions.get("unsupported")?.status).toBe("interrupted");
   });
 
-  it("PRS-09 skips a session whose recorded process identity is still live", async () => {
+  // Needs a readable start time to tell the live process from a stranger.
+  it.skipIf(!startTimeSupported())("PRS-09 skips a session whose recorded process identity is still live", async () => {
     configureAutoResume(true);
     const calls: ResumeCall[] = [];
     daemon = new Daemon();

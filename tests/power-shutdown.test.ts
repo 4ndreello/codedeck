@@ -17,9 +17,12 @@ import { fakeSocket, makeTempDir, removeTempDir, seed, seam } from "./helpers/da
 // a fresh process after reboot (spec independent test).
 function reopenStores(): { sessions: SessionStore; events: EventStore } {
   const handle = new Database(path.join(dir, "codedeck.db")).getHandle();
+  reopened.push(handle);
   return { sessions: new SessionStore(handle), events: new EventStore(handle) };
 }
 
+// Windows cannot delete the directory of a database that is still open.
+const reopened: Array<{ close(): void }> = [];
 const mockedKillTree = vi.mocked(killTree);
 let dir: string;
 
@@ -31,6 +34,7 @@ beforeEach(() => {
 
 afterEach(() => {
   delete process.env.CODEDECK_DIR;
+  for (const handle of reopened.splice(0)) handle.close();
   removeTempDir(dir);
 });
 
@@ -196,7 +200,7 @@ describe("power graceful shutdown", () => {
   it("reports power readiness on the doctor result", async () => {
     const daemon = new Daemon();
     const { writes, socket } = fakeSocket();
-    await (daemon as any).handleRequest({ id: "r1", method: "doctor", params: {} }, socket);
+    await seam(daemon).handleRequest({ id: "r1", method: "doctor", params: {} }, socket);
 
     const power = JSON.parse(writes[0]).result.power;
     expect(typeof power.serviceInstalled).toBe("boolean");

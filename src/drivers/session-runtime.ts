@@ -35,6 +35,8 @@ export interface RuntimeHooks {
     stderr: string;
     // Last non-usage event is turn.completed (see synthesizeTerminalEvent).
     endedOnTurnCompleted: boolean;
+    // The process ended together with the daemon (see ReattachRequest).
+    lostToShutdown: boolean;
   }) => AgentEvent[];
 }
 
@@ -126,6 +128,7 @@ export class SessionRuntime {
   private stderrBuf = "";
   private exitWatch: NodeJS.Timeout | null = null;
   private expectedStartTime?: string;
+  private lostToShutdown = false;
   private stopRequested = false;
   private shutdownRequested = false;
   private safeLogOffset = 0;
@@ -220,11 +223,13 @@ export class SessionRuntime {
     logOffset?: number;
     stderrOffset?: number;
     logGeneration?: number;
+    lostToShutdown?: boolean;
     hooks: RuntimeHooks;
   }): SessionRuntime {
     const rt = new SessionRuntime(opts.sessionId, opts.hooks, opts.logGeneration ?? 0);
     rt.pid = opts.pid;
     rt.expectedStartTime = opts.pidStartTime;
+    rt.lostToShutdown = opts.lostToShutdown === true;
     if (opts.nativeSessionId) rt.nativeSessionId = opts.nativeSessionId;
     const paths = sessionLogPaths(opts.sessionId);
     rt.wire(paths, opts.logOffset ?? 0, opts.stderrOffset ?? 0);
@@ -270,6 +275,7 @@ export class SessionRuntime {
   }
 
   private processMatches(): boolean {
+    if (this.lostToShutdown) return false;
     if (!processAlive(this.pid)) return processGroupAlive(this.pid);
     if (this.expectedStartTime === undefined) return true;
     const current = processStartTime(this.pid);
@@ -384,6 +390,7 @@ export class SessionRuntime {
         hasMessage: this.sawMessage,
         stderr: this.stderrBuf,
         endedOnTurnCompleted: this.lastFrameType === "turn.completed",
+        lostToShutdown: this.lostToShutdown,
       })) {
         this.push(ev);
       }

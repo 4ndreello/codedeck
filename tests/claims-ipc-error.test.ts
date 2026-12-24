@@ -6,11 +6,12 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IpcClient } from "../src/daemon/ipc.js";
 import { registerClaimsCommand } from "../src/cli/commands/claims.js";
+import { daemonSocketPath } from "../src/config/paths.js";
 
 const originalCodedeckDir = process.env.CODEDECK_DIR;
 const originalExitCode = process.exitCode;
 const testDir = fs.mkdtempSync(path.join(os.tmpdir(), "codedeck-claims-ipc-"));
-const socketPath = path.join(testDir, "daemon.sock");
+const socketPath = daemonSocketPath(testDir);
 
 type ResponseMode = "line" | "close";
 

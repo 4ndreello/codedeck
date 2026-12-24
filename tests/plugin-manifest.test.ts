@@ -6,6 +6,7 @@ import os from "node:os";
 import { describe, expect, it } from "vitest";
 
 import { buildSettings } from "../src/cli/commands/open.js";
+import { BASH, onWindows } from "./helpers/platform.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const plugin = (...parts: string[]) => join(root, "plugin", ...parts);
@@ -36,7 +37,7 @@ const spawnNameHook = (options: { sessionId: string; claudeStub: string }) => {
 
   const run = (prompt: string) =>
     new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve, reject) => {
-      const child = spawn("bash", [plugin("hooks", "session-name.sh")], {
+      const child = spawn(BASH, [plugin("hooks", "session-name.sh")], {
         env: {
           ...process.env,
           CLAUDE_PLUGIN_ROOT: plugin(),
@@ -55,7 +56,7 @@ const spawnNameHook = (options: { sessionId: string; claudeStub: string }) => {
     });
 
   const waitForSidecar = async () => {
-    for (let attempt = 0; attempt < 100; attempt += 1) {
+    for (let attempt = 0; attempt < 500; attempt += 1) {
       if (existsSync(sidecar)) return readFileSync(sidecar, "utf8");
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
@@ -163,10 +164,12 @@ describe("CodeDeck plugin manifest contract", () => {
     expect(promptEntry.hooks[0].command).toContain("${CLAUDE_PLUGIN_ROOT}");
     expect(promptEntry.hooks[0].command).toContain("session-name.sh");
     expect(existsSync(plugin("hooks", "session-name.sh"))).toBe(true);
-    expect(statSync(plugin("hooks", "session-name.sh")).mode & 0o111).not.toBe(0);
+    if (!onWindows) expect(statSync(plugin("hooks", "session-name.sh")).mode & 0o111).not.toBe(0);
   });
 
-  it("dispatches the first prompt once, stays silent, and writes the worker title", async () => {
+  // The worker looks for a file named exactly `claude`. Windows has none, and no
+  // pty to type the title into either, so there the slug is the whole feature.
+  it.skipIf(onWindows)("dispatches the first prompt once, stays silent, and writes the worker title", async () => {
     const hook = spawnNameHook({
       sessionId: "92d88cce-bdbc-46db-8573-916afd32f6f7",
       claudeStub: "#!/bin/sh\nprintf '%s\\n' 'Stub title'\n",

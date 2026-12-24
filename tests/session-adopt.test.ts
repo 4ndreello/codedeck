@@ -2,7 +2,7 @@ import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { processStartTime } from "../src/utils/process.js";
+import { processStartTime, startTimeSupported } from "../src/utils/process.js";
 import * as processUtils from "../src/utils/process.js";
 import { defaultCapabilities } from "../src/core/capabilities.js";
 import { Daemon } from "../src/daemon/daemon.js";
@@ -74,7 +74,7 @@ describe("session.adopt", () => {
       agent: "claude",
       model: "new-model",
       effort: "high",
-      cwd: "/tmp",
+      cwd: path.resolve("/tmp"),
       name: "new-name",
     });
     expect(new Date(res.result.session.updatedAt).getTime()).toBeGreaterThan(previousUpdate.getTime());
@@ -508,7 +508,8 @@ describe("recover Cycle A for head sessions", () => {
     expect(saved?.status).toBe("working");
   });
 
-  it("marks session failed if PID was recycled (identity mismatch)", async () => {
+  // Needs a readable start time to tell the live process from a stranger.
+  it.skipIf(!startTimeSupported())("marks session failed if PID was recycled (identity mismatch)", async () => {
     const daemon = new Daemon();
     seed(daemon, "s-recycled", "working", {
       origin: "open",

@@ -2,7 +2,7 @@ import { describe, expect, it, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { processStartTime } from "../src/utils/process.js";
+import { processStartTime, startTimeSupported } from "../src/utils/process.js";
 import { defaultCapabilities } from "../src/core/capabilities.js";
 import { Daemon } from "../src/daemon/daemon.js";
 import { makeTempDir, removeTempDir, seam, seed } from "./helpers/daemon-seam.js";
@@ -59,7 +59,8 @@ describe("power recover ignores interrupted", () => {
     expect(attached).toHaveLength(0);
   });
 
-  it("keeps pid_reused classification for active rows", async () => {
+  // Needs a readable start time to tell the live process from a stranger.
+  it.skipIf(!startTimeSupported())("keeps pid_reused classification for active rows", async () => {
     const daemon = new Daemon();
     seed(daemon, "s-reused", "working", { pid: process.pid, pidStartTime: "stale-tick" });
 

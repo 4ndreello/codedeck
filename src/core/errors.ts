@@ -144,6 +144,11 @@ export function classifyFailure(
     }
     return info;
   }
+  // Written by hidden-console.ts, which stands between the daemon and a
+  // Windows harness and so is the one that sees the spawn fail.
+  if (clean.startsWith("codedeck: could not start the harness:")) {
+    return { code: "SPAWN_FAILED", blame: "infra", retryable: true, detail };
+  }
   for (const [pattern, reason] of HARNESS_CRASH_PATTERNS) {
     if (pattern.test(clean)) {
       return { code: "HARNESS_CRASH", blame: "harness", retryable: true, reason, detail };

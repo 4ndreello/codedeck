@@ -446,6 +446,7 @@ describe("spawnWebChild", () => {
 
       expect(fakeSpawn).toHaveBeenCalledWith(process.execPath, [ENTRY, "--web-child"], expect.objectContaining({
         stdio: ["pipe", "pipe", expect.any(Number)],
+        windowsHide: true,
       }));
       expect(fs.readFileSync(logFile, "utf8")).toBe("old\nnew\n");
     } finally {

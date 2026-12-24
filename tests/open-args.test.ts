@@ -38,6 +38,7 @@ import {
   writeStdoutSync,
   SPINNER_VERB_WIDTH,
 } from "../src/cli/commands/open.js";
+import { onWindows } from "./helpers/platform.js";
 
 /** The launcher passes settings inline, so every assertion reads them back. */
 const settingsOf = (args: string[]) =>
@@ -255,7 +256,7 @@ describe("open command argument builder", () => {
 
     expect(settings.statusLine).toEqual({
       type: "command",
-      command: `bash '${PLUGIN}/statusline.sh'`,
+      command: `bash '${path.join(PLUGIN, "statusline.sh")}'`,
       refreshInterval: 2,
     });
     expect(settings.statusLine.refreshInterval).toBe(2);
@@ -331,7 +332,7 @@ describe("open command argument builder", () => {
     expect(settingsOf(args)).toEqual({
       statusLine: {
         type: "command",
-        command: `bash '${PLUGIN}/statusline.sh'`,
+        command: `bash '${path.join(PLUGIN, "statusline.sh")}'`,
         refreshInterval: 2,
       },
     });
@@ -351,7 +352,7 @@ describe("open command argument builder", () => {
     const pluginDir = ensureUltra(
       path.join(fs.mkdtempSync(path.join(os.tmpdir(), "codedeck-quote-")), leaf, "plugin"),
     );
-    const expected = `bash '${pluginDir.replaceAll("'", `'\\''`)}/statusline.sh'`;
+    const expected = `bash '${path.join(pluginDir, "statusline.sh").replaceAll("'", `'\\''`)}'`;
     expect(settingsOf(buildOpenArgs("general", { theme: false, effort: "xhigh" }, pluginDir, [])).statusLine.command)
       .toBe(expected);
     expect(settingsOf(buildOpenArgs("general", { effort: "xhigh" }, pluginDir, [])).statusLine.command)
@@ -434,9 +435,8 @@ describe("open command pure helpers", () => {
       const stats = fs.statSync(shim);
       const body = fs.readFileSync(shim, "utf8");
 
-      expect(stats.mode & 0o111).not.toBe(0);
       // The shim is for this user's sessions, so group and other users get no access.
-      expect(stats.mode & 0o777).toBe(0o700);
+      if (!onWindows) expect(stats.mode & 0o777).toBe(0o700);
       expect(body.split("\n", 1)[0]).toBe("#!/usr/bin/env sh");
       expect(body).toContain(process.execPath);
     } finally {
@@ -497,7 +497,7 @@ describe("open command pure helpers", () => {
         const binDir = ensureCodedeckShim();
         expect(binDir).toBe(path.join(codedeckDir, "bin"));
         if (binDir === undefined) continue;
-        expect(fs.readdirSync(binDir)).toEqual(["codedeck"]);
+        expect(fs.readdirSync(binDir)).toEqual(onWindows ? ["codedeck", "codedeck.cmd"] : ["codedeck"]);
 
         fs.rmSync(codedeckDir, { recursive: true, force: true });
       }
@@ -523,7 +523,7 @@ describe("open command pure helpers", () => {
       for (const name of ["codedeck", "codedeck-dev"]) {
         const body = fs.readFileSync(path.join(binDir, name), "utf8");
         expect(body.split("\n", 1)[0]).toBe("#!/usr/bin/env sh");
-        expect(body).toContain("cli/index.js");
+        expect(body).toContain(path.join("cli", "index.js"));
       }
       expect(fs.readFileSync(path.join(binDir, "codedeck"), "utf8")).not.toContain(
         "CODEDECK_CLI_NAME",
@@ -531,7 +531,7 @@ describe("open command pure helpers", () => {
       expect(fs.readFileSync(path.join(binDir, "codedeck-dev"), "utf8")).toContain(
         "CODEDECK_CLI_NAME",
       );
-      expect(fs.statSync(path.join(binDir, "codedeck-dev")).mode & 0o777).toBe(0o700);
+      if (!onWindows) expect(fs.statSync(path.join(binDir, "codedeck-dev")).mode & 0o777).toBe(0o700);
     } finally {
       if (previousCodedeckDir === undefined) delete process.env.CODEDECK_DIR;
       else process.env.CODEDECK_DIR = previousCodedeckDir;

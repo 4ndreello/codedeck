@@ -560,7 +560,8 @@ describe("claude dispatch", () => {
 });
 
 describe("currentWorkingDirectory", () => {
-  it("throws when the cwd was deleted underneath", () => {
+  // Windows refuses to delete a directory that is a process's cwd.
+  it.skipIf(process.platform === "win32")("throws when the cwd was deleted underneath", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "codedeck-dead-cwd-"));
     process.chdir(dir);
     fs.rmdirSync(dir);

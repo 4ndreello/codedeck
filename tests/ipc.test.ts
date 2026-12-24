@@ -6,7 +6,7 @@ describe("IPC protocol", () => {
   it("paths are under ~/.codedeck", () => {
     const p = getPaths();
     expect(p.base).toContain(".codedeck");
-    expect(p.daemonSock).toContain("daemon.sock");
+    expect(p.daemonSock).toContain(process.platform === "win32" ? "\\\\.\\pipe\\codedeck-" : "daemon.sock");
     expect(p.db).toContain("codedeck.db");
   });
 

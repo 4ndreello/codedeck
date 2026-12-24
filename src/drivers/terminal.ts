@@ -27,6 +27,8 @@ export function synthesizeTerminalEvent(input: {
   stderr: string;
   // The last frame (usage aside) was turn.completed.
   endedOnTurnCompleted?: boolean;
+  // The process ended together with the daemon (see ReattachRequest).
+  lostToShutdown?: boolean;
 }): AgentEvent | null {
   if (input.hasTerminal) return null;
   const ts = new Date().toISOString();
@@ -70,6 +72,20 @@ export function synthesizeTerminalEvent(input: {
       raw: { stderr: input.stderr.slice(0, 2000) },
     } as AgentEvent;
   }
+  const failure = classifyStderr(input.stderr, input.exitCode, input.signal ?? null, new Date(ts));
+  // Nobody saw it end and stderr explains nothing: the machine or the user's
+  // session went down under it. Same outcome the shutdown drain records.
+  if (input.lostToShutdown && failure.code === "UNKNOWN") {
+    const detail = "interrupted by logoff or shutdown";
+    return {
+      type: "session.failed",
+      sessionId: input.sessionId,
+      timestamp: ts,
+      error: detail,
+      failure: { code: "SHUTDOWN", blame: "infra", retryable: true, detail },
+      raw: { stderr: input.stderr.slice(0, 2000) },
+    } as AgentEvent;
+  }
   // exitCode null (signal death, or daemon was restarted and only learned of
   // the death by polling the pid): there is no exit code to report — say so
   // instead of inventing one.
@@ -84,7 +100,7 @@ export function synthesizeTerminalEvent(input: {
     timestamp: ts,
     error: errorText,
     exitCode: input.exitCode ?? 1,
-    failure: classifyStderr(input.stderr, input.exitCode, input.signal ?? null, new Date(ts)),
+    failure,
     raw: { stderr: input.stderr.slice(0, 2000) },
   } as AgentEvent;
 }

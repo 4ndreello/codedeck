@@ -151,6 +151,7 @@ export abstract class SessionDriver implements AgentDriver {
       logOffset: req.logOffset,
       stderrOffset: req.stderrOffset,
       logGeneration: req.logGeneration,
+      lostToShutdown: req.lostToShutdown,
       hooks: this.hooks,
     });
     this.handles.set(req.sessionId, runtime);
