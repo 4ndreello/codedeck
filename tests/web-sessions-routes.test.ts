@@ -365,10 +365,10 @@ describe("describeEvent", () => {
 
 describe("console IPC budget", () => {
   // 20 sessions, 8 of them active, the rest finished and already summarized.
-  function startConsole(daemon: { request?: (method: string, params: unknown) => Promise<unknown> } = {}) {
+  function startConsole(daemon: { request?: (method: string, params: unknown) => Promise<unknown> } = {}, count = 20) {
     const calls = { list: [] as (boolean | undefined)[], get: [] as string[], diff: [] as string[] };
     let time = 0;
-    const sessions = Array.from({ length: 20 }, (_, index) => session({
+    const sessions = Array.from({ length: count }, (_, index) => session({
       id: `s${index}`,
       runId: `run-${index % 4}`,
       status: index < 8 ? "working" : "completed",
@@ -427,6 +427,16 @@ describe("console IPC budget", () => {
     const nodes = result.json.runs.flatMap((run: { roots: { need: string | null; activity: string }[] }) => run.roots);
     expect(nodes.filter((node: { need: string | null }) => node.need === "review")).toHaveLength(12);
     expect(nodes.filter((node: { activity: string }) => node.activity === "thinking")).toHaveLength(8);
+  });
+
+  it("marks the needs of every session, past the page /api/now answers", async () => {
+    const deck = startConsole({}, 70);
+    const now = await callRoute(deck.routes, "/api/now");
+    expect(now.json.needsYou).toHaveLength(50);
+    expect(now.json.more).toBe(12);
+    const result = await callRoute(deck.routes, "/api/sessions?all=1");
+    const nodes = result.json.runs.flatMap((run: { roots: { need: string | null }[] }) => run.roots);
+    expect(nodes.filter((node: { need: string | null }) => node.need === "review")).toHaveLength(62);
   });
 
   it("does not let one answer change the shared snapshot of the next", async () => {

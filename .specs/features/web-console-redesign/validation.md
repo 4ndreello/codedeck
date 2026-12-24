@@ -210,7 +210,9 @@ One behaviour to know about, intended by the code comment at `src/web/now-page.t
 - [x] Two concurrent sends are both forwarded: `tests/web-session-actions.test.ts:57`
 - [x] A dismissed session is listed again after a new turn: `tests/daemon-dismiss.test.ts:81` clears the flag; the kind is derived on every read (`src/web/now-routes.ts:71-82`)
 - [x] A failing diff counts as no diff: `tests/web-now-routes.test.ts:204`
-- [x] More than 50 items: first 50 and `more`: `tests/web-now-routes.test.ts:156`
+- [x] More than 50 items: first 50 and `more`: `tests/web-now-routes.test.ts:332`
+- [x] `limit` pages `GET /api/now`, capped at 1000, bad values fall back to 50: `tests/web-now-routes.test.ts:340`
+- [x] Show more loads the next page and keeps it on refresh: `tests/web-now-page.test.ts:426`; the cap says where the list stops: `tests/web-now-page.test.ts:445`
 - [x] Daemon unreachable shows "Daemon not reachable": `tests/web-shell.test.ts:82`
 - [x] A selected item with no events says "No events yet.": `tests/web-now-page.test.ts:353`
 - [x] An events answer that arrives after the user moved on is dropped: `tests/web-now-page.test.ts:305`

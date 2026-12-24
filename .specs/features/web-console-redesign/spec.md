@@ -222,6 +222,8 @@ Design reference: https://claude.ai/artifact/LNfWBtvv7AZF8sLbkh7tZD (artboards N
 - WHEN a dismissed session fails or completes again after a new turn THEN the system SHALL list it in `needsYou` again.
 - IF computing the diff of one session fails THEN the system SHALL treat that session as having no diff and SHALL still answer `GET /api/now`.
 - WHEN more than 50 sessions qualify for `needsYou` THEN the system SHALL return the first 50 and a `more` count.
+- WHEN `GET /api/now` carries `limit` THEN the system SHALL return that many items (at most 1000; a value that is not a whole number from 1 falls back to 50) and echo `limit` in the answer.
+- WHILE `more` is set the page at `/` SHALL offer Show more, which asks for 50 items more and keeps that page on later refreshes; at 1000 items it SHALL say where the list stops instead.
 - IF the daemon cannot be reached THEN the system SHALL show "Daemon not reachable" in the sidebar in place of "Daemon running".
 
 ---

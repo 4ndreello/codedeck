@@ -423,11 +423,30 @@ describe("Now page script", () => {
     expect(page.detail.text).toContain(hostile);
   });
 
-  it("counts the items beyond the cap", async () => {
-    const page = open(snapshot([need({ id: "a", kind: "failed" })], [], 7));
+  it("offers the items beyond the page and loads the next page on Show more", async () => {
+    const first = { ...snapshot([need({ id: "a", kind: "failed" })], [], 7), limit: 50 };
+    const page = open(first);
     await page.settle();
-    expect(page.list.text).toContain("+7 more");
+    const more = () => page.list.find((element) => element.getAttribute("data-more") === "1");
+    expect(more()!.text).toBe("Show more (7)");
     expect(page.sub.textContent).toBe("8 waiting, 0 running");
+    expect(page.gets[0]).toBe("/api/now");
+
+    page.page.now = { ...snapshot([need({ id: "a", kind: "failed" }), need({ id: "b", kind: "failed" })]), limit: 100 };
+    more()!.click();
+    await page.settle();
+    expect(page.gets).toContain("/api/now?limit=100");
+    expect(page.rows().map((row) => row.getAttribute("data-key"))).toEqual(["need:a", "need:b"]);
+    expect(more()).toBeUndefined();
+    await page.poll();
+    expect(page.gets.filter((url) => url.startsWith("/api/now")).at(-1)).toBe("/api/now?limit=100");
+  });
+
+  it("says where the list stops once the most items a page can hold are shown", async () => {
+    const page = open({ ...snapshot([need({ id: "a", kind: "failed" })], [], 3), limit: 1000 });
+    await page.settle();
+    expect(page.list.find((element) => element.getAttribute("data-more") === "1")).toBeUndefined();
+    expect(page.list.find((element) => element.getAttribute("data-cap") === "1")?.text).toBe("Showing the first 1000 items, 3 more not shown.");
   });
 
   it("folds a group under its heading and keeps it folded across a poll and the next visit", async () => {
