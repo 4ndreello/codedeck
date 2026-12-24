@@ -1,5 +1,6 @@
 // What the suite needs to run on Windows as well as on POSIX.
 import { execFileSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { windowsSystemBinary } from "../../src/utils/process.js";
 
@@ -12,9 +13,11 @@ export const onWindows = process.platform === "win32";
 export const BASH = onWindows ? gitBash() : "bash";
 
 function gitBash(): string {
-  // C:\Program Files\Git\mingw64\libexec\git-core
-  const execPath = execFileSync("git", ["--exec-path"], { encoding: "utf8", windowsHide: true }).trim();
-  return path.resolve(execPath, "..", "..", "..", "bin", "bash.exe");
+  const { CLAUDE_CODE_GIT_BASH_PATH, ProgramFiles = "C:\\Program Files", LOCALAPPDATA = "" } = process.env;
+  const systemWide = path.join(ProgramFiles, "Git", "bin", "bash.exe");
+  const perUser = path.join(LOCALAPPDATA, "Programs", "Git", "bin", "bash.exe");
+  if (CLAUDE_CODE_GIT_BASH_PATH) return CLAUDE_CODE_GIT_BASH_PATH;
+  return !fs.existsSync(systemWide) && fs.existsSync(perUser) ? perUser : systemWide;
 }
 
 /** SIGKILL for a harness SessionRuntime spawned, with everything it started. */
