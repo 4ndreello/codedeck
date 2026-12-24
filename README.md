@@ -283,6 +283,16 @@ Global config: `~/.config/codedeck/config.json` or `~/.codedeck/` (fallback)
 
 A worktree session's path is matched without the `~/.codedeck/worktrees/` root, so its `<repo-hash>` segment can be a `match` string too.
 
+## Windows
+
+CodeDeck runs natively on Windows, next to the harnesses installed there. `codedeck open claude` also needs Git for Windows, because Claude Code runs its hooks and status line in Git Bash.
+
+Three things differ from Linux and macOS:
+
+- Windows ends every process at logoff or shutdown without a warning, so CodeDeck finds out at the next start. A run that was cut off then shows as `interrupted`, and `codedeck send <id> "<msg>"` or auto-resume continues it.
+- `codedeck stop` ends the harness and everything it started at once. There is no graceful step.
+- If the daemon alone dies while an agent is still working, the new daemon cannot follow that agent again, and the session shows as `orphaned`.
+
 ## Web console
 
 The console supervises what the runtime is doing: it shows runs started by any caller, agent or person, and lets you answer or stop them. It adds nothing a caller needs; everything on it goes through the same daemon protocol the CLI uses.
