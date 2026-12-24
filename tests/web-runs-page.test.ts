@@ -40,7 +40,7 @@ function open(initial: SessionsSnapshot | Error, options: Options = {}) {
   const page = { sessions: initial as SessionsSnapshot | Error };
   const result = runPageScript(RUNS_PAGE_SCRIPT, {
     deferTimeouts: true,
-    selectors: ["#runs-list", "#runs-detail", "#runs-sub"],
+    selectors: ["#runs-list", "#runs-detail", "#runs-sub", "#runs-search"],
     search: options.search,
     storage: options.storage,
     fetch: async (url, init) => {
@@ -66,6 +66,8 @@ function open(initial: SessionsSnapshot | Error, options: Options = {}) {
   return {
     ...result, page, gets, posts, list, detail, history,
     sub: result.elements.get("#runs-sub")!,
+    searchBox: result.elements.get("#runs-search")!,
+    runIds: () => list.findAll((element) => element.getAttribute("data-run") !== null).map((element) => element.getAttribute("data-run")),
     runRow: (id: string) => list.find((element) => element.getAttribute("data-run") === id)!,
     workerRow: (id: string) => detail.find((element) => element.getAttribute("data-session") === id)!,
     selectedRun: () => list.find((element) => element.getAttribute("aria-selected") === "true")?.getAttribute("data-run"),
@@ -93,6 +95,142 @@ describe("renderRunsPage", () => {
     expect(html).toContain('<a href="/runs" aria-current="page">');
     expect(html).toContain('id="runs-list"');
     expect(html).toContain('id="runs-detail"');
+    expect(html).toContain('<input id="runs-search" class="search" type="search" placeholder="Search runs" aria-label="Search runs"');
+  });
+});
+
+function search(box: FakeElement, text: string) {
+  box.value = text;
+  for (const listener of box.listeners.get("input") ?? []) listener({ target: box });
+}
+
+describe("Runs search", () => {
+  const RUNS = () => snapshot([
+    run("A", [node({ id: "orch", name: "billing refactor", role: "orchestrator", branch: "feat/billing", children: [node({ id: "w1", name: "tests", agent: "codex", parentId: "orch" })] })]),
+    run("B", [done("solo", { runId: "B", name: "docs pass", branch: "docs/readme" })], "2026-12-19T13:00:00.000Z"),
+  ]);
+
+  it("filters runs by title, branch, worker name and harness as the user types", async () => {
+    const page = open(RUNS());
+    await page.settle();
+    expect(page.runIds()).toEqual(["A", "B"]);
+    search(page.searchBox, "readme");
+    expect(page.runIds()).toEqual(["B"]);
+    search(page.searchBox, "CODEX");
+    expect(page.runIds()).toEqual(["A"]);
+    search(page.searchBox, "billing tests");
+    expect(page.runIds()).toEqual(["A"]);
+    expect(page.sub.textContent).toBe("1 run matches");
+    search(page.searchBox, "");
+    expect(page.runIds()).toEqual(["A", "B"]);
+    expect(page.sub.textContent).toBe("1 running, 1 finished today");
+  });
+
+  it("chooses the first match when the chosen run no longer matches and keeps the query in the address", async () => {
+    const page = open(RUNS());
+    await page.settle();
+    expect(page.selectedRun()).toBe("A");
+    search(page.searchBox, "docs");
+    await page.settle();
+    expect(page.selectedRun()).toBe("B");
+    expect(page.history.replaced.at(-1)).toBe("/runs?run=B&session=solo&q=docs");
+    search(page.searchBox, "solo");
+    expect(page.selectedRun()).toBe("B");
+  });
+
+  it("says when nothing matches and that only the last 24 hours are searched", async () => {
+    const page = open(RUNS());
+    await page.settle();
+    search(page.searchBox, "nothing-like-this");
+    expect(page.runIds()).toEqual([]);
+    expect(page.list.text).toContain("No run matches \u201cnothing-like-this\u201d.");
+    expect(page.list.find((element) => element.getAttribute("data-scope") === "1")).toBeDefined();
+    expect(page.detail.text).toContain("No run selected.");
+  });
+
+  it("keeps the filter across a poll and restores it from the address", async () => {
+    const page = open(RUNS(), { search: "?q=docs" });
+    await page.settle();
+    expect(page.searchBox.value).toBe("docs");
+    expect(page.runIds()).toEqual(["B"]);
+    await page.poll();
+    expect(page.runIds()).toEqual(["B"]);
+  });
+
+  it("clears the search on Escape", async () => {
+    const page = open(RUNS());
+    await page.settle();
+    search(page.searchBox, "docs");
+    for (const listener of page.searchBox.listeners.get("keydown") ?? []) listener({ key: "Escape", target: page.searchBox });
+    expect(page.searchBox.value).toBe("");
+    expect(page.runIds()).toEqual(["A", "B"]);
+  });
+
+  it("puts the query in the page as text, never as markup", async () => {
+    const page = open(RUNS());
+    await page.settle();
+    const hostile = '<img src=x onerror="alert(1)">';
+    search(page.searchBox, hostile);
+    expect(page.list.find((element) => element.textContent === `No run matches \u201c${hostile}\u201d.`)).toBeDefined();
+    expect(page.list.findAll((element) => element.innerHTML.includes("onerror"))).toEqual([]);
+  });
+
+  it("does not show in the detail a run the search leaves out", async () => {
+    const page = open(RUNS(), { search: "?run=A&q=docs" });
+    await page.settle();
+    expect(page.runIds()).toEqual(["B"]);
+    expect(page.selectedRun()).toBe("B");
+    expect(page.detail.text).not.toContain("billing refactor");
+    expect(page.detail.text).not.toContain("That run is no longer listed.");
+  });
+
+  it("lets go of a run that stops matching on a poll", async () => {
+    const page = open(RUNS());
+    await page.settle();
+    search(page.searchBox, "billing");
+    expect(page.selectedRun()).toBe("A");
+    page.page.sessions = snapshot([
+      run("A", [node({ id: "orch", name: "payments refactor", role: "orchestrator", branch: "feat/pay" })]),
+      run("B", [done("solo", { runId: "B", name: "docs pass", branch: "docs/readme" })], "2026-12-19T13:00:00.000Z"),
+    ]);
+    await page.poll();
+    expect(page.runIds()).toEqual([]);
+    expect(page.sub.textContent).toBe("0 runs match");
+    expect(page.detail.text).toContain("No run selected.");
+  });
+
+  it("picks again by the fold rule when the search is cleared", async () => {
+    const storage = new Map([["codedeck.folded", JSON.stringify({ "runs:running": 1 })]]);
+    const page = open(RUNS(), { storage });
+    await page.settle();
+    expect(page.selectedRun()).toBe("B");
+    search(page.searchBox, "nothing-like-this");
+    expect(page.detail.text).toContain("No run selected.");
+    search(page.searchBox, "");
+    expect(page.selectedRun()).toBe("B");
+  });
+
+  it("finds a run from yesterday that the default listing loaded, and lists it under Older", async () => {
+    const page = open(snapshot([...RUNS().runs, run("Y", [done("late", { runId: "Y", name: "nightly import" })], "2026-12-18T20:00:00.000Z")]));
+    await page.settle();
+    expect(page.runIds()).toEqual(["A", "B"]);
+    search(page.searchBox, "nightly");
+    expect(page.runIds()).toEqual(["Y"]);
+    expect(page.list.text).toMatch(/Older.*nightly import/s);
+    expect(page.sub.textContent).toBe("1 run matches");
+    expect(page.selectedRun()).toBe("Y");
+    search(page.searchBox, "");
+    expect(page.runIds()).toEqual(["A", "B"]);
+  });
+
+  it("says the search covers only the loaded runs while more can be loaded", async () => {
+    const older = { ...snapshot([...RUNS().runs, run("Y", [done("late", { runId: "Y", name: "nightly import" })], "2026-12-17T12:00:00.000Z")]), more: true, limit: 100 };
+    const page = open(RUNS(), { older });
+    await page.settle();
+    page.list.find((element) => element.getAttribute("data-older") === "1")!.click();
+    await page.settle();
+    search(page.searchBox, "nightly");
+    expect(page.list.find((element) => element.getAttribute("data-scope") === "1")?.text).toBe("Searching the runs loaded so far. Show more to search further.");
   });
 });
 
@@ -485,7 +623,7 @@ describe("Runs page script", () => {
     const held = new Promise<void>((resolve) => { release = resolve; });
     const result = runPageScript(RUNS_PAGE_SCRIPT, {
     deferTimeouts: true,
-      selectors: ["#runs-list", "#runs-detail", "#runs-sub"],
+      selectors: ["#runs-list", "#runs-detail", "#runs-sub", "#runs-search"],
       fetch: async (url) => {
         if (url.startsWith("/api/sessions/events")) { await held; return jsonResponse({ id: "w1", message: null, events: [] }); }
         return jsonResponse(snapshot([run("A", [node({ id: "w1" })])]));

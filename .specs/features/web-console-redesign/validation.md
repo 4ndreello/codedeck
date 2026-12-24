@@ -119,8 +119,9 @@ Test paths are under `tests/`, code paths under `src/`. Rows not touched since t
 | 7 | Refresh every 2 s, selection kept | `tests/web-runs-page.test.ts:93`, `:163` | PASS |
 | 8 | Unknown `run`: first run selected and the notice | `tests/web-runs-page.test.ts:172`, `:179` | PASS |
 | 9 | "Show older" adds runs finished before today | `tests/web-runs-page.test.ts:185`; `tests/web-sessions-routes.test.ts:154` | PASS |
+| 10 | "Search runs" filters by every word, keeps `?q=`, moves the selection, says when nothing matches and the 24 h scope, Escape clears | `tests/web-runs-page.test.ts:113`, `:129`, `:141`, `:151`, `:160`, `:178`, `:187`, `:202`, `:213`, `:226` | PASS |
 
-**Status**: 44 of 44 P1 criteria met and proven. 0 unmet, 0 gaps.
+**Status**: 45 of 45 P1 criteria met and proven. 0 unmet, 0 gaps.
 
 ### Spec-precision gaps
 

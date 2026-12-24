@@ -9,9 +9,10 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
   var listEl = document.getElementById("runs-list");
   var detailEl = document.getElementById("runs-detail");
   var subEl = document.getElementById("runs-sub");
+  var searchEl = document.getElementById("runs-search");
   var query = new URLSearchParams(location.search);
   var state = {
-    data: null, all: false, limit: 0, run: query.get("run"), session: query.get("session"), missing: false,
+    data: null, all: false, limit: 0, run: query.get("run"), session: query.get("session"), missing: false, search: query.get("q") || "",
     events: null, busy: {}, notes: {}, drafts: {}, failed: false, shown: "", entered: "", enteredAt: 0, enterFrom: 0, workerAt: 0
   };
 
@@ -25,6 +26,33 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     return sameDay(run.updatedAt, state.data.generatedAt) ? "today" : "older";
   }
   function findRun(id) { return state.data.runs.filter(function (run) { return run.runId === id; })[0]; }
+  // A run matches when every word typed is in its title, its folder or one of
+  // its workers' name, role, harness, branch or id.
+  function haystack(run) {
+    var parts = [runTitle(run), run.directory, run.runId];
+    flatten(run.roots).forEach(function (node) { parts.push(node.name, node.role, node.agent, node.originAgent, node.branch, node.path, node.id); });
+    return parts.filter(Boolean).join("\\n").toLowerCase();
+  }
+  var typed = { text: null, words: [] };
+  function searchWords() {
+    if (typed.text !== state.search) typed = { text: state.search, words: state.search.toLowerCase().split(/\\s+/).filter(Boolean) };
+    return typed.words;
+  }
+  function searching() { return searchWords().length > 0; }
+  function matches(run) {
+    var words = searchWords();
+    if (!words.length) return true;
+    var text = haystack(run);
+    return words.every(function (word) { return text.indexOf(word) >= 0; });
+  }
+  // The runs the list shows. The default listing holds the last 24 hours, so
+  // a run that finished yesterday is loaded but waits for Show older, unless
+  // a search is looking through everything loaded.
+  function shownRuns() {
+    return state.data.runs.filter(function (run) {
+      return matches(run) && (state.all || searching() || groupOf(run) !== "older");
+    });
+  }
   // A finished run shows what its workers still need, so a failed run never reads as done.
   function runKind(run) {
     if (run.active > 0) return KINDS.running;
@@ -41,19 +69,25 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     var params = new URLSearchParams();
     if (state.run) params.set("run", state.run);
     if (state.session) params.set("session", state.session);
+    if (state.search.trim()) params.set("q", state.search.trim());
     var search = params.toString();
     history.replaceState(null, "", "/runs" + (search ? "?" + search : ""));
   }
 
   function select() {
-    var runs = state.data.runs;
+    var runs = shownRuns();
     var run = state.run ? findRun(state.run) : null;
+    // A run the search leaves out is not shown in the detail either.
+    if (run && !matches(run)) {
+      run = null;
+      state.run = null;
+    }
     if (!run) {
       state.missing = !!state.run;
       // The first run of an open group; a folded group's rows cannot show the selection.
       run = runs.filter(function (candidate) {
         var key = groupOf(candidate);
-        return !isFolded("runs:" + key) && (key !== "older" || state.all);
+        return !isFolded("runs:" + key);
       })[0] || runs[0] || null;
       state.run = run ? run.runId : null;
       state.session = null;
@@ -99,13 +133,18 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
 
   function renderList() {
     var data = state.data;
-    var running = data.runs.filter(function (run) { return run.active > 0; });
-    var finished = data.runs.filter(function (run) { return run.active === 0; });
+    var shown = shownRuns();
+    var looking = searching();
+    var running = shown.filter(function (run) { return run.active > 0; });
+    var finished = shown.filter(function (run) { return run.active === 0; });
     var today = finished.filter(function (run) { return sameDay(run.updatedAt, data.generatedAt); });
     var older = finished.filter(function (run) { return !sameDay(run.updatedAt, data.generatedAt); });
     var children = group("running", "Running", running).concat(group("today", "Finished today", today));
-    if (state.all) children = children.concat(group("older", "Older", older));
-    if (!running.length && !today.length && !(state.all && older.length)) children.push(h("p", { class: "empty", text: "No runs yet." }));
+    children = children.concat(group("older", "Older", older));
+    if (!shown.length) children.push(h("p", { class: "empty", text: looking ? "No run matches \\u201c" + state.search.trim() + "\\u201d." : "No runs yet." }));
+    // The search covers only the sessions loaded; say how to reach further.
+    if (looking && !state.all) children.push(h("p", { class: "empty", "data-scope": "1", text: "Searching the last 24 hours. Show older to search further." }));
+    else if (looking && data.more) children.push(h("p", { class: "empty", "data-scope": "1", text: "Searching the runs loaded so far. Show more to search further." }));
     if (!state.all) children.push(h("div", { class: "actions empty" }, [h("button", { class: "btn", type: "button", "data-older": "1", on: { click: function () {
       state.all = true;
       load();
@@ -122,7 +161,7 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     } } }, [h("span", { text: state.loadingMore ? "Loading" : "Show more" })])]));
     // Rows are replaced only when what they show changed, so a poll does not
     // take the keyboard focus or the hover off the row under the user.
-    var listed = JSON.stringify([data.runs.map(function (run) {
+    var listed = JSON.stringify([state.search, shown.map(function (run) {
       return [run.runId, run.active, run.total, run.updatedAt, runTitle(run), runKind(run).label];
     }), state.all, !!data.more, !!state.loadingMore, state.run, String(data.generatedAt).slice(0, 16), isFolded("runs:running"), isFolded("runs:today"), isFolded("runs:older")]);
     if (listed !== state.listed) {
@@ -130,7 +169,9 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
       state.listed = listed;
       listEl.replaceChildren.apply(listEl, first ? entering(children) : children);
     }
-    subEl.textContent = state.failed ? "Could not refresh" : running.length + " running, " + today.length + " finished today";
+    subEl.textContent = state.failed ? "Could not refresh"
+      : looking ? shown.length + (shown.length === 1 ? " run matches" : " runs match")
+      : running.length + " running, " + today.length + " finished today";
   }
 
   function note(id) {
@@ -319,6 +360,36 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
     renderDetail();
   }
 
+  // The search filters the runs already loaded, as the user types. The chosen
+  // run is kept while it still matches; otherwise select() picks again, by
+  // the same rule as a first visit.
+  function onSearch(text) {
+    state.search = text;
+    if (!state.data) { remember(); return; }
+    var before = state.session;
+    select();
+    remember();
+    if (state.session !== before) state.events = null;
+    render();
+    if (state.session !== before) loadEvents();
+  }
+  if (searchEl) {
+    searchEl.value = state.search;
+    searchEl.addEventListener("input", function (event) { onSearch(event.target.value || ""); });
+    searchEl.addEventListener("keydown", function (event) {
+      if (event.key !== "Escape" || !state.search) return;
+      event.target.value = "";
+      onSearch("");
+    });
+    // "/" jumps to the search, as it does on Usage.
+    document.addEventListener("keydown", function (event) {
+      var tag = document.activeElement && document.activeElement.tagName;
+      if (event.key !== "/" || tag === "INPUT" || tag === "TEXTAREA") return;
+      if (event.preventDefault) event.preventDefault();
+      searchEl.focus();
+    });
+  }
+
   function loadEvents() {
     var id = state.session;
     if (!id) return Promise.resolve();
@@ -351,12 +422,20 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
 })();
 `;
 
+export const RUNS_PAGE_CSS = `
+.col-head .search { display: block; width: 100%; height: 32px; margin: 12px 0 0; padding: 0 10px; border: 1px solid var(--control-line); border-radius: var(--radius-control); background: var(--bg); color: var(--text); font: inherit; font-size: 13px; transition: border-color 140ms ease, box-shadow 140ms ease; }
+.col-head .search::placeholder { color: var(--text-dim); }
+.col-head .search:hover { border-color: var(--text-dim); }
+.col-head .search:focus { outline: none; border-color: var(--link); box-shadow: 0 0 0 3px color-mix(in srgb, var(--link) 22%, transparent); }
+`;
+
 export function renderRunsPage(): string {
   return renderShell({
     active: "/runs",
     title: "Runs",
-    list: `${renderHarnessSprite()}<header class="col-head"><h1>Runs</h1><p id="runs-sub" aria-live="polite"></p></header><div id="runs-list">${skeletonList()}</div>`,
+    list: `${renderHarnessSprite()}<header class="col-head"><h1>Runs</h1><p id="runs-sub" aria-live="polite"></p><input id="runs-search" class="search" type="search" placeholder="Search runs" aria-label="Search runs" autocomplete="off" spellcheck="false"></header><div id="runs-list">${skeletonList()}</div>`,
     detail: `<div id="runs-detail" class="detail">${skeletonDetail()}</div>`,
+    css: RUNS_PAGE_CSS,
     script: RUNS_PAGE_SCRIPT,
   });
 }
