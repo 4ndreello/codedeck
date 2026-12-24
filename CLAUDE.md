@@ -70,6 +70,16 @@ Daemon (src/daemon/daemon.ts)  ── auto-spawned by IpcClient.ensureDaemonStar
 - `node:sqlite` is aliased to `tests/helpers/node-sqlite-shim.ts` in `vitest.config.ts` because Vite cannot resolve it. Keep that alias.
 - Daemon tests drive private lifecycle methods through `tests/helpers/daemon-seam.ts` without starting a socket server. Harness output fixtures live in `tests/fixtures/<harness>/`.
 
+## Releases
+
+`.github/workflows/release.yml` runs release-please on every push to `main`. Do not bump the version, tag or run `npm publish` by hand.
+
+1. release-please keeps a PR open titled `chore(release): Bump version to X.Y.Z`, with `package.json`, `package-lock.json`, `.release-please-manifest.json` and `CHANGELOG.md`. CI on that PR waits for "Approve workflows to run".
+2. Merging it creates the `vX.Y.Z` tag and the GitHub Release. The same run then builds, tests and packs the tag (`verify`) and publishes that tarball to npm through trusted publishing (`publish`, no token).
+
+- The commit type picks the version while the package is 0.x: `feat` and any breaking change (`!` or a `BREAKING CHANGE:` footer) bump the minor; anything else bumps the patch. Only `feat`, `fix`, `perf`, `revert` and breaking changes open a release PR or show in the changelog (`release-please-config.json`).
+- If `verify` or `publish` fails for a reason outside the code, use "Re-run failed jobs". "Re-run all jobs" publishes nothing, because the release already exists. If the code is wrong, merge a fix and release the next version.
+
 ## Workflow conventions
 
 - Feature work follows the spec-driven flow (`plugin/skills/tlc-spec-driven`): artifacts live in `.specs/features/<feature>/` (`spec.md`, optionally `design.md`, `tasks.md`, `validation.md`). Check for an existing spec before changing a feature.
