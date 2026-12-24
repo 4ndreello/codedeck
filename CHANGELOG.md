@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1](https://github.com/4ndreello/codedeck/compare/v0.8.0...v0.8.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **windows:** Hide consoles, unlock folders and recover runs ([#206](https://github.com/4ndreello/codedeck/issues/206)) ([2cf3f03](https://github.com/4ndreello/codedeck/commit/2cf3f039a2e08dddca1f77f59e9fc0ead877bb13))
+
 ## [0.8.0](https://github.com/4ndreello/codedeck/compare/v0.7.4...v0.8.0) (2026-12-24)
 
 
