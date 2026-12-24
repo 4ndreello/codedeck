@@ -1,12 +1,9 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { getPaths } from "../config/paths.js";
 import { WorktreeCreationFailedError } from "../core/errors.js";
-
-const execFileAsync = promisify(execFile);
+import { execFileAsync } from "../utils/exec.js";
 
 export interface WorktreeInfo {
   path: string;

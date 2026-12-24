@@ -138,6 +138,11 @@ export interface ReattachRequest {
   logOffset?: number;
   stderrOffset?: number;
   logGeneration?: number;
+  // The process ended with the daemon, unseen: a Windows logoff or shutdown,
+  // or a reboot. Its PID may be a stranger's by now and must not be watched
+  // or signaled, and a log without a terminal frame means interrupted, not
+  // crashed.
+  lostToShutdown?: boolean;
 }
 
 export interface DriverRegistry {

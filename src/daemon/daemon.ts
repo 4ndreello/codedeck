@@ -23,7 +23,18 @@ import { RemoteProjectResolver } from "../git/remote-project.js";
 import { queryUsageByProject } from "../store/usage-projects.js";
 import { createWorktree } from "../git/worktree.js";
 import { getDiff } from "../git/diff.js";
-import { killTree, pidIdentity, processAlive, processStartTime, sleep, type PidIdentity } from "../utils/process.js";
+import {
+  killTree,
+  pidIdentity,
+  predatesBoot,
+  processAlive,
+  processStartTime,
+  shutdownIsSignaled,
+  sleep,
+  startTimeSupported,
+  type PidIdentity,
+} from "../utils/process.js";
+import { execFileAsync } from "../utils/exec.js";
 import { readSessionProcessMetadata, rotateSessionLogs } from "../drivers/session-runtime.js";
 import { withSchemaVersion, type AgentEvent, type SessionFallbackEvent } from "../core/events.js";
 import {
@@ -121,7 +132,14 @@ function validateSendMessage(raw: unknown): { message: string } | { code: string
 
 function sessionPidIdentity(s: Session): PidIdentity {
   // Through the imported bindings, so a test spying on them steers this too.
-  return pidIdentity(s.pid, s.pidStartTime, { alive: processAlive, startTime: processStartTime });
+  const identity = pidIdentity(s.pid, s.pidStartTime, { alive: processAlive, startTime: processStartTime });
+  return identity === "unknown" && rebootedSince(s) ? "gone" : identity;
+}
+
+// Where start times cannot be read, a reboot is the one thing that still
+// proves a live PID is not the recorded process. Linux compares start times.
+function rebootedSince(s: Session): boolean {
+  return !startTimeSupported() && predatesBoot(s.updatedAt);
 }
 
 // A driver start that rejects before any harness output is a spawn failure:
@@ -130,8 +148,9 @@ function sessionPidIdentity(s: Session): PidIdentity {
 // the prompt instead of fixing the environment. E2BIG is the kernel refusing
 // the argv (Linux caps one argument at 128 KiB, and prompts travel as argv):
 // spawn throws it synchronously, and the same prompt fails the same way again.
-const SPAWN_ERROR_CODES = new Set(["ENOENT", "EACCES", "EPERM", "ENOTDIR", "ENOEXEC", "E2BIG"]);
-const NON_RETRYABLE_SPAWN_CODES = new Set(["ENOENT", "E2BIG"]);
+// ENAMETOOLONG is the same refusal on Windows (32 KiB for the command line).
+const SPAWN_ERROR_CODES = new Set(["ENOENT", "EACCES", "EPERM", "ENOTDIR", "ENOEXEC", "E2BIG", "ENAMETOOLONG"]);
+const NON_RETRYABLE_SPAWN_CODES = new Set(["ENOENT", "E2BIG", "ENAMETOOLONG"]);
 
 export function classifyStartFailure(error: unknown): FailureInfo {
   const code = (error as NodeJS.ErrnoException)?.code;
@@ -211,6 +230,8 @@ class Daemon {
   private startupReconcilePromise: Promise<void> = Promise.resolve();
   private sessionLocks = new Set<string>();
   private autoResumeStarted = false;
+  // Logs recover() is still draining for harnesses that are already gone.
+  private readonly recoveryDrains: Promise<void>[] = [];
   private reservedSessionIds = new Set<string>();
   // Sessions recover() revived from a store-busy failure: the sequence the
   // drain starts after, and the log mtime when the harness is already dead.
@@ -493,9 +514,13 @@ class Daemon {
     const maxAgeHours = typeof config.maxAgeHours === "number" && Number.isFinite(config.maxAgeHours)
       ? config.maxAgeHours
       : 24;
-    void this.autoResumeInterruptedSessions(maxAgeHours).catch((error: unknown) => {
-      appendDaemonLog(`auto-resume boot scan failed: ${errorMessage(error)}`);
-    });
+    // A session lost to a shutdown nobody signaled turns `interrupted` only
+    // once its log is drained, so scan after that.
+    void Promise.allSettled(this.recoveryDrains)
+      .then(() => this.autoResumeInterruptedSessions(maxAgeHours))
+      .catch((error: unknown) => {
+        appendDaemonLog(`auto-resume boot scan failed: ${errorMessage(error)}`);
+      });
   }
 
   private async autoResumeInterruptedSessions(maxAgeHours: number): Promise<void> {
@@ -637,7 +662,8 @@ class Daemon {
       const metadata = readSessionProcessMetadata(s.id);
       const pid = metadata?.pid ?? s.pid;
       const recordedStart = metadata?.pidStartTime ?? s.pidStartTime;
-      const processPresent = pid != null && processAlive(pid);
+      const rebooted = rebootedSince(s);
+      const processPresent = pid != null && processAlive(pid) && !rebooted;
       const currentStart = pid != null ? processStartTime(pid) : undefined;
       const pidReused =
         processPresent &&
@@ -695,6 +721,7 @@ class Daemon {
             logOffset: s.logOffset,
             stderrOffset: s.stderrOffset,
             ...(logGeneration > 0 ? { logGeneration } : {}),
+            lostToShutdown: !healing && !alive && (rebooted || !shutdownIsSignaled()),
           });
         } catch (e) {
           // Corrupt log / fs failure: fall back to the legacy marking.
@@ -717,7 +744,8 @@ class Daemon {
         if (alive) {
           this.sessions.setStatus(s.id, "working", { lastEvent: "reattached after daemon restart" });
         }
-        void this.attachDriverEvents(s.id, driver, drvSession);
+        const drained = this.attachDriverEvents(s.id, driver, drvSession);
+        if (!alive) this.recoveryDrains.push(drained);
         continue;
       }
 
@@ -1713,9 +1741,6 @@ class Daemon {
         let gitInstalled = false;
         let gitVersion: string | undefined;
         try {
-          const { execFile } = await import("node:child_process");
-          const { promisify } = await import("node:util");
-          const execFileAsync = promisify(execFile);
           const { stdout } = await execFileAsync("git", ["--version"], { timeout: 3000 });
           gitInstalled = true;
           gitVersion = stdout.trim();
@@ -2500,7 +2525,8 @@ class Daemon {
           this.cooldowns.clear(current.agent);
         }
       } else if (ev.type === "session.failed") {
-        this.sessions.setStatus(sessionId, "failed", { lastEvent: ev.error.slice(0, 200), failure: ev.failure });
+        const status = ev.failure?.code === "SHUTDOWN" ? "interrupted" : "failed";
+        this.sessions.setStatus(sessionId, status, { lastEvent: ev.error.slice(0, 200), failure: ev.failure });
       } else if (ev.type === "tool.started") {
         this.sessions.update(sessionId, { lastEvent: `tool: ${ev.tool.name}` });
       } else if (ev.type === "message.queued") {
