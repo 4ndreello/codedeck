@@ -347,7 +347,7 @@ describe("opencode theme", () => {
   });
 
   it("resolves the user themes dir from XDG or home", () => {
-    expect(userThemesDir("/home/u", "/xdg")).toBe("/xdg/opencode/themes");
+    expect(userThemesDir("/home/u", "/xdg")).toBe(path.join("/xdg", "opencode", "themes"));
     expect(userThemesDir("/home/u", "")).toBe(path.join("/home/u", ".config", "opencode", "themes"));
     vi.stubEnv("XDG_CONFIG_HOME", "");
     expect(userThemesDir("/home/u")).toBe(

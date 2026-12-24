@@ -53,6 +53,28 @@ jobs:
       # here covers both Node versions off a checkout that is already built.
       - run: ./scripts/pty-gate.sh
 
+  windows:
+    # The daemon, the process lookup and the paths all take a different branch
+    # on Windows, and nothing above runs any of them. There is no pty gate: it
+    # needs script(1), which Windows does not have, and `open` falls back to
+    # inheriting the terminal there. One Node version is enough, since what
+    # changes between them is already covered above.
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+
+      - run: npm ci --ignore-scripts
+
+      - run: npm run build
+
+      - run: npm test
+
   plugin:
     # The plugin ships inside the package, so a broken manifest is a broken
     # release. `plugin validate` covers the manifest and agent frontmatter,

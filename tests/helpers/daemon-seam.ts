@@ -41,7 +41,12 @@ export interface DaemonTestSeam {
   recover(): Promise<void>;
 }
 
+// Windows cannot delete a directory while a database in it is open, so
+// removeTempDir closes whatever daemon a test drove and left behind.
+const driven = new Set<Daemon>();
+
 export function seam(daemon: Daemon): DaemonTestSeam {
+  driven.add(daemon);
   // Tests drive private lifecycle methods directly (no socket/server started).
   return daemon as unknown as DaemonTestSeam;
 }
@@ -49,6 +54,7 @@ export function seam(daemon: Daemon): DaemonTestSeam {
 export function cleanupDaemon(daemon: Daemon | undefined): void {
   if (!daemon) return;
   const daemonSeam = seam(daemon);
+  driven.delete(daemon);
   const daemonState = daemon as unknown as { shuttingDown: boolean; server?: net.Server };
   try { daemonState.shuttingDown = true; } catch {}
   try { daemonState.server?.close(); } catch {}
@@ -61,7 +67,7 @@ export function seed(daemon: Daemon, id: string, status: SessionStatus = "workin
     id,
     agent: "claude",
     status,
-    cwd: "/tmp",
+    cwd: os.tmpdir(),
     createdAt: now,
     updatedAt: now,
     ...extra,
@@ -93,7 +99,9 @@ export function makeTempDir(prefix: string): string {
 }
 
 export function removeTempDir(dir: string | undefined): void {
-  if (dir) fs.rmSync(dir, { recursive: true, force: true });
+  if (process.platform === "win32") for (const daemon of [...driven]) cleanupDaemon(daemon);
+  // The retries cover a file a dying child or a virus scanner still holds.
+  if (dir) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 }
 
 export interface DaemonTestContext {

@@ -212,7 +212,8 @@ describe("quota readers", () => {
     expect(readCodexQuota({ codexHome: path.join(tempDir("codedeck-codex-"), "missing") })).toBeUndefined();
   });
 
-  it.skipIf(typeof process.getuid === "function" && process.getuid() === 0)("skips an unreadable rollout and falls back to an older one", () => {
+  // Root reads everything, and Windows has no mode bits to take reading away.
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("skips an unreadable rollout and falls back to an older one", () => {
     const codexHome = tempDir("codedeck-codex-");
     const dir = path.join(codexHome, "sessions", "2026", "12", "20");
     fs.mkdirSync(dir, { recursive: true });

@@ -490,7 +490,8 @@ describe("orchestrator usage daemon methods", () => {
     expect(secondTotal).toBe(6);
   });
 
-  it("accepts an in-project symlink and rejects an outside-project symlink", async () => {
+  // Creating a file symlink takes a privilege on Windows.
+  it.skipIf(process.platform === "win32")("accepts an in-project symlink and rejects an outside-project symlink", async () => {
     seedOpen("row-path-validation");
     const insideId = "native-inside-link";
     const insidePath = transcriptFile(insideId);

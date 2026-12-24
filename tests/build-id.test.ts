@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { computeBuildId, distRootFor } from "../src/daemon/build-id.js";
 
@@ -40,6 +41,7 @@ describe("computeBuildId", () => {
 
 describe("distRootFor", () => {
   it("returns the directory two levels above the module file", () => {
-    expect(distRootFor("file:///x/dist/daemon/daemon.js")).toBe("/x/dist");
+    const dist = path.resolve("/x/dist");
+    expect(distRootFor(pathToFileURL(path.join(dist, "daemon", "daemon.js")).href)).toBe(dist);
   });
 });
