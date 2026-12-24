@@ -86,7 +86,7 @@ function request(
 ): Promise<ResponseValue> {
   return new Promise((resolve, reject) => {
     const method = options.method ?? "GET";
-    const host = options.host ?? `127.0.0.1:${handle.port}`;
+    const host = options.host ?? `codedeck.localhost:${handle.port}`;
     const headers: Record<string, string> = { host, cookie: `codedeck_ui_token_${handle.port}=${handle.security.token}` };
     if (options.auth) headers.origin = `http://${host}`;
     if (options.body !== undefined) headers["content-type"] = "application/json";
