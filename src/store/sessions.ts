@@ -44,6 +44,7 @@ export interface SessionRow {
   pending_at: string | null;
   card_id: number | null;
   dismissed_at: string | null;
+  retry_at: string | null;
 }
 
 interface UsageLegacyRow {
@@ -114,6 +115,7 @@ function rowToSession(row: SessionRow): Session {
     pendingMessage: row.pending_message ?? undefined,
     pendingAt: row.pending_at ?? undefined,
     dismissedAt: row.dismissed_at ?? undefined,
+    retryAt: row.retry_at ?? undefined,
     logOffset: row.log_offset ?? undefined,
     stderrOffset: row.stderr_offset ?? undefined,
   };
@@ -124,7 +126,7 @@ export const PS_RECENT_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 type SessionUpdate = Omit<
   Partial<Session>,
-  "completedAt" | "failure" | "lastEvent" | "pid" | "pidStartTime" | "nativeSessionId" | "effort"
+  "completedAt" | "failure" | "lastEvent" | "pid" | "pidStartTime" | "nativeSessionId" | "effort" | "retryAt"
 > & {
   completedAt?: Date | null;
   failure?: FailureInfo | null;
@@ -133,6 +135,7 @@ type SessionUpdate = Omit<
   pidStartTime?: string | null;
   nativeSessionId?: string | null;
   effort?: ReasoningEffort | null;
+  retryAt?: string | null;
 };
 
 export class AmbiguousSessionIdError extends Error {
@@ -155,12 +158,13 @@ export class SessionStore {
         pid_start_time, created_at, updated_at, completed_at,
         usage_input_tokens, usage_output_tokens, usage_cached_tokens, usage_cost,
         last_event, effort, fast, sandbox, dangerously_bypass_approvals_and_sandbox, failure, log_offset, stderr_offset,
-        run_id, origin, pending_message, pending_at, parent_id, role, card_id, dismissed_at
+        run_id, origin, pending_message, pending_at, parent_id, role, card_id, dismissed_at,
+        retry_at
       ) VALUES (
         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-        ?, ?, ?, ?, ?, ?
+        ?, ?, ?, ?, ?, ?, ?
       )
     `);
     stmt.run(
@@ -200,6 +204,7 @@ export class SessionStore {
       session.role ?? null,
       session.cardId ?? null,
       session.dismissedAt ?? null,
+      session.retryAt ?? null,
     );
   }
 
@@ -254,6 +259,22 @@ export class SessionStore {
       `SELECT * FROM sessions WHERE status IN ('starting','working','needs_input','idle') ORDER BY updated_at DESC`,
     ).all() as unknown as SessionRow[];
     return rows.map(rowToSession);
+  }
+
+  /** Sessions waiting out a usage limit whose time is up at `now`, oldest first. */
+  listRetryDue(now: Date): Session[] {
+    const rows = this.db.prepare(
+      `SELECT * FROM sessions WHERE status = 'idle' AND retry_at <= ? ORDER BY retry_at ASC`,
+    ).all(now.toISOString()) as unknown as SessionRow[];
+    return rows.map(rowToSession);
+  }
+
+  /** When the next waiting session is due (ms), or undefined when none waits. */
+  nextRetryAt(): number | undefined {
+    const row = this.db.prepare(
+      `SELECT MIN(retry_at) AS at FROM sessions WHERE status = 'idle' AND retry_at IS NOT NULL`,
+    ).get() as { at: string | null };
+    return row.at === null ? undefined : Date.parse(row.at);
   }
 
   // Rows the pre-STORE_BUSY event loop failed on a locked SQLite store
@@ -333,6 +354,7 @@ export class SessionStore {
       pending_message: patch.pendingMessage === undefined ? undefined : (patch.pendingMessage ?? null),
       pending_at: patch.pendingAt === undefined ? undefined : (patch.pendingAt ?? null),
       dismissed_at: patch.dismissedAt === undefined ? undefined : (patch.dismissedAt ?? null),
+      retry_at: patch.retryAt === undefined ? undefined : (patch.retryAt ?? null),
     };
 
     for (const [col, val] of Object.entries(map)) {
@@ -355,6 +377,8 @@ export class SessionStore {
     const patch: SessionUpdate & { status: SessionStatus } = { status, updatedAt: new Date(), ...extra };
     if (status === "completed" || status === "failed" || status === "stopped" || status === "orphaned" || status === "interrupted") {
       patch.completedAt = new Date();
+      // A finished session never comes back by itself.
+      patch.retryAt = null;
     }
     this.update(id, patch);
   }

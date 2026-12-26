@@ -211,8 +211,8 @@ T14 -> T15
 
 **Done when**:
 
-- [ ] Todo status terminal apaga `retry_at`; banco antigo ganha a coluna
-- [ ] Gate passa: `npx vitest run tests/session-store.test.ts && npx tsc --noEmit -p .`
+- [x] Todo status terminal apaga `retry_at`; banco antigo ganha a coluna
+- [x] Gate passa: `npx vitest run tests/session-store.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: integration
 **Gate**: full

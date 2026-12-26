@@ -250,6 +250,7 @@ export class Database {
       ["parent_id", "TEXT"],
       ["role", "TEXT"],
       ["card_id", "INTEGER"],
+      ["retry_at", "TEXT"],
     ];
     for (const [name, type] of additions) {
       if (!existing.has(name)) this.db.exec(`ALTER TABLE sessions ADD COLUMN ${name} ${type}`);

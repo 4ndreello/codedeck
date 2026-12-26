@@ -78,6 +78,9 @@ export interface Session {
   createdAt: Date;
   updatedAt: Date;
   completedAt?: Date;
+  // ISO instant when a session waiting out a usage limit goes on by itself.
+  // It waits while status is idle; see isWaitingOnLimit.
+  retryAt?: string;
   usage?: SessionUsage;
   lastEvent?: string;
   failure?: FailureInfo;
@@ -140,4 +143,20 @@ export function generateBranchName(slug: string, sessionId: string): string {
     .replace(/^-|-$/g, "")
     .slice(0, 30) || "task";
   return `ra/${clean}-${sessionId}`;
+}
+
+/** The session ran out of quota and is waiting for `retryAt` to continue. */
+export function isWaitingOnLimit<T extends { status: string; retryAt?: string | null }>(
+  session: T,
+): session is T & { retryAt: string } {
+  return session.status === "idle" && typeof session.retryAt === "string";
+}
+
+/** `05:12` today, `Dec 27 05:12` on another day, in the local time zone. */
+export function formatRetryAt(retryAt: string, now: Date = new Date()): string {
+  const at = new Date(retryAt);
+  if (Number.isNaN(at.getTime())) return retryAt;
+  const time = `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+  if (at.toDateString() === now.toDateString()) return time;
+  return `${at.toLocaleString("en-US", { month: "short", day: "numeric" })} ${time}`;
 }
