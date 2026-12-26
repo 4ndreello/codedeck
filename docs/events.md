@@ -84,7 +84,7 @@ A session's log can hold more than one terminal event (`session.completed` or `s
 | `USAGE_LIMIT` | `infra` | true | the harness account hit its usage limit; may carry `resetsAt` |
 | `UNKNOWN` | `harness` | true | an error with no known signature: a harness-reported error none of the patterns match, a driver exception, or a start failure with no system error code |
 
-`USAGE_LIMIT` is detected for codex, antigravity and opencode, the harnesses with captured samples.
+`USAGE_LIMIT` is detected for claude, codex, antigravity and opencode, the harnesses with captured samples.
 
 ## Exit codes
 
@@ -95,4 +95,4 @@ A session's log can hold more than one terminal event (`session.completed` or `s
 | 0 | completed or stopped, or interrupted without an infra failure |
 | 1 | `blame: task`, or a failed or orphaned session with no `failure`: change the task |
 | 2 | `blame: harness` (failed or orphaned): the harness crashed; resume with `send` or retry when `retryable` |
-| 3 | `blame: infra`: no tier left after `USAGE_LIMIT`, daemon, worktree, spawn, or an `interrupted` session after shutdown. Also CLI usage errors before a session starts (no effort bound, invalid model or effort, unknown card) and a session `wait` cannot look up |
+| 3 | `blame: infra`: no tier left after `USAGE_LIMIT` and no wait for the reset, daemon, worktree, spawn, or an `interrupted` session after shutdown. Also CLI usage errors before a session starts (no effort bound, invalid model or effort, unknown card) and a session `wait` cannot look up |

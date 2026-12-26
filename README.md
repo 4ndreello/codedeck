@@ -6,7 +6,7 @@ The local runtime another agent calls to run coding agents. An orchestrator hand
 
 CodeDeck is not an agent. It supervises the harnesses you already use (Claude Code, Codex, OpenCode, OMP, Antigravity and Grok) and gives the agent on top of them four guarantees:
 
-- **Quota fallback.** Each role has up to three tiers. A `run --role` worker that hits `USAGE_LIMIT` continues on the next tier under the same session ID, and the exhausted harness goes on cooldown until the reset time it reported, or for `tiers.cooldownMinutes`. Detection covers codex, antigravity and opencode today. See [Role tiers and cooldowns](#role-tiers-and-cooldowns).
+- **Quota fallback.** Each role has up to three tiers. A `run --role` worker that hits `USAGE_LIMIT` continues on the next tier under the same session ID, and the exhausted harness goes on cooldown until the reset time it reported, or for `tiers.cooldownMinutes`. With no tier left, the session waits and continues by itself when the quota is back. Detection covers claude, codex, antigravity and opencode today. See [Role tiers and cooldowns](#role-tiers-and-cooldowns) and [Waiting out a usage limit](#waiting-out-a-usage-limit).
 - **A failure contract.** A failed run ends with `session.failed` carrying `failure { code, blame, retryable }`, and `run`/`wait` exit with `0` to `3`, so the caller branches on facts instead of parsing error text. A harness that dies without a terminal frame is reported as a failure, never as a silent `completed`. See [Agent contract](#agent-contract).
 - **One event stream.** Every harness's output is normalized to the same `AgentEvent` types, with the original payload kept as `raw`. See [Normalized events](#normalized-events).
 - **Recovery.** Harnesses run detached from the daemon, so a daemon restart reattaches to running sessions, and a reboot or logout leaves them `interrupted` with `code: SHUTDOWN`, ready to resume with `send`. See [Daemon restart resilience](#daemon-restart-resilience) and [Power loss and resume](#power-loss-and-resume).
@@ -102,8 +102,8 @@ Codedeck is consumed by agents as a subprocess, so failures are machine-readable
   work (`task` → fix the code) from a setup problem (`infra`).
 - Account usage limits emit `failure.code = "USAGE_LIMIT"` with `blame: "infra"`,
   `retryable: true`, and an optional ISO 8601 `resetsAt` when the harness reports a
-  reset countdown. Usage-limit detection currently covers `codex`, `antigravity`,
-  and `opencode` only; `claude`, `grok`, and `omp` have no captured samples yet.
+  reset time. Usage-limit detection currently covers `claude`, `codex`,
+  `antigravity`, and `opencode`; `grok` and `omp` have no captured samples yet.
 - The same object is hydrated on the session row: `codedeck show <id> --json`
   → `session.failure`.
 - A harness death without a terminal frame is reported as `session.failed`
@@ -117,7 +117,7 @@ AgentEvent =
   | tool.started | tool.completed | file.changed
   | permission.requested | permission.resolved
   | usage.updated | turn.completed
-  | session.completed | session.failed | session.fallback | error
+  | session.completed | session.failed | session.fallback | session.waiting | error
 ```
 
 This is event schema v1, frozen: every event carries `schemaVersion: 1`, and [docs/events.md](docs/events.md) lists each type's fields, the failure codes, the exit codes and which changes would need a v2.
@@ -142,6 +142,8 @@ continues on the next tier.
 A harness that hits `USAGE_LIMIT` enters a persistent cooldown until `resetsAt`, or
 for `tiers.cooldownMinutes` (default `60`) when no reset time is reported. New role
 runs skip harnesses on cooldown and emit `session.fallback` with `reason: "COOLDOWN"`.
+On opencode the cooldown covers only the provider that ran out (the part of the model
+before the first `/`), so a limit on `opencode-go/*` leaves `openrouter/*` available.
 
 ```json
 {
@@ -161,6 +163,36 @@ runs skip harnesses on cooldown and emit `session.fallback` with `reason: "COOLD
 }
 ```
 
+### Waiting out a usage limit
+
+When a `run` session hits `USAGE_LIMIT` and has no tier left (or no role), it does not
+fail. It goes `idle` with a `retryAt`, writes a `session.waiting` event, and continues
+the same conversation one second after the reset, or after `tiers.cooldownMinutes` when
+the harness named no reset. `run` and `wait` keep blocking meanwhile.
+
+- `codedeck ps` shows `⏸ limit 05:12`, `codedeck show <id>` prints `Retry at`, and the
+  Runs page shows the time.
+- If another tier of the role opens first, the session moves to it.
+- A limit that comes back before the agent ran any tool waits 1, 2, 4… up to 60 minutes
+  more each time.
+- The wait survives a daemon restart and a suspend. The machine has to be awake to
+  continue: after a suspend it does so within 30 seconds.
+- `codedeck stop <id>` cancels the wait. `codedeck send <id>` queues the message for
+  after the retried turn; to go now, `stop` and then `send`.
+- When the reset is further than `limitRetry.maxWaitHours` (default `12`) from the first
+  wait, the session fails with `USAGE_LIMIT` and exit code 3.
+
+To fail at once instead of waiting, turn it off:
+
+```json
+{
+  "limitRetry": { "enabled": false, "maxWaitHours": 12 }
+}
+```
+
+`open` sessions are not covered, since the harness runs in your terminal. On a temporary
+`429` opencode itself sleeps without printing anything, so the session stays `working`.
+
 ### Exit codes (`codedeck run`, `codedeck wait` and `codedeck logs --follow`)
 
 | Code | Meaning |
@@ -168,7 +200,7 @@ runs skip harnesses on cooldown and emit `session.fallback` with `reason: "COOLD
 | 0 | session completed or stopped |
 | 1 | task failed — the agent's work failed; retrying unchanged won't help |
 | 2 | harness crashed (EPIPE, signal, unhandled rejection) — retryable |
-| 3 | infra — `USAGE_LIMIT` (when no fallback remains), daemon, worktree, spawn, or usage errors; `interrupted` sessions after power loss |
+| 3 | infra — `USAGE_LIMIT` (when no fallback remains and the wait is off or too long), daemon, worktree, spawn, or usage errors; `interrupted` sessions after power loss |
 
 Every command exits 3 on a usage error (bad option, missing argument, unknown
 command) or an unexpected error.

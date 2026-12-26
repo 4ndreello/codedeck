@@ -63,7 +63,7 @@ How you wait depends on whether your harness can wake you:
 
 ## Completion contract
 
-Five statuses are terminal: `completed`, `failed`, `stopped`, `orphaned`, `interrupted`. `starting`, `working`, `needs_input`, and `idle` are still active. Only `completed` is success. The other four are failures, so carry their detail into your report.
+Five statuses are terminal: `completed`, `failed`, `stopped`, `orphaned`, `interrupted`. `starting`, `working`, `needs_input`, and `idle` are still active. `idle` with a `retryAt` (`⏸ limit 05:12` in `ps`) means the account ran out of quota: the session continues by itself at that time and `wait` keeps blocking, so leave it alone and never dispatch the same task again. Only `completed` is success. The other four are failures, so carry their detail into your report.
 
 The exit code alone is not enough. It is the process status of `codedeck wait`, not a field in the JSON, and it flattens distinct outcomes, since `stopped` reports exit 0. Read `.status` from the `--json` output and decide from that.
 
@@ -72,9 +72,9 @@ The exit code alone is not enough. It is the process status of `codedeck wait`, 
 | 0 | completed or stopped |
 | 1 | task failed, rerunning the same prompt will not help |
 | 2 | harness crashed, retryable |
-| 3 | infra error (`USAGE_LIMIT` when no fallback remains), or `interrupted` by power loss |
+| 3 | infra error (`USAGE_LIMIT` when no fallback remains and the reset is too far to wait for), or `interrupted` by power loss |
 
-When `agents.<role>.fallbacks` is configured (capped at 3 tiers per role: the primary binding plus up to 2 fallbacks), the daemon handles `USAGE_LIMIT` automatically: it keeps the same session ID, emits a `session.fallback` event, and continues on the next tier in the same working directory. A harness that hits `USAGE_LIMIT` enters cooldown until `resetsAt` (when reported) or for `tiers.cooldownMinutes` (default `60`), so subsequent role runs skip it and report the skip on stderr. Usage-limit detection currently covers `codex`, `antigravity`, and `opencode` only.
+When `agents.<role>.fallbacks` is configured (capped at 3 tiers per role: the primary binding plus up to 2 fallbacks), the daemon handles `USAGE_LIMIT` automatically: it keeps the same session ID, emits a `session.fallback` event, and continues on the next tier in the same working directory. A harness that hits `USAGE_LIMIT` enters cooldown until `resetsAt` (when reported) or for `tiers.cooldownMinutes` (default `60`), so subsequent role runs skip it and report the skip on stderr. With no tier left, the session waits for the reset and then continues the same conversation, unless the config sets `limitRetry.enabled` to `false` or the reset is more than `limitRetry.maxWaitHours` (default `12`) away. Usage-limit detection covers `claude`, `codex`, `antigravity`, and `opencode`.
 
 An `interrupted` session was cut off by a shutdown, not finished. Resume it with `codedeck send <id> "continue"`.
 

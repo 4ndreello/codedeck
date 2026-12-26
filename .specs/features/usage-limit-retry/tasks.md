@@ -308,8 +308,8 @@ T14 -> T15
 
 **Done when**:
 
-- [ ] Config, evento, cooldown por provider e o efeito em `run`/`wait` descritos
-- [ ] Gate passa: `npm run build && npx vitest run`
+- [x] Config, evento, cooldown por provider e o efeito em `run`/`wait` descritos
+- [x] Gate passa: `npm run build && npx vitest run`
 
 **Tests**: none
 **Gate**: build

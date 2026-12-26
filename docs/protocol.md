@@ -32,9 +32,10 @@ stream para aguardar sem polling no consumidor.
 `session.failed` pode incluir `failure` com `code`, `blame` (`harness`, `task`
 ou `infra`) e `retryable`; agentes não precisam interpretar texto de erro.
 Para limite de conta, `failure.code` é `USAGE_LIMIT` (`blame: "infra"`,
-`retryable: true`, exit code `3` quando não há fallback restante) e pode trazer
-`resetsAt` em ISO 8601 quando o harness informa o tempo de reset. A detecção de
-`USAGE_LIMIT` cobre apenas `codex`, `antigravity` e `opencode`.
+`retryable: true`, exit code `3` quando não há fallback restante nem espera pelo
+reset) e pode trazer `resetsAt` em ISO 8601 quando o harness informa o tempo de
+reset. A detecção de `USAGE_LIMIT` cobre `claude`, `codex`, `antigravity` e
+`opencode`.
 
 Os eventos seguem o schema v1 ([events.md](events.md)): todo evento persistido
 ou enviado pelo socket traz `schemaVersion: 1`, inclusive os gravados antes do
@@ -61,8 +62,30 @@ para o cooldown quando a falha não informa `resetsAt`.
 - `session.list`: inclui `originAgent` (harness do primeiro `from`) nas sessões
   que tiveram `session.fallback`. Aceita `limit` (inteiro de 1 a 1000, padrão
   100): quantas sessões devolver, das mais recentes para as mais antigas.
-- `doctor`: inclui `cooldowns` (lista de `{ harness, until, reason?, updatedAt }`)
-  com os cooldowns ativos no SQLite (`harness_cooldowns`).
+- `doctor`: inclui `cooldowns` (lista de
+  `{ harness, provider?, until, reason?, updatedAt }`) com os cooldowns ativos no
+  SQLite (`provider_cooldowns`). `provider` só aparece no opencode, onde o limite
+  vale para o provider do modelo e não para o harness inteiro.
+
+## Espera do limite de uso
+
+Sem próximo tier, uma sessão que bate em `USAGE_LIMIT` espera o reset em vez de
+falhar. `limitRetry` no `config.json` controla isso: `enabled` (padrão `true`) e
+`maxWaitHours` (padrão `12`, contado da primeira espera sem progresso).
+
+- A linha fica `idle` com `retryAt` (ISO 8601), sem `pid` e sem `failure`.
+  `idle` com `retryAt` quer dizer "volta sozinha", não "parada".
+- `session.waiting`: evento não terminal com `reason` (`"USAGE_LIMIT"`), `until`
+  (igual a `retryAt`), `attempt` e `since`. O `session.failed` do limite fica
+  gravado logo antes dele, mas só o `session.waiting` vai para os assinantes.
+- No horário, o daemon manda um novo turno para a mesma conversa nativa. O
+  `turn.started` que ele abre sozinho traz `raw.continuation: true`. Se o tier
+  atual segue sem cota e outro abriu, a sessão muda para ele com um
+  `session.fallback`.
+- `session.send` numa sessão em espera responde `queued: true` e sai depois do
+  turno retomado. `session.stop` cancela a espera.
+- A espera é só a linha no banco: sobrevive ao restart do daemon, e uma sessão
+  que venceu com ele parado retoma no boot.
 
 Processos de harness são destacados e escrevem em `~/.codedeck/logs/`; se o
 daemon reiniciar, ele reatacha pelo PID + identidade de início persistidos e
