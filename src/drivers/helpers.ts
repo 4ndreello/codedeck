@@ -91,7 +91,10 @@ export function spawnDetached(opts: {
   try {
     const proc = spawn(target.cmd, target.args, {
       cwd: opts.cwd,
-      env: { ...process.env, ...opts.env },
+      // opencode works in $PWD and not in its cwd, and the daemon's own is
+      // wherever it was started: a worker would leave its worktree alone and
+      // write in the human's checkout, or in another project.
+      env: { ...process.env, PWD: opts.cwd, ...opts.env },
       detached: true,
       windowsHide: true,
       windowsVerbatimArguments: target.windowsVerbatimArguments,
