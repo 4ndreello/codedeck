@@ -6,23 +6,28 @@ import { createRuntimeHooks } from "../src/drivers/session-driver.js";
 import { parseCodexLine } from "../src/drivers/codex/parser.js";
 import { SessionRuntime } from "../src/drivers/session-runtime.js";
 import { Daemon } from "../src/daemon/daemon.js";
-import { makeTempDir, removeTempDir, seam, seed } from "./helpers/daemon-seam.js";
+import { makeTempDir, removeTempDir, restoreEnv, seam, seed } from "./helpers/daemon-seam.js";
 
 let codedeckDir: string;
 let daemon: Daemon | undefined;
 const originalCodedeckDir = process.env.CODEDECK_DIR;
+const originalConfigDir = process.env.CODEDECK_CONFIG_DIR;
 
 beforeEach(() => {
   codedeckDir = makeTempDir("codex-terminal-daemon-");
   process.env.CODEDECK_DIR = codedeckDir;
+  // The failed turn here is a usage limit: without this the session would wait
+  // for the reset instead of ending.
+  process.env.CODEDECK_CONFIG_DIR = codedeckDir;
+  fs.writeFileSync(path.join(codedeckDir, "config.json"), JSON.stringify({ limitRetry: { enabled: false } }));
   daemon = new Daemon();
 });
 
 afterEach(() => {
   try { if (daemon) seam(daemon).db.close(); } catch {}
   daemon = undefined;
-  if (originalCodedeckDir === undefined) delete process.env.CODEDECK_DIR;
-  else process.env.CODEDECK_DIR = originalCodedeckDir;
+  restoreEnv("CODEDECK_DIR", originalCodedeckDir);
+  restoreEnv("CODEDECK_CONFIG_DIR", originalConfigDir);
   removeTempDir(codedeckDir);
 });
 
