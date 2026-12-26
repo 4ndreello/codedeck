@@ -210,7 +210,8 @@ export function extractOriginalPrompt(events: readonly AgentEvent[]): string | u
 }
 
 export interface PendingBootFallback {
-  mode: "emit_and_start" | "start_only";
+  /** "restart" runs the current tier again from the original prompt. */
+  mode: "emit_and_start" | "start_only" | "restart";
   index: number;
   from?: RoleTier;
   to: RoleTier;

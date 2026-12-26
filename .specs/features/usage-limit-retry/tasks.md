@@ -244,9 +244,9 @@ T14 -> T15
 
 **Done when**:
 
-- [ ] Espera, retomada, recomeço sem id nativo, troca de tier, nova espera e desistência cobertos
-- [ ] Frame duplicado do codex não derruba a espera
-- [ ] Gate passa: `npx vitest run tests/daemon-limit-retry.test.ts tests/daemon-fallback.test.ts tests/daemon-cooldown.test.ts && npx tsc --noEmit -p .`
+- [x] Espera, retomada, recomeço sem id nativo, troca de tier, nova espera e desistência cobertos
+- [x] Frame duplicado do codex não derruba a espera
+- [x] Gate passa: `npx vitest run tests/daemon-limit-retry.test.ts tests/daemon-fallback.test.ts tests/daemon-cooldown.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: integration
 **Gate**: full
@@ -261,8 +261,8 @@ T14 -> T15
 
 **Done when**:
 
-- [ ] Crash entre disparar e gravar o PID volta para a espera
-- [ ] Gate passa: `npx vitest run tests/daemon-limit-retry.test.ts tests/power- tests/send-queue.test.ts && npx tsc --noEmit -p .`
+- [x] Crash entre disparar e gravar o PID volta para a espera
+- [x] Gate passa: `npx vitest run tests/daemon-limit-retry.test.ts tests/power- tests/send-queue.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: integration
 **Gate**: full

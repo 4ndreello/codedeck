@@ -224,6 +224,7 @@ describe("Daemon harness cooldowns (TIER-14..TIER-16)", () => {
     registerDrivers(codex);
     env.writeConfig({
       tiers: { cooldownMinutes: 25 },
+      limitRetry: { enabled: false },
       agents: {
         general: { harness: "codex", model: "gpt-5", effort: "high" },
       },
@@ -359,6 +360,7 @@ describe("Daemon harness cooldowns (TIER-14..TIER-16)", () => {
     const codex = makeFakeDriver("codex", { eventsForStart: (start) => [usageLimit(start.sessionId)] });
     registerDrivers(opencode, codex);
     env.writeConfig({
+      limitRetry: { enabled: false },
       agents: {
         general: {
           harness: "claude",
