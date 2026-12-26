@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/4ndreello/codedeck/compare/v0.8.1...v0.9.0) (2026-12-26)
+
+
+### Features
+
+* **daemon:** Wait out usage limits and resume by itself ([#208](https://github.com/4ndreello/codedeck/issues/208)) ([015db68](https://github.com/4ndreello/codedeck/commit/015db68816c8a7abff257621edba3172b8f3f00d))
+
 ## [0.8.1](https://github.com/4ndreello/codedeck/compare/v0.8.0...v0.8.1) (2026-12-24)
 
 
