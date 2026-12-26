@@ -4,6 +4,7 @@ import type { AgentEvent } from "../core/events.js";
 import type { Claim } from "../store/claims.js";
 import type { CardColumn } from "../core/board.js";
 import type { Card, CardEvent } from "../store/board.js";
+import type { Night } from "../store/nights.js";
 
 export type RequestMethod =
   | "session.create"
@@ -33,6 +34,9 @@ export type RequestMethod =
   | "board.note"
   | "board.archive"
   | "board.log"
+  | "night.start"
+  | "night.get"
+  | "night.stop"
   | "daemon.stop"
   | "doctor"
   | "models.list"
@@ -382,6 +386,43 @@ export interface ArchiveCardRequest {
 export interface CardLogRequest {
   method: "board.log";
   params: { cardId: number };
+}
+
+export interface StartNightParams {
+  project: string;
+  cwd: string;
+  /** ISO 8601, within the next 24 hours. */
+  until: string;
+  goal?: string;
+}
+
+export interface StartNightRequest {
+  method: "night.start";
+  params: StartNightParams;
+}
+
+/** `night.stop` moves the end to now; the closing turn still runs. */
+export interface NightRequest {
+  method: "night.get" | "night.stop";
+  params: { project: string };
+}
+
+export interface NightCardView {
+  id: number;
+  title: string;
+  stage: string;
+  ref: string | null;
+}
+
+export interface NightView {
+  night: Night;
+  session: Pick<Session, "id" | "agent" | "model" | "status" | "retryAt"> | null;
+  /** Every session under the orchestrator, not only what it dispatched itself. */
+  workers: Array<{ id: string; role?: string; cardId?: number; status: string }>;
+  /** Cards of the project that changed since the night began. */
+  cards: NightCardView[];
+  /** Notes on the night card: the report. */
+  notes: Array<{ at: string; author: string; text: string }>;
 }
 
 export type BoardRequest =

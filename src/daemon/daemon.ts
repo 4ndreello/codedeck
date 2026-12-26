@@ -9,6 +9,9 @@ import { ClaimsStore } from "../store/claims.js";
 import { BoardStore, CardArchivedError } from "../store/board.js";
 import { handleBoardRequest } from "./board-handlers.js";
 import { CooldownStore, cooldownProvider } from "../store/cooldowns.js";
+import { NightStore, type Night, type NightOutcome } from "../store/nights.js";
+import { NightRunner, type NightWorker } from "./night.js";
+import { handleNightRequest } from "./night-handlers.js";
 import { getPaths, ensureDirs } from "../config/paths.js";
 import { createIpcServer } from "./ipc.js";
 import { acquireInstanceLock, type InstanceLock } from "./instance-lock.js";
@@ -132,6 +135,9 @@ function withLiveStatus(s: Session): Session {
 
 // Send-queue cap: bytes, matching MAX_SEND_BODY_BYTES on the web route.
 const MAX_SEND_MESSAGE_BYTES = 64 * 1024;
+// How long a harness may take to exit after the end of its turn before the
+// daemon, wanting the next one, ends it.
+const EXIT_GRACE_MS = 10_000;
 // session.logs returns the newest events: a long session must show its end
 // (and its terminal frame, which `run` looks for), not its first page.
 const LOGS_TAIL_LIMIT = 1000;
@@ -252,6 +258,7 @@ class Daemon {
   private claims: ClaimsStore;
   private board: BoardStore;
   private cooldowns: CooldownStore;
+  private nights: NightStore;
   private usageLedger: UsageLedger;
   private nativeLinks: NativeLinkStore;
   // Git remote of each path the usage query groups by, cached for the
@@ -293,6 +300,22 @@ class Daemon {
       for (const session of this.sessions.listRetryDue(now)) void this.retryAfterLimit(session.id);
     },
     onError: (error) => appendDaemonLog(`usage limit retry check failed: ${errorMessage(error)}`),
+  });
+  // Keeps the orchestrator of every `codedeck night` going until its time.
+  private readonly nightRunner = new NightRunner({
+    running: () => this.nights.listRunning(),
+    session: (id) => this.sessions.getExact(id),
+    workers: (id, all) => this.nightWorkers(id, all),
+    wake: (id, message, restart) => this.wakeSession(id, message, restart),
+    // Insists: a turn left unrecorded would be opened again.
+    recordTurn: async (id, turn) => { await this.writeWhenFree(() => this.nights.recordTurn(id, turn)); },
+    stop: async (id) => {
+      const s = this.sessions.getExact(id);
+      if (s && isTerminalStatus(s.status)) await this.endLimitedTurn(s);
+      else await this.requestSelf("session.stop", { id });
+    },
+    finish: (night, outcome, summary) => this.finishNight(night, outcome, summary),
+    log: appendDaemonLog,
   });
   // Power-shutdown state. `shuttingDown` is set synchronously by the signal
   // handler so concurrent handleRequest calls are refused during the drain.
@@ -489,6 +512,7 @@ class Daemon {
     this.claims = new ClaimsStore(handle);
     this.board = new BoardStore(handle);
     this.cooldowns = new CooldownStore(handle);
+    this.nights = new NightStore(handle);
     this.usageLedger = new UsageLedger(handle);
     this.nativeLinks = new NativeLinkStore(handle);
   }
@@ -558,6 +582,7 @@ class Daemon {
 
     this.startAutoResume();
     this.limitRetry.arm();
+    this.nightRunner.arm();
   }
 
   private startAutoResume(): void {
@@ -1074,6 +1099,15 @@ class Daemon {
     }
 
     try {
+      if (method.startsWith("night.")) {
+        try {
+          send({ result: await this.answerNightRequest(method, (params || {}) as Record<string, unknown>) });
+        } catch (error) {
+          if (!(error instanceof CodedeckError)) throw error;
+          send({ error: { code: error.code, message: error.message, details: error.details } });
+        }
+        return;
+      }
       // Board methods live in their own module; this branch only routes them.
       // The sessions lookup and the served status come from the daemon, so a
       // card's column is computed from live session status (BOARD-56).
@@ -1688,6 +1722,12 @@ class Daemon {
         if (this.sessionLocks.has(s.id)) {
           send({ error: { code: "SESSION_BUSY", message: `Session ${s.id} has another lifecycle operation in progress` } });
           return;
+        }
+        if (isTerminalStatus(s.status) && this.nights.isRunning(s.id)) {
+          // Its last turn is over, but the night would open the next one.
+          this.sessions.setStatus(s.id, "stopped", { lastEvent: "stopped" });
+          send({ result: { ok: true } });
+          break;
         }
         const handle = driver.getHandle?.(s.id);
         const hasRuntime = handle !== undefined;
@@ -2418,9 +2458,9 @@ class Daemon {
     return typeof handle?.nativeSessionId === "string" ? handle.nativeSessionId : undefined;
   }
 
-  // A harness that reported its limit but never exited would share the native
-  // conversation and the log files with the retry. Returns false while the old
-  // turn may still be going; the scheduler asks again a second later.
+  // A harness that reported the end of its turn but never exited would share
+  // the native conversation and the log files with the next one. Returns false
+  // while the old turn may still be going; the caller asks again later.
   private async endLimitedTurn(s: Session): Promise<boolean> {
     const runtime = this.runtimeOf(s) as { done?: boolean; drained?: boolean } | undefined;
     if (runtime) {
@@ -2455,6 +2495,104 @@ class Daemon {
     return proven !== undefined;
   }
 
+  /**
+   * Opens a turn the daemon decided on by itself, for a session that is not
+   * running. `restart` leaves the conversation behind and starts over from the
+   * task. Returns false when it cannot take one right now. A turn that cannot
+   * start ends the session `failed`, like one that crashed.
+   */
+  private async wakeSession(sessionId: string, message: string, restart: boolean): Promise<boolean> {
+    const s = this.sessions.getExact(sessionId);
+    if (!s || this.shuttingDown || !isTerminalStatus(s.status)) return false;
+    if (this.sessionLocks.has(sessionId) || this.fallbackInFlight.has(sessionId)) return false;
+    const runtime = this.runtimeOf(s) as { done?: boolean; drained?: boolean } | undefined;
+    const exited = runtime ? runtime.done === true && runtime.drained === true : !this.pidMayBeLive(s);
+    if (!exited && Date.now() - (s.completedAt ?? s.updatedAt).getTime() < EXIT_GRACE_MS) return false;
+    this.sessionLocks.add(sessionId);
+    const resumes = !!s.nativeSessionId && !restart;
+    try {
+      if (!(await this.endLimitedTurn(s)) || this.shuttingDown) return false;
+      if (resumes) await this.runResumeTurn(s, message, CONTINUATION_RAW);
+      else this.sessions.setStatus(sessionId, "starting", { failure: null, completedAt: null });
+    } catch (e) {
+      if (this.shuttingDown) return false;
+      await this.recordStartFailure(sessionId, e);
+    } finally {
+      if (!this.shuttingDown) this.sessionLocks.delete(sessionId);
+    }
+    if (!resumes) {
+      const progress = deriveTierProgress(this.events.listByType(sessionId, "session.fallback"));
+      void this.executeFallback(sessionId, {
+        mode: "restart",
+        index: progress.currentTierIndex,
+        to: { harness: s.agent, model: s.model ?? "" },
+        logGeneration: progress.usageLimitFallbacks,
+      });
+    }
+    return true;
+  }
+
+  private nightWorkers(sessionId: string, all = false): NightWorker[] {
+    return this.sessions.listDescendants(sessionId)
+      .filter((s) => all || s.parentId === sessionId)
+      .map((s) => ({
+        id: s.id,
+        ...(s.role ? { role: s.role } : {}),
+        ...(s.cardId !== undefined ? { cardId: s.cardId } : {}),
+        status: withLiveStatus(s).status,
+        endedAtMs: (s.completedAt ?? s.updatedAt).getTime(),
+      }));
+  }
+
+  private async finishNight(night: Night, outcome: NightOutcome, summary: string): Promise<void> {
+    try {
+      // The note last: a busy store has the whole step taken again.
+      this.board.move(night.cardId, "review", "system");
+      this.board.note(night.cardId, summary, "system");
+    } catch (error) {
+      if (isStoreBusy(error)) throw error;
+      // Archived by hand meanwhile: the night still has to end.
+      appendDaemonLog(`night ${night.sessionId}: no report on card ${night.cardId}: ${errorMessage(error)}`);
+    }
+    await this.writeWhenFree(() => this.nights.finish(night.sessionId, outcome, new Date()));
+  }
+
+  private async answerNightRequest(method: string, params: Record<string, unknown>): Promise<unknown> {
+    return handleNightRequest(method, params, {
+      nights: this.nights,
+      board: this.board,
+      pluginDir: resolvePluginDir(),
+      tiers: () => resolveRoleTiers("orchestrator", loadConfig()),
+      session: (id) => this.sessions.getExact(id),
+      workers: (id) => this.nightWorkers(id, true),
+      createSession: async (tier, { rawPrompt, ...params }) => {
+        const { model, effort } = resolveTierStart(tier, undefined);
+        const result = await this.requestSelf("session.create", {
+          ...params,
+          agent: tier.harness,
+          model,
+          effort,
+          role: "orchestrator",
+          rawPrompt,
+          prompt: resolveRolePrompt(resolvePluginDir(), "orchestrator", rawPrompt),
+          worktree: false,
+          detach: true,
+        });
+        return (result as { session: Session }).session;
+      },
+      arm: () => this.nightRunner.arm(),
+    });
+  }
+
+  /** A request the daemon makes to itself, with the checks any client gets. */
+  private async requestSelf(method: IpcRequest["method"], params: unknown): Promise<unknown> {
+    let reply: IpcResponse | undefined;
+    const socket = { write: (line: string) => { reply ??= JSON.parse(line) as IpcResponse; return true; } };
+    await this.handleRequest({ id: "daemon", method, params } as IpcRequest, socket as unknown as net.Socket);
+    if (reply?.error) throw new CodedeckError(reply.error.message, reply.error.code);
+    return reply?.result;
+  }
+
   /** The wait of a session is over: go on, on whichever tier has quota. */
   private async retryAfterLimit(sessionId: string): Promise<void> {
     if (this.shuttingDown || this.sessionLocks.has(sessionId) || this.fallbackInFlight.has(sessionId)) return;
@@ -2466,6 +2604,8 @@ class Daemon {
     try {
       const s = this.sessions.getExact(sessionId);
       if (!s?.retryAt || isTerminalStatus(s.status)) return;
+      // A night whose time came ends this wait instead.
+      if (this.nights.isRunning(sessionId) && Date.now() >= Date.parse(this.nights.get(sessionId)!.until)) return;
       const cfg = loadConfig();
       const policy = resolveLimitRetry(cfg);
       const ended = await this.endLimitedTurn(s);
@@ -3127,6 +3267,7 @@ class Daemon {
     if (!this.shutdownPromise) {
       this.shuttingDown = true;
       this.limitRetry.stop();
+      this.nightRunner.stop();
       this.shutdownPromise = this.runShutdown(reason).catch(() => {});
     }
     return this.shutdownPromise;

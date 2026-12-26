@@ -193,6 +193,34 @@ To fail at once instead of waiting, turn it off:
 `open` sessions are not covered, since the harness runs in your terminal. On a temporary
 `429` opencode itself sleeps without printing anything, so the session stays `working`.
 
+### Working through the night
+
+`codedeck night` keeps an orchestrator finding work and delegating it until a given time.
+The daemon opens a new turn for it whenever it stops, so nobody has to answer anything:
+
+```bash
+codedeck night "finish the export feature" --until 07:00
+codedeck night status    # state, workers, cards and the report
+codedeck night stop      # close now, with the report
+```
+
+It works on the goal first, then on the project's board, and then looks through the
+repository for bugs, missing tests and the like, with a card for each finding.
+
+- What is finished, tested and reviewed arrives as a **draft** pull request, with small
+  fixes grouped in one. The rest stays on the board. The prompt forbids merging, pushing to
+  the default branch, releasing and adding dependencies, but nothing else enforces it: the
+  workers run without permission prompts, so protect the default branch.
+- Workers that write do it in worktrees of their own, never in your checkout.
+- The only brake is the time. When it comes, the orchestrator gets one last turn for the
+  report, and 30 minutes later everything still running is stopped. `codedeck stop <id>`
+  on the orchestrator cuts it all at once.
+- The report is the notes of the night card, which ends up in `review`.
+- It uses the `orchestrator` role chosen in `codedeck setup`, with its fallbacks, and
+  waits out usage limits as described above.
+- The night survives a daemon restart, but a daemon that dies stays down until a command
+  starts it. `codedeck service install` brings it back on Linux. Keep the machine awake.
+
 ### Exit codes (`codedeck run`, `codedeck wait` and `codedeck logs --follow`)
 
 | Code | Meaning |

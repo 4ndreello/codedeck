@@ -9,6 +9,7 @@ import { registerRunCommand } from "./commands/run.js";
 import { registerPsCommand } from "./commands/ps.js";
 import { registerClaimsCommand } from "./commands/claims.js";
 import { registerBoardCommand } from "./commands/board.js";
+import { registerNightCommand } from "./commands/night.js";
 import { registerShowCommand } from "./commands/show.js";
 import { registerRenameCommand } from "./commands/rename.js";
 import { registerLogsCommand } from "./commands/logs.js";
@@ -101,6 +102,7 @@ Docs: https://github.com/4ndreello/codedeck
   registerPsCommand(program);
   registerClaimsCommand(program);
   registerBoardCommand(program);
+  registerNightCommand(program);
   registerShowCommand(program);
   registerRenameCommand(program);
   registerLogsCommand(program);
