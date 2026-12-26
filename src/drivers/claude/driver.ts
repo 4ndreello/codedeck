@@ -7,7 +7,7 @@ import { autocompactArgs } from "../../core/autocompact.js";
 import type { AgentInstallation, StartOptions } from "../../core/driver.js";
 import type { AgentCapabilities } from "../../core/capabilities.js";
 import type { ListModelsOptions, ModelInfo, ProviderModels } from "../../core/models.js";
-import { parseClaudeLine } from "./parser.js";
+import { createClaudeParser } from "./parser.js";
 import { createRuntimeHooks, SessionDriver } from "../session-driver.js";
 
 // Pure so the flag spellings are testable without spawning claude.
@@ -39,7 +39,7 @@ export class ClaudeDriver extends SessionDriver {
   readonly id = "claude" as const;
 
   protected readonly hooks = createRuntimeHooks({
-    parse: parseClaudeLine,
+    parse: createClaudeParser(),
     nativeKeys: ["session_id", "sessionId"],
     harness: "Claude",
   });

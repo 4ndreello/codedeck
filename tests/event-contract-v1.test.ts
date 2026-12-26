@@ -61,6 +61,7 @@ describe("event schema v1", () => {
         "session.completed",
         "session.failed",
         "session.fallback",
+        "session.waiting",
         "error",
       ]
     `);
@@ -103,6 +104,12 @@ describe("event schema v1", () => {
           "tier",
         ],
         "session.started": [],
+        "session.waiting": [
+          "reason",
+          "until",
+          "attempt",
+          "since",
+        ],
         "text.delta": [
           "delta",
         ],

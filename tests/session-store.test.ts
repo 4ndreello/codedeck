@@ -365,3 +365,74 @@ describe("SessionStore clearing nativeSessionId and effort", () => {
     }
   });
 });
+
+describe("SessionStore usage limit waits", () => {
+  const retryAt = "2026-12-20T04:00:01.000Z";
+
+  function withStore(run: (store: SessionStore, add: (id: string, extra?: Partial<Session>) => void) => void): void {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "session-store-wait-"));
+    const db = new Database(path.join(dir, "test.db"));
+    const store = new SessionStore(db.getHandle());
+    const at = new Date("2026-12-20T00:00:00.000Z");
+    try {
+      run(store, (id, extra = {}) => store.create({
+        id, agent: "antigravity", status: "idle", cwd: dir, createdAt: at, updatedAt: at, ...extra,
+      }));
+    } finally {
+      db.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it("round-trips retryAt through create and update", () => {
+    withStore((store, add) => {
+      add("a", { retryAt });
+      add("b");
+      expect(store.get("a")?.retryAt).toBe(retryAt);
+      expect(store.get("b")?.retryAt).toBeUndefined();
+      store.update("b", { retryAt });
+      store.update("a", { retryAt: null });
+      expect(store.get("a")?.retryAt).toBeUndefined();
+      expect(store.get("b")?.retryAt).toBe(retryAt);
+    });
+  });
+
+  it.each(["completed", "failed", "stopped", "orphaned", "interrupted"] as const)(
+    "drops retryAt when the session ends %s",
+    (status) => withStore((store, add) => {
+      add("a", { retryAt });
+      store.setStatus("a", status);
+      expect(store.get("a")?.retryAt).toBeUndefined();
+    }),
+  );
+
+  it("keeps retryAt while the retry is starting", () => {
+    withStore((store, add) => {
+      add("a", { retryAt });
+      store.setStatus("a", "working");
+      expect(store.get("a")?.retryAt).toBe(retryAt);
+    });
+  });
+
+  it("finds the due waits, oldest first, and the next one to come", () => {
+    withStore((store, add) => {
+      expect(store.nextRetryAt()).toBeUndefined();
+      add("late", { retryAt: "2026-12-20T05:00:00.000Z" });
+      add("second", { retryAt });
+      add("first", { retryAt: "2026-12-20T03:00:00.000Z" });
+      add("over", { retryAt: "2026-12-20T01:00:00.000Z", status: "failed" });
+      add("plain-idle");
+      expect(store.nextRetryAt()).toBe(Date.parse("2026-12-20T03:00:00.000Z"));
+      expect(store.listRetryDue(new Date(retryAt)).map((s) => s.id)).toEqual(["first", "second"]);
+      expect(store.listRetryDue(new Date("2026-12-20T02:59:59.999Z"))).toEqual([]);
+    });
+  });
+
+  it.each(["starting", "working"] as const)("still finds a retry that a busy store left %s", (status) => {
+    withStore((store, add) => {
+      add("stuck", { retryAt, status });
+      expect(store.nextRetryAt()).toBe(Date.parse(retryAt));
+      expect(store.listRetryDue(new Date(retryAt)).map((s) => s.id)).toEqual(["stuck"]);
+    });
+  });
+});

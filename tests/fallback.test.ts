@@ -5,6 +5,8 @@ import {
   buildFallbackPrompt,
   deriveTierProgress,
   extractOriginalPrompt,
+  extractTaskPrompt,
+  FOLLOW_UPS_NOTICE,
   findPendingBootFallback,
   nextFallbackTier,
   pickStartingTier,
@@ -266,6 +268,30 @@ describe("pickStartingTier", () => {
     });
   });
 
+  it("skips an opencode tier only for its own provider or the whole harness", () => {
+    const tiers: RoleTier[] = [
+      { harness: "opencode", model: "opencode-go/glm-5" },
+      { harness: "opencode", model: "openrouter/deepseek-v4" },
+      { harness: "codex", model: "gpt-5" },
+    ];
+    const go = { harness: "opencode", provider: "opencode-go", until: "2026-12-19T14:00:00.000Z" } as const;
+    expect(pickStartingTier(tiers, [go], now)).toEqual({
+      index: 1,
+      tier: tiers[1],
+      skipped: [{ harness: "opencode", model: "opencode-go/glm-5", until: "2026-12-19T14:00:00.000Z" }],
+    });
+    // The whole harness is out too: the later of the two covers the go tier.
+    const whole = { harness: "opencode", until: "2026-12-19T13:00:00.000Z" } as const;
+    expect(pickStartingTier(tiers, [whole, go], now)).toEqual({
+      index: 2,
+      tier: tiers[2],
+      skipped: [
+        { harness: "opencode", model: "opencode-go/glm-5", until: "2026-12-19T14:00:00.000Z" },
+        { harness: "opencode", model: "openrouter/deepseek-v4", until: "2026-12-19T13:00:00.000Z" },
+      ],
+    });
+  });
+
   it("starts at the primary tier with empty skipped list when all tiers are in cooldown", () => {
     const picked = pickStartingTier(
       TIERS,
@@ -315,6 +341,54 @@ describe("extractOriginalPrompt", () => {
 
   it("returns undefined when no turn.started event exists", () => {
     expect(extractOriginalPrompt([])).toBeUndefined();
+  });
+});
+
+describe("extractTaskPrompt", () => {
+  const turn = (sequence: number, prompt: string | undefined, raw?: unknown) =>
+    createEvent({ type: "turn.started", sessionId: "sess-1", sequence, prompt, raw });
+
+  it("is the original prompt while the user sent nothing else", () => {
+    expect(extractTaskPrompt([turn(1, "role + build it", { rawPrompt: "build it" })])).toBe("build it");
+    expect(extractTaskPrompt([])).toBeUndefined();
+  });
+
+  it("adds what the user sent since, in order, and nothing the daemon or the harness began", () => {
+    const events = [
+      turn(1, "role + build it", { rawPrompt: "build it" }),
+      turn(2, undefined),
+      turn(3, "test it"),
+      turn(4, "limit is over", { continuation: true }),
+      createEvent({
+        type: "session.fallback", sessionId: "sess-1", sequence: 5, reason: "USAGE_LIMIT", tier: 1,
+        from: { harness: "claude", model: "a" }, to: { harness: "opencode", model: "b/c" },
+      }),
+      turn(6, "role + build it + notice"),
+      turn(7, "resumed after a shutdown: ship it", { rawPrompt: "ship it" }),
+    ];
+    expect(extractTaskPrompt(events)).toBe(`build it\n\n${FOLLOW_UPS_NOTICE}\n\n1. test it\n\n2. ship it`);
+  });
+
+  it("drops the oldest messages in between when a long session does not fit in one argument", () => {
+    const events = [turn(1, "build it"), turn(2, "a".repeat(60)), turn(3, "b".repeat(60)), turn(4, "ship it")];
+    expect(extractTaskPrompt(events, 100)).toBe([
+      "build it", FOLLOW_UPS_NOTICE, "(1 earlier message(s) left out to fit.)", `2. ${"b".repeat(60)}`, "3. ship it",
+    ].join("\n\n"));
+  });
+
+  it("cuts the last message and the original prompt only when they alone do not fit", () => {
+    const task = extractTaskPrompt([turn(1, "é".repeat(300)), turn(2, "ç".repeat(300))], 400)!;
+    expect(task).toMatch(/^é+\n\[cut here to fit\]\n/);
+    expect(task).toMatch(/1\. ç+\n\[cut here to fit\]$/);
+    expect(task).not.toContain("\ufffd");
+    expect(Buffer.byteLength(task)).toBeLessThan(400 + 250);
+  });
+
+  it("keeps the prompt of a very long session under the size of one argument", () => {
+    const huge = Array.from({ length: 8 }, (_, index) => turn(index + 1, `${index} `.padEnd(60_000, "x")));
+    expect(Buffer.byteLength(extractTaskPrompt(huge)!)).toBeLessThan(100_000);
+    // A prompt with nothing after it already fitted the first start.
+    expect(extractTaskPrompt([huge[0]])).toHaveLength(60_000);
   });
 });
 

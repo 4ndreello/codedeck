@@ -389,6 +389,18 @@ describe("formatPane", () => {
     expect(joined).toContain("\uE902 k6  k-odd");
   });
 
+  it("keeps a session waiting out a usage limit on a card, neither working nor finished", () => {
+    const rows: PaneRow[] = [
+      { id: "l1", status: "idle", agent: "antigravity", name: "l-limit" },
+      { id: "l2", status: "completed", agent: "claude", name: "l-done" },
+    ];
+    const joined = formatPane(snapshot({ rows, hidden: 0, total: 3 }), 89).join("\n");
+    expect(joined).toContain("Usage limit");
+    expect(joined).toContain("0 working");
+    expect(joined).toContain("0 waiting for you · 1 finished");
+    expect(joined).toContain("HISTORY · 1 finished");
+  });
+
   it("uses brand marks when the legend has room and hides labels when it does not", () => {
     const wide = formatPane(snapshot(), 40);
     expect(wide[wide.length - 2]).toContain("\uEC82 Claude  \uE902 OpenCode  \uEC81 Codex  \uE903 OMP");

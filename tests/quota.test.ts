@@ -11,6 +11,7 @@ import {
   parseCodexRateLimits,
   readClaudeQuota,
   readCodexQuota,
+  spentWindowReset,
   readHarnessQuotas,
   type HarnessQuota,
 } from "../src/core/quota.js";
@@ -163,6 +164,31 @@ describe("expired reset rule", () => {
   });
 });
 
+describe("spent window reset", () => {
+  const NOW = Date.parse("2026-12-20T00:00:00.000Z");
+  const inHours = (hours: number) => NOW / 1000 + hours * 3600;
+  const iso = (hours: number) => new Date(NOW + hours * 3600_000).toISOString();
+  const quota = (fiveHour?: [number, number], weekly?: [number, number]) => ({
+    harness: "codex" as const,
+    windows: {
+      ...(fiveHour ? { fiveHour: { usedPercent: fiveHour[0], resetsAt: inHours(fiveHour[1]) } } : {}),
+      ...(weekly ? { weekly: { usedPercent: weekly[0], resetsAt: inHours(weekly[1]) } } : {}),
+    },
+  });
+
+  it("is the reset of the spent window, and the latest one when both are spent", () => {
+    expect(spentWindowReset(quota([100, 2], [40, 90]), NOW)).toBe(iso(2));
+    expect(spentWindowReset(quota([30, 2], [100, 90]), NOW)).toBe(iso(90));
+    expect(spentWindowReset(quota([100, 2], [100, 90]), NOW)).toBe(iso(90));
+  });
+
+  it("is undefined when nothing is spent, the reset passed or there is no reading", () => {
+    expect(spentWindowReset(quota([99, 2], [40, 90]), NOW)).toBeUndefined();
+    expect(spentWindowReset(quota([100, -1]), NOW)).toBeUndefined();
+    expect(spentWindowReset(undefined, NOW)).toBeUndefined();
+  });
+});
+
 describe("quota readers", () => {
   it("reads the newest Codex rollout file and applies the expired rule", () => {
     const codexHome = tempDir("codedeck-codex-");
@@ -297,5 +323,19 @@ describe("quota readers", () => {
       capturedAt: "2026-12-20T04:40:18.091Z",
       cooldown: { until: "2026-12-20T06:00:00.000Z", reason: "USAGE_LIMIT" },
     }]);
+  });
+
+  it("shows the last provider to return when several of one harness are limited", () => {
+    const at = (provider: string, until: string) =>
+      ({ harness: "opencode" as const, provider, until, updatedAt: "2026-12-20T04:40:00.000Z" });
+    const early = at("openrouter", "2026-12-20T06:00:00.000Z");
+    const late = at("opencode-go", "2026-12-20T09:00:00.000Z");
+    for (const cooldowns of [[early, late], [late, early]]) {
+      expect(buildHarnessQuotas({ cooldowns, now: BEFORE_RESETS })).toEqual([{
+        harness: "opencode",
+        windows: {},
+        cooldown: { until: late.until, provider: "opencode-go" },
+      }]);
+    }
   });
 });

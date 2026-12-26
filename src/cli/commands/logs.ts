@@ -1,6 +1,6 @@
 import type { Command } from "commander";
 import { IpcClient } from "../../daemon/ipc.js";
-import { isTerminalStatus } from "../../core/session.js";
+import { formatRetryAt, isTerminalStatus } from "../../core/session.js";
 import { exitCodeForOutcome } from "../../core/errors.js";
 
 const POLL_INTERVAL_MS = 2000;
@@ -8,7 +8,7 @@ const MAX_POLL_FAILURES = 3;
 // A daemon restart closes the stream and refuses connections for a moment,
 // then reattaches running sessions: lost contact must outlast this before
 // the follow gives up on the outcome.
-const LOST_CONTACT_GRACE_MS = 10_000;
+export const LOST_CONTACT_GRACE_MS = 10_000;
 
 export function formatEvent(ev: any): string {
   const t = new Date(ev.timestamp).toLocaleTimeString();
@@ -41,6 +41,8 @@ export function formatEvent(ev: any): string {
       }
     case "session.fallback":
       return `[${t}] ↘ Fallback to tier ${ev.tier}: ${ev.from.harness}/${ev.from.model} -> ${ev.to.harness}/${ev.to.model} (${ev.reason})`;
+    case "session.waiting":
+      return `[${t}] ⏸ Usage limit: retrying at ${formatRetryAt(ev.until)} (attempt ${ev.attempt})`;
     case "error":
       return `[${t}] ✗ Error: ${ev.error}`;
     case "permission.requested":

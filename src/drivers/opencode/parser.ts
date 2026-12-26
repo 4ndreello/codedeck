@@ -1,5 +1,26 @@
 import type { AgentEvent } from "../../core/events.js";
-import { classifyFailure } from "../../core/errors.js";
+import { classifyFailure, type FailureInfo } from "../../core/errors.js";
+
+// Opencode copies the provider's response headers into the error frame. The
+// Go limit message names no reset time, but its `retry-after` does: seconds,
+// or an HTTP date.
+function retryAfterReset(headers: unknown, now: Date): string | undefined {
+  if (!headers || typeof headers !== "object") return undefined;
+  const entry = Object.entries(headers).find(([name]) => name.toLowerCase() === "retry-after");
+  const value = typeof entry?.[1] === "string" || typeof entry?.[1] === "number" ? String(entry[1]).trim() : "";
+  if (!value) return undefined;
+  const seconds = Number(value);
+  const at = Number.isFinite(seconds) ? now.getTime() + seconds * 1000 : Date.parse(value);
+  // Out of Date range is as useless as unparsable.
+  return at > now.getTime() && at < 8.64e15 ? new Date(at).toISOString() : undefined;
+}
+
+function opencodeFailure(error: string, frame: any, now: Date): FailureInfo {
+  const failure = classifyFailure(error, undefined, undefined, { now });
+  if (failure.code !== "USAGE_LIMIT" || failure.resetsAt !== undefined) return failure;
+  const resetsAt = retryAfterReset(frame.error?.data?.responseHeaders, now);
+  return resetsAt === undefined ? failure : { ...failure, resetsAt };
+}
 
 // Parses one line of `opencode run --format json`. The harness wraps every
 // event as { type, timestamp, sessionID, ...data } (opencode's run.ts emit()).
@@ -32,7 +53,7 @@ export function parseOpencodeLine(line: string, sessionId: string): AgentEvent[]
       sessionId,
       timestamp: ts,
       error,
-      failure: classifyFailure(error, undefined, undefined, { now: eventTime }),
+      failure: opencodeFailure(error, obj, eventTime),
       raw,
     } as AgentEvent);
     return events;

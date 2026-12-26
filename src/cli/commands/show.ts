@@ -1,5 +1,5 @@
 import type { Command } from "commander";
-import { shortSessionId } from "../../core/session.js";
+import { isWaitingOnLimit, shortSessionId } from "../../core/session.js";
 import { IpcClient } from "../../daemon/ipc.js";
 
 export function formatShowJson(result: unknown): string {
@@ -45,6 +45,7 @@ export function registerShowCommand(program: Command): void {
       if (s.name) console.log(`Name          ${s.name}`);
       console.log(`Agent         ${s.agent}`);
       console.log(`Status        ${s.status}`);
+      if (isWaitingOnLimit(s)) console.log(`Retry at      ${new Date(s.retryAt).toLocaleString()} (usage limit)`);
       if (s.failure) {
         const f = s.failure;
         console.log(`Failure       [${f.blame}${f.retryable ? ", retryable" : ""}] ${f.code}${f.detail ? ` — ${String(f.detail).slice(0, 120)}` : ""}`);
