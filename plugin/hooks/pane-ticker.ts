@@ -2,7 +2,7 @@ import type { PaneSnapshot } from "../mods/agents/types.js";
 
 const TICK_INTERVAL_MS = 1000;
 const REFRESH_INTERVAL_MS = 5000;
-const LIVE_STATUSES = new Set(["working", "starting", "needs_input"]);
+const LIVE_STATUSES = new Set(["working", "starting", "needs_input", "idle"]);
 
 export interface PaneTickerOptions {
   now: () => number;

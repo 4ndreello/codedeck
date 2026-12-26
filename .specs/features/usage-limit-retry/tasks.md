@@ -293,7 +293,7 @@ T14 -> T15
 
 **Done when**:
 
-- [ ] Gate passa: `npx vitest run tests/web-sessions tests/sessions- tests/pane`
+- [x] Gate passa: `npx vitest run tests/web-sessions tests/sessions- tests/pane`
 
 **Tests**: unit
 **Gate**: full
