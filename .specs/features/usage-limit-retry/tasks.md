@@ -179,8 +179,8 @@ T14 -> T15
 
 **Done when**:
 
-- [ ] Ausente, desligado, válido e inválidos cobertos
-- [ ] Gate passa: `npx vitest run tests/config-tiers.test.ts`
+- [x] Ausente, desligado, válido e inválidos cobertos
+- [x] Gate passa: `npx vitest run tests/config-tiers.test.ts`
 
 **Tests**: unit
 **Gate**: quick

@@ -38,7 +38,13 @@ export interface TiersConfig {
   cooldownMinutes?: number;
 }
 
+export interface LimitRetryConfig {
+  enabled?: boolean;
+  maxWaitHours?: number;
+}
+
 export const DEFAULT_COOLDOWN_MINUTES = 60;
+export const DEFAULT_LIMIT_RETRY_HOURS = 12;
 export const MAX_ROLE_TIERS = 3;
 
 /**
@@ -75,6 +81,12 @@ export interface CodedeckConfig {
   models?: Partial<Record<AgentId, string>>;
   agents?: Partial<Record<Role, RoleBinding>>;
   tiers?: TiersConfig;
+  /**
+   * What a session does when the account hits its usage limit and no tier is
+   * left: wait for the reset and go on by itself (default), or fail. Read
+   * through `resolveLimitRetry`.
+   */
+  limitRetry?: LimitRetryConfig;
   orchestrator?: OrchestratorMode;
   /** Web console settings; `port` is the preferred console port (default 7777). */
   web?: { port?: number };
@@ -191,6 +203,19 @@ export function resolveCooldownMinutes(config: CodedeckConfig = {}): number {
   return typeof configured === "number" && Number.isFinite(configured) && configured > 0
     ? configured
     : DEFAULT_COOLDOWN_MINUTES;
+}
+
+/**
+ * Resolve how a session waits out a usage limit. Only an explicit `false`
+ * turns it off; `maxWaitHours` bounds a wait that makes no progress, and a
+ * non-positive or non-finite value falls back to DEFAULT_LIMIT_RETRY_HOURS.
+ */
+export function resolveLimitRetry(config: CodedeckConfig = {}): { enabled: boolean; maxWaitMs: number } {
+  const { enabled, maxWaitHours } = isJsonObject(config.limitRetry) ? config.limitRetry : {};
+  const hours = typeof maxWaitHours === "number" && Number.isFinite(maxWaitHours) && maxWaitHours > 0
+    ? maxWaitHours
+    : DEFAULT_LIMIT_RETRY_HOURS;
+  return { enabled: enabled !== false, maxWaitMs: hours * 3_600_000 };
 }
 
 /**
