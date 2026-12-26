@@ -1,7 +1,11 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, SessionFailedEvent } from "../src/core/events.js";
+import { ClaudeDriver } from "../src/drivers/claude/driver.js";
 import { createClaudeParser } from "../src/drivers/claude/parser.js";
+import { makeTempDir, removeTempDir, restoreEnv } from "./helpers/daemon-seam.js";
 
 // Both fixtures are the stdout of claude 2.1.358 against a local API that
 // answered 429, with and without the account-limit headers.
@@ -30,6 +34,25 @@ describe("claude usage limit", () => {
       detail: "You've hit your 5-hour limit · resets 7:23am (UTC)",
       resetsAt: RESETS_AT,
     });
+  });
+
+  it("reaches the daemon dated, through the driver that reads the log", async () => {
+    const dir = makeTempDir("claude-driver-");
+    const saved = process.env.CODEDECK_DIR;
+    process.env.CODEDECK_DIR = dir;
+    try {
+      fs.mkdirSync(path.join(dir, "logs"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "logs", "s1.ndjson"), LIMIT.join("\n") + "\n");
+      const driver = new ClaudeDriver();
+      const pid = spawnSync(process.execPath, ["-e", ""]).pid!;
+      await driver.attach({ sessionId: "s1", pid, pidStartTime: "1" });
+      const events: AgentEvent[] = [];
+      for await (const event of driver.events({ id: "s1", cwd: dir })) events.push(event);
+      expect(failureOf(events)).toMatchObject({ code: "USAGE_LIMIT", resetsAt: RESETS_AT });
+    } finally {
+      restoreEnv("CODEDECK_DIR", saved);
+      removeTempDir(dir);
+    }
   });
 
   it("does not read a temporary 429 as the account limit", () => {

@@ -91,7 +91,7 @@ Quem usa isto roda sobretudo antigravity e opencode, então a solução fica no 
 2. WHEN o daemon sobe e há sessões em espera THEN ele SHALL reagendar cada uma, retomando de imediato as que já venceram (LIMIT-09)
 3. IF o daemon morreu entre disparar a retomada e registrar o PID THEN o próximo boot SHALL voltar a sessão para a espera em vez de marcá-la `failed` (LIMIT-09)
 4. WHEN a máquina fica suspensa além de `retryAt` THEN o daemon SHALL retomar em até 30 segundos depois de acordar (LIMIT-10)
-5. WHEN o usuário roda `stop` numa sessão em espera THEN ela SHALL terminar `stopped`, sem `retryAt`, e não SHALL retomar (LIMIT-11)
+5. WHEN o usuário roda `stop` numa sessão em espera, ou no meio da retomada, THEN ela SHALL terminar `stopped`, sem `retryAt`, SHALL NOT retomar, e o harness antigo que ainda esteja vivo SHALL ser encerrado, mesmo depois de um restart do daemon (LIMIT-11)
 6. WHEN o usuário roda `send` numa sessão em espera THEN a mensagem SHALL entrar na fila (`queued: true`) e sair depois da rodada retomada (LIMIT-12)
 7. IF o processo do harness antigo ainda está vivo quando `retryAt` chega THEN o daemon SHALL encerrá-lo antes de retomar (LIMIT-03)
 8. IF há um processo vivo com o PID do harness antigo e a plataforma não sabe provar de quem ele é (Windows, macOS) THEN o daemon SHALL segurar a retomada, até `limitRetry.maxWaitHours`, em vez de abrir um segundo harness na mesma conversa (LIMIT-03)
@@ -113,7 +113,7 @@ Quem usa isto roda sobretudo antigravity e opencode, então a solução fica no 
 1. WHEN uma sessão opencode bate no limite THEN o cooldown SHALL valer só para o provider do modelo dela (LIMIT-13)
 2. WHEN o tier inicial é escolhido THEN um tier opencode SHALL ser pulado só se o provider dele, ou o harness inteiro, está em cooldown (LIMIT-13)
 3. WHEN claude, codex, antigravity, grok ou omp batem no limite THEN o cooldown SHALL valer para o harness inteiro (LIMIT-13)
-4. WHEN uma sessão completa THEN o cooldown SHALL ser limpo só no escopo dela (LIMIT-13)
+4. WHEN uma sessão completa THEN o cooldown do provider dela e o do harness inteiro, que ela acabou de desmentir, SHALL ser limpos, e os de outros providers SHALL continuar (LIMIT-13)
 5. WHEN um banco já existente é aberto THEN os cooldowns gravados SHALL continuar valendo para o harness inteiro (LIMIT-14)
 6. WHEN `doctor` lista cooldowns THEN cada linha com provider SHALL mostrar `opencode (opencode-go)` e o JSON SHALL trazer `provider` (LIMIT-15)
 
@@ -129,9 +129,9 @@ Quem usa isto roda sobretudo antigravity e opencode, então a solução fica no 
 
 **Acceptance Criteria**:
 
-1. WHEN o claude termina com `api_error: "usage_limit_reached"`, ou com erro depois de `rate_limit_event` rejeitado com `resetsAt` THEN a falha SHALL ser `USAGE_LIMIT`, com `resetsAt` vindo do evento (LIMIT-16)
+1. WHEN o claude termina com `api_error: "usage_limit_reached"`, ou, em versões sem o campo `api_error`, com erro num resultado `success` depois de `rate_limit_event` rejeitado com `resetsAt`, THEN a falha SHALL ser `USAGE_LIMIT`, com `resetsAt` vindo do evento (LIMIT-16)
 2. IF o claude falha com 429 temporário (rejeitado sem `resetsAt`, sem `usage_limit_reached`) THEN a falha SHALL NOT ser `USAGE_LIMIT` (LIMIT-16)
-3. WHEN o frame de erro do opencode é de limite e traz o header `retry-after` THEN `resetsAt` SHALL sair dele, em segundos ou data HTTP (LIMIT-17)
+3. WHEN o frame de erro do opencode é de limite e traz o header `retry-after` THEN `resetsAt` SHALL sair dele, em segundos ou data HTTP; um horário escrito na própria mensagem vence o header (LIMIT-17)
 4. WHEN o codex falha por limite sem horário e o rollout mais novo tem uma janela esgotada com reset futuro THEN `resetsAt` SHALL ser o reset dessa janela; com mais de uma esgotada, o mais tardio (LIMIT-18)
 5. IF a leitura do rollout falha ou nenhuma janela está esgotada THEN a falha SHALL seguir sem `resetsAt` (LIMIT-18)
 
@@ -169,6 +169,7 @@ Quem usa isto roda sobretudo antigravity e opencode, então a solução fica no 
 - IF a retomada está atrasada mais que `limitRetry.maxWaitHours` (máquina desligada por dias) THEN a sessão SHALL terminar `failed` com `USAGE_LIMIT`
 - WHEN duas sessões vencem no mesmo instante THEN as duas SHALL retomar
 - WHEN o boot encontra um limite no log de um harness que morreu sem daemon THEN a espera SHALL contar da última escrita do log, e não do boot
+- WHEN o harness completa a rodada por conta própria depois de informar o limite THEN a sessão SHALL terminar `completed`, sem retomada
 - WHEN o harness imprime o próprio `turn.started` (codex) THEN ele SHALL NOT contar como mensagem do usuário na contagem de tentativas nem na escolha do prompt
 - WHEN a sessão desiste de esperar com uma mensagem na fila THEN a falha SHALL dizer qual mensagem não saiu
 - WHEN o daemon cai durante a espera com um `run` em primeiro plano THEN o `run` SHALL retomar o acompanhamento quando o daemon voltar, e sair com 3 se ele não voltar em 10 segundos

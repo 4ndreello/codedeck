@@ -35,7 +35,12 @@ import {
   type PidIdentity,
 } from "../utils/process.js";
 import { execFileAsync } from "../utils/exec.js";
-import { forgetSessionProcess, readSessionProcessMetadata, rotateSessionLogs } from "../drivers/session-runtime.js";
+import {
+  forgetSessionProcess,
+  readSessionProcessMetadata,
+  rotateSessionLogs,
+  type SessionProcessMetadata,
+} from "../drivers/session-runtime.js";
 import { withSchemaVersion, type AgentEvent, type SessionFallbackEvent, type SessionWaitingEvent } from "../core/events.js";
 import {
   loadConfig,
@@ -218,6 +223,10 @@ function firstTurnHasRawPrompt(events: readonly AgentEvent[]): boolean {
   return rawPromptOf(events.find((event) => event.type === "turn.started")) !== undefined;
 }
 
+function recordedIdentity(left: SessionProcessMetadata): PidIdentity {
+  return pidIdentity(left.pid, left.pidStartTime, { alive: processAlive, startTime: processStartTime });
+}
+
 function lastWriteOf(files: readonly string[]): Date {
   const times = files.map((file) => fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0);
   return new Date(Math.max(...times));
@@ -263,6 +272,8 @@ class Daemon {
   // Sessions whose harness died while no daemon ran, with the last time it
   // wrote: what recovery reads from that log happened then, not now.
   private deadLogEnds = new Map<string, Date>();
+  // Usage limit retries between taking the session lock and letting go of it.
+  private limitRetries = new Map<string, { cancelled: boolean; settled: Promise<void> }>();
   // Sessions currently switching harness tiers on USAGE_LIMIT. Tracked
   // separately from sessionLocks so session.stop can cancel an in-flight switch.
   private fallbackInFlight = new Set<string>();
@@ -1611,8 +1622,16 @@ class Daemon {
 
       case "session.stop": {
         const p = params as { id: string };
-        const s = this.sessions.get(p.id);
+        const found = this.sessions.get(p.id);
+        // A usage limit retry about to start gives way to the stop, instead of
+        // answering SESSION_BUSY and then resuming what the user asked to end.
+        if (found) await this.cancelLimitRetry(found.id);
+        const s = found && this.sessions.getExact(found.id);
         if (!s) { sendSessionNotFound(p.id); return; }
+        if (this.shuttingDown) {
+          sendShuttingDown();
+          return;
+        }
         // Stop cancels a queued message on every exit (explicit cancel),
         // including the BUSY/NOT_RUNNING/UNSAFE early returns below.
         this.clearPending(s.id);
@@ -1679,6 +1698,8 @@ class Daemon {
             cwd: s.worktree || s.cwd,
             pid: s.pid,
             pidStartTime: s.pidStartTime,
+            // A waiting row has no PID, but its harness may never have exited.
+            ...(s.retryAt && !hasRuntime ? this.limitedProcess(s.id) : {}),
           });
           if (this.shuttingDown) {
             sendShuttingDown();
@@ -2345,17 +2366,37 @@ class Daemon {
     // which is gone if the harness was seen to exit. Only one proven to be ours
     // is stopped. Where that cannot be proven (Windows, macOS) the retry holds:
     // it can be late, but two harnesses on one conversation cannot be undone.
+    const proven = this.limitedProcess(s.id);
+    if (proven) {
+      await killTree(proven.pid, 3000, proven.pidStartTime);
+      return true;
+    }
     const left = readSessionProcessMetadata(s.id);
-    if (!left) return true;
-    const identity = pidIdentity(left.pid, left.pidStartTime, { alive: processAlive, startTime: processStartTime });
-    if (identity === "match") await killTree(left.pid, 3000, left.pidStartTime);
-    return identity !== "unknown" || predatesBoot(left.recordedAt);
+    return !left || recordedIdentity(left) !== "unknown" || predatesBoot(left.recordedAt);
+  }
+
+  /** The harness of a limited turn that is still alive and proven to be ours. */
+  private limitedProcess(sessionId: string): { pid: number; pidStartTime?: string } | undefined {
+    const left = readSessionProcessMetadata(sessionId);
+    if (!left || recordedIdentity(left) !== "match") return undefined;
+    return { pid: left.pid, pidStartTime: left.pidStartTime };
+  }
+
+  /** Calls off a retry that has not started its harness, and waits for one that has. */
+  private async cancelLimitRetry(sessionId: string): Promise<void> {
+    const retry = this.limitRetries.get(sessionId);
+    if (!retry) return;
+    retry.cancelled = true;
+    await retry.settled;
   }
 
   /** The wait of a session is over: go on, on whichever tier has quota. */
   private async retryAfterLimit(sessionId: string): Promise<void> {
     if (this.shuttingDown || this.sessionLocks.has(sessionId) || this.fallbackInFlight.has(sessionId)) return;
     this.sessionLocks.add(sessionId);
+    const settled = Promise.withResolvers<void>();
+    const retry = { cancelled: false, settled: settled.promise };
+    this.limitRetries.set(sessionId, retry);
     let start: PendingBootFallback | undefined;
     try {
       const s = this.sessions.getExact(sessionId);
@@ -2363,7 +2404,7 @@ class Daemon {
       const cfg = loadConfig();
       const policy = resolveLimitRetry(cfg);
       const ended = await this.endLimitedTurn(s);
-      if (this.shuttingDown) return;
+      if (this.shuttingDown || retry.cancelled) return;
       // An old turn that never lets go holds the retry only so long.
       if (!ended && !isOverdue(s.retryAt, Date.now(), policy)) return;
 
@@ -2413,14 +2454,18 @@ class Daemon {
       this.recordStartFailure(sessionId, e);
     } finally {
       if (!this.shuttingDown) this.sessionLocks.delete(sessionId);
+      this.limitRetries.delete(sessionId);
+      settled.resolve();
     }
+    // Claimed in this same tick, so a stop that waited above finds it in flight.
     if (start) await this.executeFallback(sessionId, start);
   }
 
   private giveUpOnLimit(s: Session, events: readonly AgentEvent[]): void {
     const last = events.findLast((event) => event.type === "session.failed");
     const error = last?.error ?? "usage limit reached";
-    const failure = exhaustedTierFailure(last?.failure ?? classifyFailure(error), events);
+    // The failure that began the wait already lists the tiers it went through.
+    const failure = { ...(last?.failure ?? classifyFailure(error)) };
     // The queue was promised to go out after the retry, which will not happen.
     const unsent = this.sessions.getExact(s.id)?.pendingMessage;
     if (unsent) {
@@ -2748,8 +2793,11 @@ class Daemon {
         // A stop operation owns the terminal outcome. A terminal frame already
         // buffered by the harness must not race it into the event log. Codex
         // reports one limit in two frames: the second must not end the wait.
-        if ((waiting || this.sessionLocks.has(sessionId)) &&
-          (ev.type === "session.completed" || ev.type === "session.failed")) {
+        // A completion after the limit is another matter: the harness got
+        // through it by itself, so the turn is done and there is nothing to retry.
+        const locked = this.sessionLocks.has(sessionId);
+        if (ev.type === "session.completed" && !locked) waiting = false;
+        if ((waiting || locked) && (ev.type === "session.completed" || ev.type === "session.failed")) {
           // Move the cursor past it all the same. A daemon that dies during the
           // next turn would read it again and end that turn with it.
           await this.writeWhenFree(() => this.saveOffsets(sessionId, driver));
