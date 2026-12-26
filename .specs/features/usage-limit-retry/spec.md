@@ -8,11 +8,11 @@ Quem usa isto roda sobretudo antigravity e opencode, então a solução fica no 
 
 ## Goals
 
-- [ ] Uma sessão que bate no limite, sem próximo tier, espera o reset e continua sozinha a mesma conversa 1 segundo depois
-- [ ] A espera sobrevive a restart do daemon e a suspensão da máquina, e tem teto de tempo
-- [ ] O limite de um provider do opencode não bloqueia os outros providers
-- [ ] O horário do reset vem do dado estruturado que cada harness expõe, não de estimativa, sempre que ele existir
-- [ ] Quem olha `ps`, `show`, `logs`, `run` ou a página Runs vê que a sessão está esperando e até quando
+- [x] Uma sessão que bate no limite, sem próximo tier, espera o reset e continua sozinha a mesma conversa 1 segundo depois
+- [x] A espera sobrevive a restart do daemon e a suspensão da máquina, e tem teto de tempo
+- [x] O limite de um provider do opencode não bloqueia os outros providers
+- [x] O horário do reset vem do dado estruturado que cada harness expõe, não de estimativa, sempre que ele existir
+- [x] Quem olha `ps`, `show`, `logs`, `run` ou a página Runs vê que a sessão está esperando e até quando
 
 ## Out of Scope
 
@@ -169,7 +169,7 @@ Quem usa isto roda sobretudo antigravity e opencode, então a solução fica no 
 - IF a retomada está atrasada mais que `limitRetry.maxWaitHours` (máquina desligada por dias) THEN a sessão SHALL terminar `failed` com `USAGE_LIMIT`
 - WHEN duas sessões vencem no mesmo instante THEN as duas SHALL retomar
 - WHEN o boot encontra um limite no log de um harness que morreu sem daemon THEN a espera SHALL contar da última escrita do log, e não do boot, inclusive para um "Resets in 3h" num frame sem data
-- IF esse limite é mais velho que `limitRetry.maxWaitHours` e a sessão tem role THEN ela SHALL terminar `failed`, sem passar para outro tier, neste boot e nos seguintes; sem role vale só o atraso em relação ao reset, como no item da retomada atrasada
+- IF esse limite é mais velho que `limitRetry.maxWaitHours` THEN a sessão SHALL NOT passar para outro tier; se havia um livre, ela SHALL terminar `failed`, neste boot e nos seguintes; senão vale só o atraso em relação ao reset, como no item da retomada atrasada
 - WHEN outro tier assume, na hora ou depois da espera, THEN o harness do tier anterior SHALL ser encerrado antes, e nada que ele ainda diga SHALL mudar a sessão
 - WHEN a conversa é longa demais para caber num argumento do harness THEN o prompt do novo tier SHALL manter a última mensagem e o pedido original, e dizer quantas do meio ficaram de fora
 - WHEN o harness completa a rodada por conta própria depois de informar o limite THEN a sessão SHALL terminar `completed`, sem retomada
@@ -199,27 +199,27 @@ Quem usa isto roda sobretudo antigravity e opencode, então a solução fica no 
 
 | Requirement ID | Story | Phase | Status |
 | -------------- | ----- | ----- | ------ |
-| LIMIT-01 | P1: Esperar o reset | Execute | Pending |
-| LIMIT-02 | P1: Esperar o reset | Execute | Pending |
-| LIMIT-03 | P1: Esperar o reset | Execute | Pending |
-| LIMIT-04 | P1: Esperar o reset | Execute | Pending |
-| LIMIT-05 | P1: Esperar o reset | Execute | Pending |
-| LIMIT-06 | P1: Esperar o reset | Execute | Pending |
-| LIMIT-07 | P1: Esperar o reset | Execute | Pending |
-| LIMIT-08 | P1: Esperar o reset | Execute | Pending |
-| LIMIT-09 | P1: Restart, stop e send | Execute | Pending |
-| LIMIT-10 | P1: Restart, stop e send | Execute | Pending |
-| LIMIT-11 | P1: Restart, stop e send | Execute | Pending |
-| LIMIT-12 | P1: Restart, stop e send | Execute | Pending |
-| LIMIT-13 | P1: Cooldown por provider | Execute | Pending |
-| LIMIT-14 | P1: Cooldown por provider | Execute | Pending |
-| LIMIT-15 | P1: Cooldown por provider | Execute | Pending |
-| LIMIT-16 | P1: Horário do reset | Execute | Pending |
-| LIMIT-17 | P1: Horário do reset | Execute | Pending |
-| LIMIT-18 | P1: Horário do reset | Execute | Pending |
-| LIMIT-19 | P2: Ver a espera | Execute | Pending |
-| LIMIT-20 | P2: Ver a espera | Execute | Pending |
-| LIMIT-21 | P2: Ver a espera | Execute | Pending |
+| LIMIT-01 | P1: Esperar o reset | Validate | Verified |
+| LIMIT-02 | P1: Esperar o reset | Validate | Verified |
+| LIMIT-03 | P1: Esperar o reset | Validate | Verified |
+| LIMIT-04 | P1: Esperar o reset | Validate | Verified |
+| LIMIT-05 | P1: Esperar o reset | Validate | Verified |
+| LIMIT-06 | P1: Esperar o reset | Validate | Verified |
+| LIMIT-07 | P1: Esperar o reset | Validate | Verified |
+| LIMIT-08 | P1: Esperar o reset | Validate | Verified |
+| LIMIT-09 | P1: Restart, stop e send | Validate | Verified |
+| LIMIT-10 | P1: Restart, stop e send | Validate | Verified |
+| LIMIT-11 | P1: Restart, stop e send | Validate | Verified |
+| LIMIT-12 | P1: Restart, stop e send | Validate | Verified |
+| LIMIT-13 | P1: Cooldown por provider | Validate | Verified |
+| LIMIT-14 | P1: Cooldown por provider | Validate | Verified |
+| LIMIT-15 | P1: Cooldown por provider | Validate | Verified |
+| LIMIT-16 | P1: Horário do reset | Validate | Verified |
+| LIMIT-17 | P1: Horário do reset | Validate | Verified |
+| LIMIT-18 | P1: Horário do reset | Validate | Verified |
+| LIMIT-19 | P2: Ver a espera | Validate | Verified |
+| LIMIT-20 | P2: Ver a espera | Validate | Verified |
+| LIMIT-21 | P2: Ver a espera | Validate | Verified |
 
 **Coverage:** 21 total, 21 mapped to tasks.
 
@@ -227,7 +227,7 @@ Quem usa isto roda sobretudo antigravity e opencode, então a solução fica no 
 
 ## Success Criteria
 
-- [ ] Um `codedeck run` que bate no limite com reset em segundos termina `completed` sem ação de ninguém, no binário construído (`dist/`)
-- [ ] Reiniciar o daemon no meio da espera não muda o resultado
-- [ ] Limite em `opencode-go/*` não atrasa um tier `openrouter/*`
-- [ ] A suíte não ganha falha nova em relação à base
+- [x] Um `codedeck run` que bate no limite com reset em segundos termina `completed` sem ação de ninguém, no binário construído (`dist/`)
+- [x] Reiniciar o daemon no meio da espera não muda o resultado
+- [x] Limite em `opencode-go/*` não atrasa um tier `openrouter/*`
+- [x] A suíte não ganha falha nova em relação à base

@@ -480,6 +480,8 @@ describe("what must not go wrong while nobody looks", () => {
     expect(row(id).pendingMessage).toBeUndefined();
     expect(third.starts).toEqual([]);
     expect(row(id)).toMatchObject({ status: "stopped", agent: "opencode" });
+    // Refused only while the switch lets go.
+    expect(await rpc("session.send", { id, message: "go on" })).toMatchObject({ ok: true, queued: false });
   });
 
   it("a message sent while a tier is being ended goes to the next one, once", async () => {
@@ -556,9 +558,16 @@ describe("what must not go wrong while nobody looks", () => {
     [72, "failed", "general", true],
     [72, "failed", "general", false],
     [2, "completed", "general", true],
-  ] as const)("a limit found at boot in a log last written %i hours ago leaves the session %s (role: %s, frame with a date: %s)", async (hours, want, role, dated) => {
+    // Older than the 12 hours, but late by less than that: only the switch is refused.
+    [12.5, "idle", undefined, true],
+    [12.5, "idle", "reviewer", true],
+    [12.5, "failed", "general", true],
+  ] as const)("a limit found at boot in a log last written %s hours ago leaves the session %s (role: %s, frame with a date: %s)", async (hours, want, role, dated) => {
     start(role ? {
-      agents: { general: { harness: "opencode", model: "opencode-go/glm-5", fallbacks: [{ harness: "antigravity", model: "gemini-pro" }] } },
+      agents: {
+        general: { harness: "opencode", model: "opencode-go/glm-5", fallbacks: [{ harness: "antigravity", model: "gemini-pro" }] },
+        reviewer: { harness: "opencode", model: "opencode-go/glm-5" },
+      },
     } : {});
     const agy = makeFakeDriver("antigravity", { eventsForStart: (s) => [completedEvent(s.sessionId, "log:99:0")] });
     registerDrivers(agy);
@@ -588,7 +597,7 @@ describe("what must not go wrong while nobody looks", () => {
       await seam(daemon).recover();
       expect(row("sess-old").status).toBe("failed");
       expect(agy.starts).toEqual([]);
-    } else if (role) {
+    } else if (want === "completed") {
       expect(agy.starts).toHaveLength(1);
     } else {
       // Counted from when the harness stopped, not from this boot.
