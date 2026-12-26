@@ -676,6 +676,7 @@ describe("when the time comes", () => {
   });
 
   it.skipIf(onWindows)("does not pass its limits on to a daemon that one of its sessions starts (PERM-02)", () => {
+    dropNightGuard(process.env);
     const own = { PATH: process.env.PATH, BASH_ENV: process.env.BASH_ENV };
     Object.assign(process.env, nightGuardEnv(resolvePluginDir()));
     try {

@@ -14,11 +14,17 @@ find_real() {
   real=
   _after=$PATH
   case $PATH in *"${0%/*}:"*) _after=${PATH#*"${0%/*}:"} ;; esac
+  # The same process again: what we handed over to has called us back, as the
+  # shims of rbenv do for the system's own version. Go on after it.
+  _last=
+  case ${CODEDECK_NIGHT_LAST-} in "$$ "*"/$1") _last=${CODEDECK_NIGHT_LAST#* } ;; esac
   _ifs=$IFS
   IFS=:
   set -f
   for _dir in $_after; do
-    if [ -x "${_dir:-.}/$1" ] && [ ! -d "${_dir:-.}/$1" ] && [ ! -f "${_dir:-.}/../../guard.sh" ]; then
+    if [ -n "$_last" ]; then
+      [ "${_dir:-.}/$1" != "$_last" ] || _last=
+    elif [ -x "${_dir:-.}/$1" ] && [ ! -d "${_dir:-.}/$1" ] && [ ! -f "${_dir:-.}/../../guard.sh" ]; then
       real=${_dir:-.}/$1
       break
     fi
@@ -29,4 +35,5 @@ find_real() {
     echo "$1: command not found" >&2
     exit 127
   fi
+  export CODEDECK_NIGHT_LAST="$$ $real"
 }

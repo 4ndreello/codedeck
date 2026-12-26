@@ -21,9 +21,9 @@ done
 case $command in
   push) ;;
   send-pack) refuse "\`git send-pack\`. Use \`git push\`." ;;
-  subtree | submodule | rebase)
+  subtree | submodule | rebase | bisect)
     # git runs these with its own git first, so what they push would not come by here.
-    case " $* " in *" push "* | *"git push"*) refuse "a push inside \`git $command\`. Push the branch with \`git push\`." ;; esac
+    case "$command $* " in "subtree "*" push "* | *"git push"*) refuse "a push inside \`git $command\`. Push the branch with \`git push\`." ;; esac
     exec "$real" "$@"
     ;;
   *) exec "$real" "$@" ;;

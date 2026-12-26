@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { checkNight, dropNightGuard, nightGuardEnv } from "../src/daemon/night-guard.js";
+import { CHECK_TIMEOUT_MS, checkNight, dropNightGuard, nightGuardEnv } from "../src/daemon/night-guard.js";
 import { resolvePluginDir } from "../src/core/roles.js";
 import { resolveCommand } from "../src/utils/command.js";
 import { makeTempDir, removeTempDir } from "./helpers/daemon-seam.js";
@@ -43,6 +43,8 @@ function verdicts(lines: readonly string[]): Record<string, string> {
 const all = (lines: readonly string[], verdict: string) => Object.fromEntries(lines.map((line) => [line, verdict]));
 
 beforeAll(() => {
+  // The suite may itself run inside a night.
+  dropNightGuard(process.env);
   root = makeTempDir("night-guard");
   fs.mkdirSync(path.join(root, "real"));
   for (const name of ["gh", "npm", "pnpm", "yarn", "bun"]) {
@@ -82,12 +84,13 @@ describe.skipIf(onWindows)("gh during a night (PERM-04, PERM-06)", () => {
 describe.skipIf(onWindows)("package managers during a night (PERM-05)", () => {
   it("publish nothing, and do the rest as always", () => {
     const refused = [
-      "npm publish", "npm publish --access public", "npm pub", "npm --loglevel silent publish", "npm --cache /c --scope @x publish", "npm --tag next publish", "npm --tag test publish", "npm --silent publish", "npm --prefix pkg publish", "npm -w pkg publish", "npm unpublish x", "npm deprecate x y", "npm dist-tag add x y",
-      "pnpm publish", "pnpm -r publish", "pnpm --filter pkg publish", "pnpm -w publish", "yarn publish", "yarn npm publish", "yarn workspace pkg npm publish", "yarn workspace pkg publish", "bun publish",
-      "yarn workspaces foreach -A --no-private npm publish", "yarn npm tag add x@1 latest", "yarn workspace a npm tag add x@1 latest", "yarn tag add x@1 latest", "pnpm recursive publish",
+      "npm publish", "npm publish --access public", "npm pub", "npm pu", "npm unpub x", "npm unp x", "npm --silent -- publish", "npm publish --dry-run=false", "npm publish --dry-run false", "npm dist-tag add x@1 beta --dry-run", "npm dist-tag rm x beta --dry-run", "npm --loglevel silent publish", "npm --cache /c --scope @x publish", "npm --tag next publish", "npm --tag test publish", "npm --silent publish", "npm --prefix pkg publish", "npm -w pkg publish", "npm unpublish x", "npm deprecate x y", "npm dist-tag add x y",
+      "pnpm publish", "pnpm -r publish", "pnpm --recursive publish", "yarn -s publish", "pnpm --filter pkg publish", "pnpm -w publish", "yarn publish", "yarn npm publish", "yarn workspace pkg npm publish", "yarn workspace pkg publish", "bun publish",
+      "yarn workspaces foreach -A --no-private npm publish", "yarn npm tag add x@1 latest", "yarn workspace a npm tag add x@1 latest", "yarn tag add x@1 latest", "pnpm recursive publish", "pnpm multi publish", "pnpm m publish", "pnpm dist-tag add x@1 beta --dry-run",
+      "yarn publish --dry-run", "yarn --silent publish --dry-run", "yarn tag remove x beta", "yarn tag rm x beta",
     ];
     const ran = [
-      "npm", "npm ci", "npm publish --dry-run", "npm dist-tag ls x", "npm --silent test publish", "npm --loglevel=silent run publish", "pnpm vitest publish", "pnpm -r exec publish", "npm install", "npm test publish", "npm test -- publish", "npm run publish", "npm view publish", "npm version", "npm -w pkg test",
+      "npm", "npm ci", "npm publish --dry-run", "npm --silent publish --dry-run", "pnpm -r publish --dry-run", "bun publish --dry-run", "npm dist-tag ls x", "npm dist-tags ls", "npm --silent test publish", "npm --loglevel=silent run publish", "pnpm vitest publish", "pnpm -r vitest publish", "yarn -s jest publish", "npm -s start publish", "npm --cache public ci", "pnpm -r exec publish", "npm install", "npm test publish", "npm test -- publish", "npm run publish", "npm view publish", "npm version", "npm -w pkg test",
       "pnpm install --frozen-lockfile", "pnpm test publish", "yarn", "yarn install --immutable", "yarn workspace publish test", "bun install", "bun test 'a b' publish", "yarn tag", "yarn workspaces foreach -A run build", "pnpm recursive install",
     ];
     expect(verdicts([...refused, ...ran])).toEqual({ ...all(refused, "refused"), ...all(ran, "ran") });
@@ -157,6 +160,7 @@ describe.skipIf(onWindows)("git during a night (PERM-03, PERM-06)", () => {
     ["with a hooks path of its own", "git -c core.hooksPath=/dev/null push origin feat/x:main"],
     ["from a subtree", "git subtree push --prefix=dist origin main"],
     ["from a rebase", "git rebase -x 'git push origin HEAD:main' main"],
+    ["from a bisect", "git bisect run sh -c 'git push origin HEAD:main'"],
     ["from the submodules", "git submodule foreach 'git push origin main'"],
     ["through the plumbing", "git send-pack ../remote.git feat/x:main"],
   ])("refuses %s", (_, script) => {
@@ -190,6 +194,19 @@ describe.skipIf(onWindows)("git during a night (PERM-03, PERM-06)", () => {
     expect(out).toMatch(/^wrapped\ngit version .*\ncode 0\n$/);
   });
 
+  it("goes on to a command that a login profile put behind it (PERM-01)", () => {
+    fs.mkdirSync(path.join(root, "profile"));
+    fs.writeFileSync(path.join(root, "profile", "gh"), "#!/bin/sh\necho 'gh of the profile'\n", { mode: 0o755 });
+    expect(bash(`PATH="$CODEDECK_NIGHT_PATH:$root/profile:$PATH"; gh pr list; gh pr merge 1`).out).toMatch(/^gh of the profile\nCodeDeck night: refused/);
+  });
+
+  it("is not called back forever by a version manager that looks for the system's own", () => {
+    fs.mkdirSync(path.join(root, "shims"));
+    fs.writeFileSync(path.join(root, "shims", "npm"), `#!/bin/sh\nexec "$(PATH=$(printf %s "$PATH" | sed "s#$root/shims:##g"); command -v npm)" "$@"\n`, { mode: 0o755 });
+    const { out } = bash(`export PATH="$CODEDECK_NIGHT_PATH:$root/shims:$PATH"; timeout 5 npm ci; echo " code $?"; timeout 5 npm publish 2>/dev/null; echo "code $?"`);
+    expect(out).toBe("real [ci] code 0\ncode 1\n");
+  });
+
   it("says so when the command is not installed", () => {
     const { out } = bash(`PATH="${guard}/bin/bun:/nowhere"; bun install; echo "code $?"`);
     expect(out).toBe("bun: command not found\ncode 127\n");
@@ -198,9 +215,11 @@ describe.skipIf(onWindows)("git during a night (PERM-03, PERM-06)", () => {
   it("changes nothing in any other command", () => {
     const { out } = bash(`${clone("other")}
       git -C . -c alias.x=status stash list; git log --format=%s -1; git commit -q --allow-empty -m 'push it'; git log --format=%s -1
-      echo in | git hash-object --stdin; git nonsense; echo "code $?"`);
+      echo in | git hash-object --stdin; git nonsense; echo "code $?"
+      git branch push main; git rebase -q push; echo "rebase $?"; git submodule status; echo "submodule $?"; git bisect log; echo bisected`);
     expect(out).toContain("two\npush it\n");
     expect(out).toContain("code 1");
+    expect(out).toMatch(/rebase 0\nsubmodule 0\n[^]*bisected/);
     expect(out).not.toContain("CodeDeck night");
   });
 });
@@ -209,10 +228,11 @@ describe.skipIf(onWindows)("the environment of a night", () => {
   const night = (base: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({ ...base, ...nightGuardEnv(resolvePluginDir(), base) });
 
   it("puts the guard first and comes out of it whole (PERM-01, PERM-02)", () => {
+    // Of the package managers only what is installed: real/ has no bun by now.
+    fs.rmSync(path.join(root, "real", "bun"));
     const base = { PATH: `${root}/real:/b`, BASH_ENV: "/me/env.sh", HOME: "/me" };
     const env = night(base);
-    // Only for what is there: git is not, in these directories.
-    const dirs = ["gh", "npm", "pnpm", "yarn", "bun"].map((tool) => `${guard}/bin/${tool}`);
+    const dirs = ["git", "gh", "npm", "pnpm", "yarn"].map((tool) => `${guard}/bin/${tool}`);
     expect(env).toEqual({ PATH: [...dirs, base.PATH].join(":"), CODEDECK_NIGHT_PATH: dirs.join(":"), BASH_ENV: `${guard}/env.sh`, CODEDECK_NIGHT_BASH_ENV: "/me/env.sh", HOME: "/me" });
     dropNightGuard(env);
     expect(env).toEqual(base);
@@ -280,6 +300,10 @@ describe("the check before a night (PERM-07, PERM-08)", () => {
     fs.writeFileSync(path.join(cwd, ".git", "hooks", "pre-push"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
     expect(await check(cwd)).toEqual([]);
     expect(git(cwd, "ls-remote", "origin")).toBe("");
+  });
+
+  it("takes at most 10 seconds, less than the CLI waits", () => {
+    expect(CHECK_TIMEOUT_MS).toBeLessThanOrEqual(10_000);
   });
 
   it("says why nothing can be pushed", async () => {

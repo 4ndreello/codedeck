@@ -5,9 +5,9 @@ import { resolveCommand } from "../utils/command.js";
 import { execFileAsync } from "../utils/exec.js";
 
 /** For the whole check: the CLI waits 15 seconds for `night.start`. */
-const CHECK_TIMEOUT_MS = 8000;
+export const CHECK_TIMEOUT_MS = 8000;
 const GUARD_DIR = "night-guard";
-const GUARDED = ["git", "gh", "npm", "pnpm", "yarn", "bun"];
+const PACKAGE_MANAGERS = ["npm", "pnpm", "yarn", "bun"];
 
 /**
  * What a session of a night in progress gets on top of the daemon's
@@ -22,9 +22,10 @@ export function nightGuardEnv(
 ): NodeJS.ProcessEnv {
   if (platform === "win32") return {};
   const guard = path.join(pluginDir, GUARD_DIR);
-  // One directory each, and only for what is there: `command -v pnpm` must not
-  // find a pnpm that is not installed.
-  const dirs = GUARDED.filter((tool) => resolveCommand(tool, { env, platform })).map((tool) => path.join(guard, "bin", tool)).join(path.delimiter);
+  // One directory each, because `command -v pnpm` must not find a pnpm that is
+  // not installed. git and gh always: a login profile may bring one of its own.
+  const tools = ["git", "gh", ...PACKAGE_MANAGERS.filter((tool) => resolveCommand(tool, { env, platform }))];
+  const dirs = tools.map((tool) => path.join(guard, "bin", tool)).join(path.delimiter);
   return {
     PATH: [dirs, env.PATH].filter(Boolean).join(path.delimiter),
     CODEDECK_NIGHT_PATH: dirs,
