@@ -119,6 +119,8 @@ A success message is a claim, the diff is the fact. `codedeck diff <id> --stat` 
 | `codedeck board note <id> "<text>"` | append a note to the log |
 | `codedeck board archive <id>` | hide a finished card (`--undo` restores it) |
 | `codedeck run --role <r> --card <id>` | dispatch a worker onto a card |
+| `codedeck night "<goal>" --until 07:00` | keep an orchestrator working until a time, only when the human asks for it |
+| `codedeck night status` | the last night of the project and its report |
 
 ## Red flags
 

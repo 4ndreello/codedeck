@@ -300,6 +300,20 @@ export class SessionStore {
     return rows.map(rowToSession);
   }
 
+  /** Every session under this one, a parent always before its children. */
+  listDescendants(id: string): Session[] {
+    const rows = this.db.prepare(`
+      WITH RECURSIVE tree(id, depth) AS (
+        SELECT id, 1 FROM sessions WHERE parent_id = ?
+        UNION SELECT sessions.id, tree.depth + 1 FROM sessions
+          INNER JOIN tree ON sessions.parent_id = tree.id WHERE tree.depth < 20
+      )
+      SELECT sessions.* FROM sessions INNER JOIN tree ON tree.id = sessions.id
+      ORDER BY tree.depth, sessions.created_at
+    `).all(id) as unknown as SessionRow[];
+    return rows.map(rowToSession);
+  }
+
   // Every session of the given cards, with no age window: the board must show
   // sessions older than `ps` hides (BOARD-29), so it reads this and never
   // `list`.

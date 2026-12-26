@@ -171,6 +171,22 @@ export class Database {
         data TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_card_events_card ON card_events(card_id, id);
+
+      -- One row per \`codedeck night\`; ended_at is NULL while it goes on.
+      CREATE TABLE IF NOT EXISTS nights (
+        session_id TEXT PRIMARY KEY,
+        project TEXT NOT NULL,
+        card_id INTEGER NOT NULL,
+        goal TEXT,
+        until TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        turn_at TEXT NOT NULL,
+        turns INTEGER NOT NULL DEFAULT 0,
+        idle_turns INTEGER NOT NULL DEFAULT 0,
+        closing_at TEXT,
+        ended_at TEXT,
+        outcome TEXT
+      );
       CREATE TABLE IF NOT EXISTS harness_cooldowns (
         harness TEXT PRIMARY KEY,
         until TEXT NOT NULL,

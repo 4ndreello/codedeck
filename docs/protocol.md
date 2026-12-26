@@ -89,6 +89,33 @@ falhar. `limitRetry` no `config.json` controla isso: `enabled` (padrão `true`) 
 - A espera é só a linha no banco: sobrevive ao restart do daemon, e uma sessão
   que venceu com ele parado retoma no boot.
 
+## Noite (`night.*`)
+
+`codedeck night` é uma sessão `orchestrator` que o daemon acorda sempre que ela para,
+até `until`. O contrato dela é `plugin/night.md`.
+
+| Método | Params | Resposta |
+|--------|--------|----------|
+| `night.start` | `{ project, cwd, until, goal? }` (`until` em ISO 8601, nas próximas 24 horas) | `NightView` |
+| `night.get` | `{ project }` | `NightView` da noite em andamento, ou da última |
+| `night.stop` | `{ project }` | `NightView`; o horário passa a ser agora e a rodada de fechamento ainda acontece |
+
+- `NightView`: `{ night, session, workers, cards, notes }`. `notes` são as notas do card
+  da noite, ou seja, o relatório.
+- Cada rodada aberta pelo daemon é um `turn.started` com `raw.continuation: true`.
+- Com worker rodando, a próxima rodada vem quando um termina, ou em 30 minutos.
+- Uma rodada que falha, que não deixa worker rodando ou cujos workers falharam todos não
+  rendeu. A primeira ganha outra na hora; as seguidas esperam 1, 2, 4... até 30 minutos
+  (`night.idleTurns` conta). Da terceira seguida em diante, um orquestrador que falhou
+  recomeça do contrato numa conversa nova.
+- Depois da rodada de fechamento, os workers têm até 30 minutos depois de `until`. Vale
+  também sem ela, quando o orquestrador espera o limite de uso no fim da noite. Aí o
+  daemon para o orquestrador e todas as sessões abaixo dele.
+- `session.stop` no orquestrador encerra a noite também entre duas rodadas.
+- `night.endedAt` e `night.outcome` (`deadline` ou `stopped`) marcam o fim.
+- Erros: `ROLE_NOT_BOUND` (papel `orchestrator` sem harness), `NIGHT_ACTIVE` (uma noite
+  por projeto), `NIGHT_NOT_FOUND`, `INVALID_REQUEST`.
+
 Processos de harness são destacados e escrevem em `~/.codedeck/logs/`; se o
 daemon reiniciar, ele reatacha pelo PID + identidade de início persistidos e
 continua do offset salvo, sem iniciar um segundo processo.
