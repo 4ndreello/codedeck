@@ -99,8 +99,8 @@ T14 -> T15
 
 **Done when**:
 
-- [ ] Segundos, data HTTP, valor inválido e header ausente cobertos
-- [ ] Gate passa: `npx vitest run tests/opencode-driver.test.ts`
+- [x] Segundos, data HTTP, valor inválido e header ausente cobertos
+- [x] Gate passa: `npx vitest run tests/opencode-driver.test.ts`
 
 **Tests**: unit
 **Gate**: quick
