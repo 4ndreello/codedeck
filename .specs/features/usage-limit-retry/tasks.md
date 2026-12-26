@@ -227,9 +227,9 @@ T14 -> T15
 
 **Done when**:
 
-- [ ] Reset + 1s exato; piso 1, 2, 4... 60; teto; sequência zera com `tool.started` e com `send`
-- [ ] Timer com relógio falso: dispara no instante, e em até 30s depois de um salto de relógio
-- [ ] Gate passa: `npx vitest run tests/limit-retry.test.ts && npx tsc --noEmit -p .`
+- [x] Reset + 1s exato; piso 1, 2, 4... 60; teto; sequência zera com `tool.started` e com `send`
+- [x] Timer com relógio falso: dispara no instante, e em até 30s depois de um salto de relógio
+- [x] Gate passa: `npx vitest run tests/limit-retry.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: unit
 **Gate**: full

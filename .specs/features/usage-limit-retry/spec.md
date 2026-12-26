@@ -44,6 +44,7 @@ Quem usa isto roda sobretudo antigravity e opencode, então a solução fica no 
 | Status durante a espera | `idle` com `retryAt` | `idle` já existe, é ativo e ninguém o produz hoje; um status novo quebraria quem lê a lista fechada | n |
 | `send` durante a espera | Vai para a fila e sai quando a rodada retomada terminar | Mesma semântica de `send` em sessão ocupada; para forçar agora, `stop` e depois `send` | n |
 | Escopo do cooldown | Provider (parte antes da primeira `/` do modelo) só no opencode; harness inteiro nos demais | Só o opencode junta contas de providers diferentes | n |
+| Máquina desligada por dias | Retomada atrasada mais que `maxWaitHours` vira `failed` em vez de rodar | Trabalho velho não deve ressuscitar sozinho num repositório que já andou; `send` continua valendo | n |
 | Várias sessões esperando o mesmo reset | Todas retomam no mesmo instante | É o que foi pedido; se a cota não der para todas, cada uma volta a esperar | n |
 
 **Open questions:** none - all resolved or logged above. As linhas com `n` são padrões que escolhi na execução autônoma.
@@ -162,6 +163,7 @@ Quem usa isto roda sobretudo antigravity e opencode, então a solução fica no 
 - WHEN a retomada falha ao iniciar (binário sumiu, diretório removido) THEN a sessão SHALL terminar `failed` com a falha classificada
 - WHEN `limitRetry.maxWaitHours` é inválido (texto, negativo, zero, infinito) THEN o daemon SHALL usar 12
 - WHEN o modelo do opencode não tem `/` ou a sessão não tem modelo THEN o cooldown SHALL valer para o harness inteiro
+- IF a retomada está atrasada mais que `limitRetry.maxWaitHours` (máquina desligada por dias) THEN a sessão SHALL terminar `failed` com `USAGE_LIMIT`
 - WHEN duas sessões vencem no mesmo instante THEN as duas SHALL retomar
 
 ---
