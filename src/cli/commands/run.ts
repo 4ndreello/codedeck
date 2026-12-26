@@ -6,7 +6,7 @@ import { CODEX_SANDBOXES, parseEffort, parseSandbox, REASONING_EFFORTS } from ".
 import type { ReasoningEffort } from "../../core/driver.js";
 import { exitCodeForOutcome, type FailureInfo } from "../../core/errors.js";
 import type { AgentEvent } from "../../core/events.js";
-import { isTerminalStatus, normalizeAgentId, shortSessionId, type AgentId, type Session } from "../../core/session.js";
+import { formatRetryAt, isTerminalStatus, normalizeAgentId, shortSessionId, type AgentId, type Session } from "../../core/session.js";
 import { findCatalogModel, findClosestModel, loadDiskModelsCache, modelNames, resolveModelEffort } from "../../core/models.js";
 import { parseRole, resolvePluginDir, resolveRolePrompt, ROLES } from "../../core/roles.js";
 import { getCliInvocation, getCliName } from "../cli-name.js";
@@ -321,6 +321,8 @@ Resume with: ${getCliName()} send <id> "continue"
         } else if (ev.type === "session.failed") {
           const tag = ev.failure ? ` [${ev.failure.blame}${ev.failure.retryable ? ", retryable" : ""}]` : "";
           console.log(`\n✗ Session ${displayId} failed${tag}: ${ev.error}`);
+        } else if (ev.type === "session.waiting") {
+          console.log(`\n⏸ Session ${displayId} hit its usage limit, retrying at ${formatRetryAt(ev.until)} (attempt ${ev.attempt})`);
         } else if (ev.type === "error") {
           console.log(`\n! Error: ${ev.error}`);
         }

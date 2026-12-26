@@ -66,10 +66,11 @@ describe("usage limit wait helpers", () => {
     expect(isWaitingOnLimit({ status: "working", retryAt })).toBe(false);
   });
 
-  it("prints the local time, with the date only on another day", () => {
+  it("prints the local time, with the date only when it is a day or more away", () => {
     const now = new Date(2026, 11, 26, 23, 30);
     expect(formatRetryAt(new Date(2026, 11, 26, 23, 59).toISOString(), now)).toBe("23:59");
-    expect(formatRetryAt(new Date(2026, 11, 27, 4, 5).toISOString(), now)).toBe("Dec 27 04:05");
+    expect(formatRetryAt(new Date(2026, 11, 27, 4, 5).toISOString(), now)).toBe("04:05");
+    expect(formatRetryAt(new Date(2026, 11, 27, 23, 30).toISOString(), now)).toBe("Dec 27 23:30");
     expect(formatRetryAt("garbage", now)).toBe("garbage");
   });
 });

@@ -152,11 +152,11 @@ export function isWaitingOnLimit<T extends { status: string; retryAt?: string | 
   return session.status === "idle" && typeof session.retryAt === "string";
 }
 
-/** `05:12` today, `Dec 27 05:12` on another day, in the local time zone. */
+/** `05:12` within a day from now, `Dec 27 05:12` further away, in the local time zone. */
 export function formatRetryAt(retryAt: string, now: Date = new Date()): string {
   const at = new Date(retryAt);
   if (Number.isNaN(at.getTime())) return retryAt;
   const time = `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
-  if (at.toDateString() === now.toDateString()) return time;
+  if (Math.abs(at.getTime() - now.getTime()) < 24 * 60 * 60 * 1000) return time;
   return `${at.toLocaleString("en-US", { month: "short", day: "numeric" })} ${time}`;
 }

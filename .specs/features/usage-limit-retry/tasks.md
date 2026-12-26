@@ -277,8 +277,8 @@ T14 -> T15
 
 **Done when**:
 
-- [ ] Saída humana e JSON cobertas; `run` não sai na espera
-- [ ] Gate passa: `npx vitest run tests/ps tests/logs-format.test.ts tests/show-tiers.test.ts tests/run-fallback.test.ts`
+- [x] Saída humana e JSON cobertas; `run` não sai na espera
+- [x] Gate passa: `npx vitest run tests/ps tests/logs-format.test.ts tests/show-tiers.test.ts tests/run-fallback.test.ts`
 
 **Tests**: unit
 **Gate**: full

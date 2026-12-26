@@ -221,3 +221,32 @@ describe("codedeck run foreground follow across a tier fallback", () => {
     await run;
   });
 });
+
+describe("codedeck run foreground follow across a usage limit wait (LIMIT-19)", () => {
+  it("says when it goes on, keeps following, and exits 0 when the retry completes", async () => {
+    const until = new Date(Date.now() + 60 * 60 * 1000);
+    const waiting = {
+      type: "session.waiting", sessionId: SESSION_ID, timestamp: new Date().toISOString(),
+      reason: "USAGE_LIMIT", until: until.toISOString(), attempt: 1, since: new Date().toISOString(),
+    } as AgentEvent;
+    const program = new Command();
+    program.exitOverride();
+    registerRunCommand(program);
+    const run = program.parseAsync(["node", "codedeck", "run", "task", "--role", "general", "--no-worktree"]);
+    await waitForReplay();
+
+    current = sessionRow({ status: "idle", retryAt: until.toISOString() });
+    handlers.onEvent?.(waiting);
+    // Even a stream that drops here must not end the run.
+    handlers.onDone?.();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(exits).toEqual([]);
+    const time = `${String(until.getHours()).padStart(2, "0")}:${String(until.getMinutes()).padStart(2, "0")}`;
+    expect(vi.mocked(console.log).mock.calls.join("\n")).toContain(`hit its usage limit, retrying at ${time} (attempt 1)`);
+
+    current = sessionRow({ status: "completed" });
+    handlers.onEvent?.(completedEvent());
+    await vi.waitFor(() => expect(exits).toEqual([0]));
+    await run;
+  });
+});

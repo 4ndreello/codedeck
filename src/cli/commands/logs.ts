@@ -1,6 +1,6 @@
 import type { Command } from "commander";
 import { IpcClient } from "../../daemon/ipc.js";
-import { isTerminalStatus } from "../../core/session.js";
+import { formatRetryAt, isTerminalStatus } from "../../core/session.js";
 import { exitCodeForOutcome } from "../../core/errors.js";
 
 const POLL_INTERVAL_MS = 2000;
@@ -41,6 +41,8 @@ export function formatEvent(ev: any): string {
       }
     case "session.fallback":
       return `[${t}] ↘ Fallback to tier ${ev.tier}: ${ev.from.harness}/${ev.from.model} -> ${ev.to.harness}/${ev.to.model} (${ev.reason})`;
+    case "session.waiting":
+      return `[${t}] ⏸ Usage limit: retrying at ${formatRetryAt(ev.until)} (attempt ${ev.attempt})`;
     case "error":
       return `[${t}] ✗ Error: ${ev.error}`;
     case "permission.requested":
