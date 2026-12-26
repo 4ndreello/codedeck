@@ -81,10 +81,10 @@ T14 -> T15
 
 **Done when**:
 
-- [ ] Fixtures capturadas do `claude` 2.1.358 (limite de conta e 429 temporário)
-- [ ] Limite vira `USAGE_LIMIT` com `resetsAt`; 429 temporário não
-- [ ] Estado não vaza entre rodadas nem entre sessões
-- [ ] Gate passa: `npx vitest run tests/claude-driver.test.ts && npx tsc --noEmit -p .`
+- [x] Fixtures capturadas do `claude` 2.1.358 (limite de conta e 429 temporário)
+- [x] Limite vira `USAGE_LIMIT` com `resetsAt`; 429 temporário não
+- [x] Estado não vaza entre rodadas nem entre sessões
+- [x] Gate passa: `npx vitest run tests/claude-driver.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: unit
 **Gate**: full
