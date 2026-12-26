@@ -102,6 +102,9 @@ até `until`. O contrato dela é `plugin/night.md`.
 
 - `NightView`: `{ night, session, workers, cards, notes }`. `notes` são as notas do card
   da noite, ou seja, o relatório.
+- `night.start` devolve também `warnings`, o que não vai funcionar nesta noite: push, `gh`
+  ou um papel no codex com sandbox. A noite começa do mesmo jeito.
+- As sessões da noite em andamento rodam com `plugin/night-guard` na frente do PATH.
 - Cada rodada aberta pelo daemon é um `turn.started` com `raw.continuation: true`.
 - Com worker rodando, a próxima rodada vem quando um termina, ou em 30 minutos.
 - Uma rodada que falha, que não deixa worker rodando ou cujos workers falharam todos não

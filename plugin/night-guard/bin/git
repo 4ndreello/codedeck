@@ -1,0 +1,51 @@
+#!/bin/sh
+. "${0%/*}/../guard.sh"
+find_real git
+
+# The command comes after the global options, some of which take a value.
+command= value=
+for arg in "$@"; do
+  if [ -n "$value" ]; then
+    value=
+    continue
+  fi
+  case $arg in
+    -C | -c | --git-dir | --work-tree | --namespace | --config-env | --attr-source) value=1 ;;
+    -*) ;;
+    *)
+      command=$arg
+      break
+      ;;
+  esac
+done
+case $command in
+  push) ;;
+  send-pack) refuse "\`git send-pack\`. Use \`git push\`." ;;
+  *) exec "$real" "$@" ;;
+esac
+
+# git itself says what a push would change, so the decision is in the hook.
+# It calls the repository's own pre-push, which is what --no-verify is about.
+unset CODEDECK_NIGHT_NO_VERIFY
+left=$# value= pushing=
+while [ "$left" -gt 0 ]; do
+  arg=$1
+  shift
+  left=$((left - 1))
+  if [ -z "$pushing" ] && [ -z "$value" ] && [ "$arg" = push ]; then
+    pushing=1
+    set -- "$@" -c "core.hooksPath=$guard/hooks" push
+  elif [ -n "$pushing" ] && [ "$arg" = --no-verify ]; then
+    export CODEDECK_NIGHT_NO_VERIFY=1
+  else
+    if [ -n "$value" ]; then
+      value=
+    else
+      case $arg in
+        -C | -c | --git-dir | --work-tree | --namespace | --config-env | --attr-source) value=1 ;;
+      esac
+    fi
+    set -- "$@" "$arg"
+  fi
+done
+exec "$real" "$@"

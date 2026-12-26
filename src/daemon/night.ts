@@ -114,7 +114,7 @@ export function nightCloseMessage(night: Night, workers: readonly NightWorker[])
 /** The task of the orchestrator: the contract and tonight's facts. */
 export function nightPrompt(
   pluginDir: string,
-  tonight: { project: string; until: string; cardId: number; goal?: string },
+  tonight: { project: string; until: string; cardId: number; goal?: string; warnings?: readonly string[] },
 ): string {
   const until = new Date(tonight.until);
   return [
@@ -126,6 +126,7 @@ export function nightPrompt(
       `- Goes until: ${clock(until)} (${tonight.until})`,
       `- Night card: ${tonight.cardId}`,
       `- Goal: ${tonight.goal ?? "none given; start from the board"}`,
+      ...(tonight.warnings ?? []).map((warning) => `- Checked at the start: ${warning}`),
     ].join("\n"),
   ].join("\n\n");
 }

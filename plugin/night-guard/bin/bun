@@ -1,0 +1,24 @@
+#!/bin/sh
+. "${0%/*}/../guard.sh"
+tool=${0##*/}
+find_real "$tool"
+
+# Only the command counts: `npm test publish` runs the tests of that name.
+skip=
+for arg in "$@"; do
+  if [ -n "$skip" ]; then
+    skip=
+    continue
+  fi
+  case $arg in
+    --prefix | --filter | -F | -C | --dir | --cwd | --registry | --tag | --otp | --access | --userconfig | --workspace) skip=1 ;;
+    -w) [ "$tool" != npm ] || skip=1 ;;
+    -*) ;;
+    # `yarn workspace <name> npm publish`
+    workspace) skip=1 ;;
+    npm) [ "$tool" = yarn ] || break ;;
+    publish | unpublish | deprecate | dist-tag | dist-tags) refuse "\`$tool $arg\`. The night publishes nothing." ;;
+    *) break ;;
+  esac
+done
+exec "$real" "$@"

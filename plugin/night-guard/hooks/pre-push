@@ -1,0 +1,35 @@
+#!/bin/sh
+. "${0%/*}/../guard.sh"
+refs=$(cat)
+
+while read -r _ new ref old; do
+  [ -n "$ref" ] || continue
+  case $new in
+    *[!0]*) ;;
+    *) refuse "deleting $ref on the remote." ;;
+  esac
+  case $ref in
+    refs/heads/feat/?* | refs/heads/fix/?* | refs/heads/refactor/?* | refs/heads/perf/?* | \
+      refs/heads/test/?* | refs/heads/docs/?* | refs/heads/chore/?*) ;;
+    *) refuse "a push to $ref. The night pushes only to a branch of its own, named feat/, fix/, refactor/, perf/, test/, docs/ or chore/ and what it does." ;;
+  esac
+  case $old in
+    *[!0]*)
+      git merge-base --is-ancestor "$old" "$new" 2>/dev/null ||
+        refuse "rewriting $ref on the remote. Add commits on top instead of forcing."
+      ;;
+  esac
+done <<END
+$refs
+END
+
+[ -z "$CODEDECK_NIGHT_NO_VERIFY" ] || exit 0
+# Without the guard's own core.hooksPath, which git hands down in here.
+unset GIT_CONFIG_PARAMETERS
+theirs=$(git rev-parse --git-path hooks/pre-push) || exit 0
+[ -x "$theirs" ] || exit 0
+if [ -n "$refs" ]; then
+  printf '%s\n' "$refs" | "$theirs" "$@"
+else
+  "$theirs" "$@" </dev/null
+fi

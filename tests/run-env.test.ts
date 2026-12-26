@@ -41,7 +41,7 @@ class EnvDriver extends SessionDriver {
   protected buildArgs(_options: StartOptions): string[] {
     return [
       "-e",
-      'process.stdout.write(JSON.stringify({ present: Object.hasOwn(process.env, "CODEDECK_RUN_ID"), value: process.env.CODEDECK_RUN_ID ?? null }) + "\\n");',
+      'process.stdout.write(JSON.stringify({ present: Object.hasOwn(process.env, "CODEDECK_RUN_ID"), value: process.env.CODEDECK_RUN_ID ?? null, added: process.env.CODEDECK_TEST_ADDED }) + "\\n");',
     ];
   }
 
@@ -87,8 +87,8 @@ async function readEnvironment(runId?: string): Promise<{ present: boolean; valu
 async function drainEnvironment(
   driver: EnvDriver,
   session: DriverSession,
-): Promise<{ present: boolean; value: string | null }> {
-  let output: { present: boolean; value: string | null } | undefined;
+): Promise<{ present: boolean; value: string | null; added?: string }> {
+  let output: { present: boolean; value: string | null; added?: string } | undefined;
   for await (const event of driver.events(session)) {
     if (event.type === "message") output = JSON.parse(String(event.content)) as typeof output;
   }
@@ -109,6 +109,30 @@ async function readResumedEnvironment(runId?: string): Promise<{ present: boolea
   await driver.send(session, "resume");
   return drainEnvironment(driver, session);
 }
+
+describe("the environment the daemon adds (PERM-01)", () => {
+  it("reaches each turn on its own, over what the daemon has", async () => {
+    const read = async (id: string, env?: NodeJS.ProcessEnv) => {
+      const driver = new EnvDriver();
+      const session = await driver.start({ sessionId: `env-${id}-${Math.random().toString(36).slice(2)}`, prompt: "", cwd: os.tmpdir(), env });
+      const first = (await drainEnvironment(driver, session)).added;
+      session.nativeSessionId = "native-thread";
+      session.env = { CODEDECK_TEST_ADDED: "two" };
+      await driver.send(session, "resume");
+      const second = (await drainEnvironment(driver, session)).added;
+      session.env = undefined;
+      await driver.send(session, "resume");
+      return [first, second, (await drainEnvironment(driver, session)).added];
+    };
+    process.env.CODEDECK_TEST_ADDED = "own";
+    try {
+      expect(await read("added", { CODEDECK_TEST_ADDED: "one" })).toEqual(["one", "two", "own"]);
+      expect(await read("none")).toEqual(["own", "two", "own"]);
+    } finally {
+      delete process.env.CODEDECK_TEST_ADDED;
+    }
+  });
+});
 
 describe("worker run id environment", () => {
   it("sets CODEDECK_RUN_ID when a run id is present", async () => {

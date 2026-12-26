@@ -423,6 +423,8 @@ export interface NightView {
   cards: NightCardView[];
   /** Notes on the night card: the report. */
   notes: Array<{ at: string; author: string; text: string }>;
+  /** Only from `night.start`: what will not work tonight, checked before it began. */
+  warnings?: string[];
 }
 
 export type BoardRequest =

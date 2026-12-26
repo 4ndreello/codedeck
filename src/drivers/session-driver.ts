@@ -120,6 +120,7 @@ export abstract class SessionDriver implements AgentDriver {
       hooks: this.hooks,
       env: {
         ...env,
+        ...options.env,
         CODEDECK_RUN_ID: options.runId && options.runId.length > 0 ? options.runId : undefined,
       },
     });
@@ -175,6 +176,7 @@ export abstract class SessionDriver implements AgentDriver {
       // The turn runs on the tier the session is on now; an earlier tier may
       // have written at the same byte offsets before the logs were rotated.
       logGeneration: session.logGeneration,
+      env: session.env,
     });
     session.pid = newSession.pid;
     session.handle = newSession.handle;

@@ -57,6 +57,15 @@ describe("codedeck night", () => {
     expect(process.exitCode).toBeUndefined();
   });
 
+  it("shows what will not work tonight before the human leaves (PERM-07)", async () => {
+    client.request.mockResolvedValue(view({ warnings: ["The repository has no remote."] }));
+    await run("finish the export");
+    expect(out).toContain("Warning: The repository has no remote.");
+    out.length = 0;
+    await run("finish the export", "--json");
+    expect(JSON.parse(out[0]!).warnings).toEqual(["The repository has no remote."]);
+  });
+
   it("refuses a bad time without calling the daemon", async () => {
     await run("--until", "late", "--json");
     expect(client.request).not.toHaveBeenCalled();

@@ -208,9 +208,15 @@ It works on the goal first, then on the project's board, and then looks through 
 repository for bugs, missing tests and the like, with a card for each finding.
 
 - What is finished, tested and reviewed arrives as a **draft** pull request, with small
-  fixes grouped in one. The rest stays on the board. The prompt forbids merging, pushing to
-  the default branch, releasing and adding dependencies, but nothing else enforces it: the
-  workers run without permission prompts, so protect the default branch.
+  fixes grouped in one. The rest stays on the board.
+- It may push branches named `feat/`, `fix/`, `refactor/`, `perf/`, `test/`, `docs/` or
+  `chore/`, open draft pull requests, and install what the lockfile pins. For the sessions
+  of the night, `git push` refuses any other branch, tags, deletions and rewritten history,
+  `gh` refuses every write but a draft, and `npm`, `pnpm`, `yarn` and `bun` do not publish.
+- That guard sits in front of the `PATH` and stops a mistake, not an agent set on getting
+  around it: the workers run without permission prompts. Protect the default branch on
+  GitHub. Adding a dependency, deploying and the like are forbidden by the prompt only.
+- At the start it checks that a push and `gh` work from the daemon, and warns you if not.
 - Workers that write do it in worktrees of their own, never in your checkout.
 - The only brake is the time. When it comes, the orchestrator gets one last turn for the
   report, and 30 minutes later everything still running is stopped. `codedeck stop <id>`

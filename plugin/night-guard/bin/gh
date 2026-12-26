@@ -1,0 +1,52 @@
+#!/bin/sh
+. "${0%/*}/../guard.sh"
+find_real gh
+
+group= action= value= draft= person= method= fields=
+for arg in "$@"; do
+  if [ -n "$value" ]; then
+    [ "$value" = method ] && method=$arg
+    value=
+    continue
+  fi
+  case $arg in
+    --help) exec "$real" "$@" ;;
+    -R | --repo | --hostname | -H | --head | --header | -q | --jq | -t | --title | --template | -b | --body) value=1 ;;
+    -d | --draft | --draft=true) draft=1 ;;
+    -r* | --reviewer* | --add-reviewer* | -a* | --assignee* | --add-assignee*) person=1 ;;
+    -X | --method) value=method ;;
+    -X*) method=${arg#-X} ;;
+    --method=*) method=${arg#*=} ;;
+    -f* | -F* | --field* | --raw-field* | --input*) fields=1 ;;
+    -*) ;;
+    *)
+      if [ -z "$group" ]; then
+        group=$arg
+      elif [ -z "$action" ]; then
+        action=$arg
+      fi
+      ;;
+  esac
+done
+
+case "$group $action" in
+  " " | "status " | "version " | "help "* | "search "*) ;;
+  "auth status" | "auth git-credential") ;;
+  *" list" | *" view" | *" status" | *" diff" | *" checks" | *" download" | *" watch") ;;
+  "repo clone" | "pr checkout") ;;
+  "pr create" | "pr edit")
+    [ "$action" = edit ] || [ -n "$draft" ] || refuse "a pull request that is not a draft. Add --draft."
+    [ -z "$person" ] || refuse "calling a person to a pull request. Leave out reviewers and assignees."
+    ;;
+  "api graphql")
+    case "$*" in *mutation* | *--input* | *=@*) refuse "a \`gh api graphql\` that may change something. Only queries, written in the command." ;; esac
+    ;;
+  "api "*)
+    case ${method:-${fields:+POST}} in
+      "" | GET | get | HEAD | head) ;;
+      *) refuse "a \`gh api\` that changes something. Only GET." ;;
+    esac
+    ;;
+  *) refuse "\`gh $group $action\`. The night reads GitHub and opens draft pull requests, and changes nothing else there." ;;
+esac
+exec "$real" "$@"

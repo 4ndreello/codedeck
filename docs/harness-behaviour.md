@@ -390,3 +390,27 @@ Reproduce, with `<m>` and `<e>` from the tables:
 $ agy --output-format stream-json --dangerously-skip-permissions --model <m> --effort <e> "-p=Reply with just: ok"
 $ opencode run --format json -m "<provider/model>#<variant>" "Reply with just: ok"
 ```
+
+## A command in front of the PATH of a night
+
+`codedeck night` puts `plugin/night-guard/bin` first in the `PATH` of its sessions, so it
+matters whether the harness's shell keeps that order. Measured on 2026-12-26 with the real
+binaries against a local fake provider that asks for one shell command, `command -v gh`,
+with a `.bashrc` and a `.bash_profile` that each prepend another directory with a `gh`:
+
+| Harness | Shell | First `gh` |
+|---------|-------|------------|
+| opencode | `bash` | the guard |
+| claude, `-p --dangerously-skip-permissions` | `bash` | the guard |
+| codex 0.180.0, `exec` | login `bash` | the profile's |
+| codex 0.180.0, `exec` with `BASH_ENV` | login `bash` | the guard |
+
+codex runs commands in a login shell, which reads the profile after the `PATH` is set.
+`BASH_ENV` is read after the profile, so `plugin/night-guard/env.sh` puts the guard back
+there. zsh has nothing like it that leaves the user's setup alone: under a codex whose
+login shell is zsh, a `.zprofile` that prepends to `PATH` wins. Not measured: agy, grok,
+omp and Windows.
+
+In the default `workspace-write` sandbox, codex 0.180.0 cannot connect to a Unix socket
+(`EPERM`), so an orchestrator there cannot reach the daemon, nor write to the `.git` of the
+main checkout, so a worker cannot commit in a worktree. `codedeck night` warns about both.

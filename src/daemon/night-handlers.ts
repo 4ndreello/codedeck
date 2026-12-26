@@ -21,6 +21,8 @@ export interface NightHandlerDeps {
   workers(sessionId: string): NightWorker[];
   /** `session.create`, with everything `run` gives it. */
   createSession(tier: RoleTier, params: { rawPrompt: string; name: string; cwd: string; cardId: number }): Promise<Session>;
+  /** What the human should know before going to sleep. */
+  check(cwd: string): Promise<string[]>;
   /** Starts looking after a new night. */
   arm(): void;
 }
@@ -78,12 +80,13 @@ async function start(params: StartNightParams, deps: NightHandlerDeps): Promise<
 
 async function create(params: StartNightParams, now: Date, tier: RoleTier, deps: NightHandlerDeps): Promise<NightView> {
   const { project, cwd, until, goal } = params;
+  const warnings = await deps.check(cwd);
   const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   const card: Card = deps.board.add({ project, title: `Night ${date}`, author: "human", ...(goal ? { spec: goal } : {}) });
   let session: Session;
   try {
     session = await deps.createSession(tier, {
-      rawPrompt: nightPrompt(deps.pluginDir, { project, until, cardId: card.id, goal }),
+      rawPrompt: nightPrompt(deps.pluginDir, { project, until, cardId: card.id, goal, warnings }),
       name: `night-${date}`,
       cwd,
       cardId: card.id,
@@ -94,7 +97,7 @@ async function create(params: StartNightParams, now: Date, tier: RoleTier, deps:
   }
   const night = deps.nights.create({ sessionId: session.id, project, cardId: card.id, goal, until }, now);
   deps.arm();
-  return view(night, deps);
+  return { ...view(night, deps), warnings };
 }
 
 export async function handleNightRequest(
