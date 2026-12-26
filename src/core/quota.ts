@@ -176,6 +176,19 @@ export function applyExpiredResets(quota: HarnessQuota, nowMs: number): HarnessQ
   return { ...quota, windows };
 }
 
+/**
+ * When a usage limit ends, as an ISO instant, read from the windows: the
+ * latest reset still ahead among the windows with nothing left. Undefined
+ * when no window is spent, so a limit is never dated by a healthy window.
+ */
+export function spentWindowReset(quota: HarnessQuota | undefined, nowMs: number): string | undefined {
+  const resets = [quota?.windows.fiveHour, quota?.windows.weekly]
+    .filter((window): window is QuotaWindow => window !== undefined && window.usedPercent >= 100)
+    .map((window) => window.resetsAt * 1000)
+    .filter((resetMs) => resetMs > nowMs && resetMs < 8.64e15);
+  return resets.length > 0 ? new Date(Math.max(...resets)).toISOString() : undefined;
+}
+
 interface CodexFileCandidate {
   path: string;
   mtimeMs: number;

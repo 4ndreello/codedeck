@@ -11,6 +11,7 @@ import {
   parseCodexRateLimits,
   readClaudeQuota,
   readCodexQuota,
+  spentWindowReset,
   readHarnessQuotas,
   type HarnessQuota,
 } from "../src/core/quota.js";
@@ -160,6 +161,31 @@ describe("expired reset rule", () => {
     expect(bothExpired.windows.weekly).toEqual({ usedPercent: 0, resetsAt: 5000 });
     // The input is not mutated.
     expect(base.windows.fiveHour!.usedPercent).toBe(67);
+  });
+});
+
+describe("spent window reset", () => {
+  const NOW = Date.parse("2026-12-20T00:00:00.000Z");
+  const inHours = (hours: number) => NOW / 1000 + hours * 3600;
+  const iso = (hours: number) => new Date(NOW + hours * 3600_000).toISOString();
+  const quota = (fiveHour?: [number, number], weekly?: [number, number]) => ({
+    harness: "codex" as const,
+    windows: {
+      ...(fiveHour ? { fiveHour: { usedPercent: fiveHour[0], resetsAt: inHours(fiveHour[1]) } } : {}),
+      ...(weekly ? { weekly: { usedPercent: weekly[0], resetsAt: inHours(weekly[1]) } } : {}),
+    },
+  });
+
+  it("is the reset of the spent window, and the latest one when both are spent", () => {
+    expect(spentWindowReset(quota([100, 2], [40, 90]), NOW)).toBe(iso(2));
+    expect(spentWindowReset(quota([30, 2], [100, 90]), NOW)).toBe(iso(90));
+    expect(spentWindowReset(quota([100, 2], [100, 90]), NOW)).toBe(iso(90));
+  });
+
+  it("is undefined when nothing is spent, the reset passed or there is no reading", () => {
+    expect(spentWindowReset(quota([99, 2], [40, 90]), NOW)).toBeUndefined();
+    expect(spentWindowReset(quota([100, -1]), NOW)).toBeUndefined();
+    expect(spentWindowReset(undefined, NOW)).toBeUndefined();
   });
 });
 

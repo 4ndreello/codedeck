@@ -115,8 +115,8 @@ T14 -> T15
 
 **Done when**:
 
-- [ ] Nenhuma, uma e duas janelas esgotadas, e reset passado, cobertos
-- [ ] Gate passa: `npx vitest run tests/quota.test.ts`
+- [x] Nenhuma, uma e duas janelas esgotadas, e reset passado, cobertos
+- [x] Gate passa: `npx vitest run tests/quota.test.ts`
 
 **Tests**: unit
 **Gate**: quick
