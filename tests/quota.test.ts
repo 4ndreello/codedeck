@@ -324,4 +324,18 @@ describe("quota readers", () => {
       cooldown: { until: "2026-12-20T06:00:00.000Z", reason: "USAGE_LIMIT" },
     }]);
   });
+
+  it("shows the last provider to return when several of one harness are limited", () => {
+    const at = (provider: string, until: string) =>
+      ({ harness: "opencode" as const, provider, until, updatedAt: "2026-12-20T04:40:00.000Z" });
+    const early = at("openrouter", "2026-12-20T06:00:00.000Z");
+    const late = at("opencode-go", "2026-12-20T09:00:00.000Z");
+    for (const cooldowns of [[early, late], [late, early]]) {
+      expect(buildHarnessQuotas({ cooldowns, now: BEFORE_RESETS })).toEqual([{
+        harness: "opencode",
+        windows: {},
+        cooldown: { until: late.until, provider: "opencode-go" },
+      }]);
+    }
+  });
 });

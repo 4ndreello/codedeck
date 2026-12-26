@@ -163,8 +163,8 @@ T14 -> T15
 
 **Done when**:
 
-- [ ] Saída humana e JSON cobertas; a barra lateral fica com o cooldown mais tardio do harness
-- [ ] Gate passa: `npx vitest run tests/doctor tests/quota.test.ts tests/web-shell`
+- [x] Saída humana e JSON cobertas; a barra lateral fica com o cooldown mais tardio do harness
+- [x] Gate passa: `npx vitest run tests/doctor tests/quota.test.ts tests/web-shell`
 
 **Tests**: unit
 **Gate**: full

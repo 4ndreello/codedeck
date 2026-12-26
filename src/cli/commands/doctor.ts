@@ -18,7 +18,7 @@ import {
 } from "../../config/config.js";
 import { ROLES, type Role } from "../../core/roles.js";
 import type { AgentId } from "../../core/session.js";
-import type { HarnessCooldown } from "../../store/cooldowns.js";
+import { cooldownLabel, type HarnessCooldown } from "../../store/cooldowns.js";
 
 export interface PowerReadiness {
   serviceInstalled: boolean;
@@ -116,7 +116,7 @@ export function renderCooldownsSection(cooldowns: readonly HarnessCooldown[]): s
   const lines = ["Cooldowns"];
   for (const cooldown of cooldowns) {
     const detail = cooldown.reason ? `until ${cooldown.until} (${cooldown.reason})` : `until ${cooldown.until}`;
-    lines.push(`  ${check(cooldown.harness, false, detail)}`);
+    lines.push(`  ${check(cooldownLabel(cooldown), false, detail)}`);
   }
   return lines.join("\n");
 }

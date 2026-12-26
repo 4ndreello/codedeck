@@ -304,6 +304,7 @@ describe("doctor roles section", () => {
     const cooldowns = [
       { harness: "codex", until: "2026-12-20T01:00:00.000Z", reason: "USAGE_LIMIT", updatedAt: "2026-12-20T00:00:00.000Z" },
       { harness: "antigravity", until: "2026-12-20T02:30:00.000Z", updatedAt: "2026-12-20T00:00:00.000Z" },
+      { harness: "opencode", provider: "opencode-go", until: "2026-12-20T03:00:00.000Z", updatedAt: "2026-12-20T00:00:00.000Z" },
     ];
     const rendered = strip(renderCooldownsSection(cooldowns));
     expect(rendered).toContain("Cooldowns");
@@ -311,6 +312,7 @@ describe("doctor roles section", () => {
     expect(rendered).toContain("2026-12-20T01:00:00.000Z");
     expect(rendered).toContain("antigravity");
     expect(rendered).toContain("2026-12-20T02:30:00.000Z");
+    expect(rendered).toMatch(/opencode \(opencode-go\).*2026-12-20T03:00:00\.000Z/);
 
     const baseDoctor = {
       node: { version: "v24" },

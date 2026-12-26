@@ -20,6 +20,8 @@ export interface QuotaCooldown {
   /** ISO timestamp when the cooldown ends. */
   until: string;
   reason?: string;
+  /** Set when only this provider of the harness is limited. */
+  provider?: string;
 }
 
 export interface HarnessQuota {
@@ -351,8 +353,11 @@ export function buildHarnessQuotas(options: BuildHarnessQuotasOptions = {}): Har
     const entry: QuotaCooldown = {
       until: cooldown.until,
       ...(cooldown.reason !== undefined ? { reason: cooldown.reason } : {}),
+      ...(cooldown.provider !== undefined ? { provider: cooldown.provider } : {}),
     };
     const existing = byHarness.get(cooldown.harness);
+    // One card per harness: with several providers out, show the last to return.
+    if (existing?.cooldown && Date.parse(existing.cooldown.until) >= Date.parse(entry.until)) continue;
     if (existing) byHarness.set(cooldown.harness, { ...existing, cooldown: entry });
     else byHarness.set(cooldown.harness, { harness: cooldown.harness, windows: {}, cooldown: entry });
   }
