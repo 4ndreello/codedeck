@@ -542,10 +542,21 @@ describe("when the time comes", () => {
   it("is not resumed by autoResume once its time has come (NIGHT-10)", async () => {
     const { id, oc, end } = await overdue(120);
     await settled(id);
-    seam(daemon).sessions.setStatus(id, "interrupted", { failure: { code: "SHUTDOWN", blame: "infra", retryable: true } });
+    const cut = { failure: { code: "SHUTDOWN", blame: "infra", retryable: true } } as const;
+    seam(daemon).sessions.setStatus(id, "interrupted", cut);
+    child("worker-1", id, "interrupted", { nativeSessionId: "ses_worker", ...cut });
+    await internals().autoResumeInterruptedSessions(24);
+    // Its worker goes on while there is a night to report to.
+    expect(oc.sends).toHaveLength(1);
+    await settled("worker-1");
+    seam(daemon).sessions.setStatus("worker-1", "interrupted", cut);
     end();
     await internals().autoResumeInterruptedSessions(24);
-    expect(oc.sends).toEqual([]);
+    await look(id);
+    expect(night(id).endedAt).toBeDefined();
+    // Nor at the boots after that.
+    await internals().autoResumeInterruptedSessions(24);
+    expect(oc.sends).toHaveLength(1);
   });
 
   it("ends without a turn when the machine comes back long after (NIGHT-10)", async () => {

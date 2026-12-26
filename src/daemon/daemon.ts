@@ -602,6 +602,11 @@ class Daemon {
       });
   }
 
+  private nightIsOver(orchestratorId: string | null | undefined): boolean {
+    const night = orchestratorId ? this.nights.get(orchestratorId) : undefined;
+    return !!night && (night.endedAt !== undefined || Date.now() >= Date.parse(night.until));
+  }
+
   private async autoResumeInterruptedSessions(maxAgeHours: number): Promise<void> {
     const ids = this.db.getHandle().prepare(
       "SELECT id FROM sessions WHERE status = 'interrupted' ORDER BY updated_at ASC",
@@ -609,8 +614,8 @@ class Daemon {
     for (const { id } of ids) {
       if (this.shuttingDown) break;
       const session = this.sessions.getExact(id);
-      // A night opens its own turns, and none once its time has come.
-      if (!session || this.nights.isRunning(id)) continue;
+      // A night opens its own turns, and neither it nor its workers get one once its time has come.
+      if (!session || this.nights.get(id) || this.nightIsOver(session.parentId)) continue;
       let driver: AgentDriver;
       try {
         driver = this.registry.get(session.agent);

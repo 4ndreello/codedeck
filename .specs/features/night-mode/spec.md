@@ -8,10 +8,10 @@ Quem quer deixar o CodeDeck trabalhando de madrugada hoje abre uma sessão, digi
 
 ## Goals
 
-- [ ] Um comando antes de dormir mantém trabalho em andamento até a hora marcada, sem ninguém responder nada
-- [ ] De manhã há um relatório no board, mesmo que o orquestrador tenha sido cortado
-- [ ] O que ficou pronto e revisado chega como PR em rascunho; o resto fica como card, sem virar uma pilha de PRs
-- [ ] A noite sobrevive a limite de uso, restart do daemon e queda do harness
+- [x] Um comando antes de dormir mantém trabalho em andamento até a hora marcada, sem ninguém responder nada
+- [x] De manhã há um relatório no board, mesmo que o orquestrador tenha sido cortado
+- [ ] O que ficou pronto e revisado chega como PR em rascunho; o resto fica como card, sem virar uma pilha de PRs (está no contrato; falta ver uma noite com um modelo real)
+- [x] A noite sobrevive a limite de uso, restart do daemon e queda do harness
 
 ## Out of Scope
 
@@ -129,26 +129,26 @@ Quem quer deixar o CodeDeck trabalhando de madrugada hoje abre uma sessão, digi
 
 | Requirement ID | Story | Phase | Status |
 | -------------- | ----- | ----- | ------ |
-| NIGHT-01 | P1: Trabalhar até a hora | Execute | Pending |
-| NIGHT-02 | P1: Trabalhar até a hora | Execute | Pending |
-| NIGHT-03 | P1: Trabalhar até a hora | Execute | Pending |
-| NIGHT-04 | P1: Trabalhar até a hora | Execute | Pending |
-| NIGHT-05 | P1: Trabalhar até a hora | Execute | Pending |
-| NIGHT-06 | P1: Trabalhar até a hora | Execute | Pending |
-| NIGHT-07 | P1: Trabalhar até a hora | Execute | Pending |
-| NIGHT-08 | P1: Trabalhar até a hora | Execute | Pending |
-| NIGHT-09 | P1: Acabar na hora | Execute | Pending |
-| NIGHT-10 | P1: Acabar na hora | Execute | Pending |
-| NIGHT-11 | P1: Acabar na hora | Execute | Pending |
-| NIGHT-12 | P1: Acabar na hora | Execute | Pending |
-| NIGHT-13 | P1: Acabar na hora | Execute | Pending |
-| NIGHT-14 | P1: Contrato | Execute | Pending |
-| NIGHT-15 | P1: Contrato | Execute | Pending |
+| NIGHT-01 | P1: Trabalhar até a hora | Validate | Verified |
+| NIGHT-02 | P1: Trabalhar até a hora | Validate | Verified |
+| NIGHT-03 | P1: Trabalhar até a hora | Validate | Verified |
+| NIGHT-04 | P1: Trabalhar até a hora | Validate | Verified |
+| NIGHT-05 | P1: Trabalhar até a hora | Validate | Verified |
+| NIGHT-06 | P1: Trabalhar até a hora | Validate | Verified |
+| NIGHT-07 | P1: Trabalhar até a hora | Validate | Verified |
+| NIGHT-08 | P1: Trabalhar até a hora | Validate | Verified |
+| NIGHT-09 | P1: Acabar na hora | Validate | Verified |
+| NIGHT-10 | P1: Acabar na hora | Validate | Verified |
+| NIGHT-11 | P1: Acabar na hora | Validate | Verified |
+| NIGHT-12 | P1: Acabar na hora | Validate | Verified |
+| NIGHT-13 | P1: Acabar na hora | Validate | Verified |
+| NIGHT-14 | P1: Contrato | Validate | Verified |
+| NIGHT-15 | P1: Contrato | Validate | Verified |
 
 **Coverage:** 15 total, 15 mapped.
 
 ## Success Criteria
 
-- [ ] No binário construído, uma noite de menos de um minuto com o opencode real e um provedor falso abre mais de uma rodada, para na hora e deixa o card em `review`
-- [ ] Reiniciar o daemon no meio não muda o resultado
-- [ ] A suíte não ganha falha nova em relação à base
+- [x] No binário construído, uma noite de menos de um minuto com o opencode real e um provedor falso abre mais de uma rodada, para na hora e deixa o card em `review`
+- [x] Reiniciar o daemon no meio não muda o resultado
+- [x] A suíte não ganha falha nova em relação à base
