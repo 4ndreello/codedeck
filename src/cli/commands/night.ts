@@ -74,7 +74,8 @@ export function registerNightCommand(program: Command): void {
 The daemon wakes the orchestrator whenever it stops. It takes the goal, then the
 board, then looks for work in the repository, and delegates it to workers. What
 is finished and reviewed arrives as a draft pull request; the rest stays on the
-board. It never merges, releases or adds a dependency.
+board. It may push its own branches and install what the lockfile pins. A guard
+refuses it merges, releases, publishing, and pushes to any other branch.
 
 Examples:
   $ ${cli} night
@@ -104,6 +105,7 @@ Examples:
         const id = shortSessionId(view.night.sessionId);
         console.log(`Night started: ${view.session?.agent} orchestrator ${id} goes until ${formatRetryAt(view.night.until)}.`);
         console.log(`The report is on card #${view.night.cardId}: ${cli} night status`);
+        for (const warning of view.warnings ?? []) console.log(`Warning: ${warning}`);
         console.log("Keep the machine on: a suspended one does no work, and goes on when it wakes up.");
         if (process.platform === "linux") console.log(`To have the daemon come back if it dies: ${cli} service install`);
       } catch (error) {

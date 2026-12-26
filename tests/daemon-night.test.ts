@@ -8,6 +8,9 @@ import type { NightView } from "../src/daemon/protocol.js";
 import type { Night, NightStore } from "../src/store/nights.js";
 import type { BoardStore } from "../src/store/board.js";
 import type { NightRunner } from "../src/daemon/night.js";
+import { dropNightGuard, nightGuardEnv } from "../src/daemon/night-guard.js";
+import { resolvePluginDir } from "../src/core/roles.js";
+import { onWindows } from "./helpers/platform.js";
 import { fakeSocket, seam, seed } from "./helpers/daemon-seam.js";
 import { completedEvent, makeFakeDriver, registerDrivers, tierEnvironment, usageLimitEvent, waitFor } from "./helpers/tier-daemon.js";
 
@@ -630,6 +633,87 @@ describe("when the time comes", () => {
     end();
     await look(id);
     expect(night(id).outcome).toBe("deadline");
+  });
+
+  it.skipIf(onWindows)("keeps its limits on every session of the night, and only while it lasts (PERM-01, PERM-02)", async () => {
+    const guarded = (env: NodeJS.ProcessEnv | undefined) => /^[^:]*\/night-guard\/bin\/git:/.test(env?.PATH ?? "");
+    begin();
+    const agy = makeFakeDriver("antigravity", { eventsForStart: (s) => [completedEvent(s.sessionId, `log:9${s.sessionId.length}00:0`)] });
+    const oc = orchestrator();
+    registerDrivers(oc, agy);
+    const run = async (parentId?: string, agent = "opencode"): Promise<string> => {
+      const { session } = await rpc("session.create", { prompt: "x", cwd: env.workDir, agent, parentId });
+      await settled(session.id);
+      return session.id;
+    };
+    const send = async (id: string) => {
+      await rpc("session.send", { id, message: "go on" });
+      await waitFor(() => oc.sends.some(({ session }) => session.id === id), "the message");
+      await settled(id);
+      return oc.sends.findLast(({ session }) => session.id === id)!.session.env;
+    };
+
+    const outsider = await run();
+    const { night: { sessionId: id } } = await startNight();
+    await settled(id);
+    const worker = await run(id);
+    const helper = await run(worker);
+    await run(helper, "antigravity");
+    expect(oc.starts.map((start) => [start.sessionId, guarded(start.env)])).toEqual([[outsider, false], [id, true], [worker, true], [helper, true]]);
+    expect(agy.starts.map((start) => guarded(start.env))).toEqual([true]);
+    age(id, 1);
+    await look(id);
+    await settled(id);
+    expect(guarded(oc.sends[0].session.env)).toBe(true);
+    expect(guarded(await send(worker))).toBe(true);
+    expect(await send(outsider)).toBeUndefined();
+
+    patchNight(id, "ended_at", iso(0));
+    oc.sends.length = 0;
+    expect(await send(worker)).toBeUndefined();
+    await run(worker);
+    expect(oc.starts.at(-1)!.env).toBeUndefined();
+  });
+
+  it.skipIf(onWindows)("does not pass its limits on to a daemon that one of its sessions starts (PERM-02)", () => {
+    dropNightGuard(process.env);
+    const own = { PATH: process.env.PATH, BASH_ENV: process.env.BASH_ENV };
+    Object.assign(process.env, nightGuardEnv(resolvePluginDir()));
+    try {
+      expect(process.env.PATH).not.toBe(own.PATH);
+      begin();
+      expect({ PATH: process.env.PATH, BASH_ENV: process.env.BASH_ENV }).toEqual(own);
+    } finally {
+      dropNightGuard(process.env);
+    }
+  });
+
+  it.skipIf(onWindows)("keeps its limits on the next tier (PERM-01)", async () => {
+    begin();
+    const agy = makeFakeDriver("antigravity", { eventsForStart: (s) => [completedEvent(s.sessionId, "log:9900:0")] });
+    registerDrivers(makeFakeDriver("opencode", { eventsForStart: (s) => [usageLimitEvent(s.sessionId, "log:100:0")] }), agy);
+    const { night: { sessionId: id } } = await startNight();
+    await waitFor(() => agy.starts.length === 1, "the next tier");
+    expect(JSON.stringify(agy.starts[0].env)).toContain("night-guard");
+    await settled(id);
+  });
+
+  it("starts anyway and says what will not work tonight (PERM-07, PERM-08)", async () => {
+    begin({ orchestrator: ORCHESTRATOR, general: { harness: "codex", model: "gpt" } });
+    const oc = orchestrator();
+    const { night: { sessionId: id }, warnings } = await startNight();
+    await settled(id);
+    expect(warnings).toEqual([expect.stringContaining("nothing can be pushed"), ...(onWindows ? [expect.stringContaining("On Windows")] : []), expect.stringContaining("Workers may run on codex")]);
+    for (const warning of warnings!) expect(oc.starts[0].prompt).toContain(`- Checked at the start: ${warning}`);
+  });
+
+  it("does not warn about a codex that is out of the sandbox (PERM-08)", async () => {
+    begin({ orchestrator: ORCHESTRATOR, general: { harness: "codex", model: "gpt" } });
+    env.writeConfig({ agents: { orchestrator: ORCHESTRATOR, general: { harness: "codex", model: "gpt" } }, defaultSandbox: "danger-full-access" });
+    orchestrator();
+    const { night: { sessionId: id }, warnings } = await startNight();
+    await settled(id);
+    expect(warnings!.join()).not.toContain("codex");
   });
 
   it("shows the last night: workers, cards that moved and the report (NIGHT-13)", async () => {

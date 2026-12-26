@@ -12,6 +12,7 @@ import { CooldownStore, cooldownProvider } from "../store/cooldowns.js";
 import { NightStore, type Night, type NightOutcome } from "../store/nights.js";
 import { NightRunner, type NightWorker } from "./night.js";
 import { handleNightRequest } from "./night-handlers.js";
+import { checkNight, dropNightGuard, nightGuardEnv } from "./night-guard.js";
 import { getPaths, ensureDirs } from "../config/paths.js";
 import { createIpcServer } from "./ipc.js";
 import { acquireInstanceLock, type InstanceLock } from "./instance-lock.js";
@@ -502,6 +503,8 @@ class Daemon {
   }
 
   constructor(options: DaemonOptions = {}) {
+    // A worker of a night may be what brings the next daemon up.
+    dropNightGuard(process.env);
     this.web = options.webSupervisor;
     this.spawnWebChild = options.spawnWebChild;
     ensureDirs();
@@ -1295,7 +1298,7 @@ class Daemon {
 
         // Now start driver in background
         const rawPrompt = typeof p.rawPrompt === "string" && p.rawPrompt.length > 0 ? p.rawPrompt : undefined;
-        this.startDriverForSession(sessionId, prompt, model, { rawPrompt }).catch((e) => {
+        this.startDriverForSession(sessionId, prompt, model, { rawPrompt, opensNight: p.opensNight === true }).catch((e) => {
           if (this.shuttingDown) return;
           const msg = errorMessage(e);
           const failure = classifyStartFailure(e);
@@ -2151,6 +2154,8 @@ class Daemon {
       logGeneration?: number;
       isFallbackStart?: boolean;
       onStarted?: () => void;
+      /** The first turn of a night, which is not on record yet. */
+      opensNight?: boolean;
     },
   ): Promise<void> {
     const cancelled = () =>
@@ -2193,6 +2198,7 @@ class Daemon {
         sandbox: session.sandbox,
         dangerouslyBypassApprovalsAndSandbox: session.dangerouslyBypassApprovalsAndSandbox,
         ...(options?.logGeneration !== undefined ? { logGeneration: options.logGeneration } : {}),
+        env: options?.opensNight || this.inRunningNight(session) ? nightGuardEnv(resolvePluginDir()) : undefined,
       });
       if (cancelled()) {
         try { await driver.stop(drvSession); } catch {}
@@ -2538,6 +2544,16 @@ class Daemon {
     return true;
   }
 
+  /** Whether the session is the orchestrator of a night in progress, or anywhere under it. */
+  private inRunningNight(session: Session): boolean {
+    const seen = new Set<string>();
+    for (let s: Session | null = session; s && !seen.has(s.id); s = s.parentId ? this.sessions.getExact(s.parentId) : null) {
+      if (this.nights.isRunning(s.id)) return true;
+      seen.add(s.id);
+    }
+    return false;
+  }
+
   private nightWorkers(sessionId: string, all = false): NightWorker[] {
     return this.sessions.listDescendants(sessionId)
       .filter((s) => all || s.parentId === sessionId)
@@ -2583,10 +2599,19 @@ class Daemon {
           prompt: resolveRolePrompt(resolvePluginDir(), "orchestrator", rawPrompt),
           worktree: false,
           detach: true,
+          opensNight: true,
         });
         return (result as { session: Session }).session;
       },
       arm: () => this.nightRunner.arm(),
+      check: (cwd) => {
+        const cfg = loadConfig();
+        return checkNight({
+          cwd,
+          tiers: { orchestrator: resolveRoleTiers("orchestrator", cfg), general: resolveRoleTiers("general", cfg) },
+          codexSandbox: resolveDefaultSandbox(cfg),
+        });
+      },
     });
   }
 
@@ -2787,6 +2812,7 @@ class Daemon {
       dangerouslyBypassApprovalsAndSandbox: s.dangerouslyBypassApprovalsAndSandbox,
       pid: s.pid,
       pidStartTime: s.pidStartTime,
+      env: this.inRunningNight(s) ? nightGuardEnv(resolvePluginDir()) : undefined,
     };
     try {
       await driver.send(drvSession, message);

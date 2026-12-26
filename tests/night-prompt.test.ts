@@ -36,7 +36,7 @@ describe("the night contract", () => {
   it("lets only finished, tested and reviewed work out, as a draft (NIGHT-15)", () => {
     expect(flat).toContain("Pushing the branch of its own work, never the default branch.");
     expect(flat).toContain("Anything half done or doubtful stays a card with a note, not a pull request.");
-    expect(flat).toContain("Opening a **draft** pull request from it, only when the work is finished, its tests pass and a reviewer passed it.");
+    expect(flat).toContain("Opening a **draft** pull request from it, with no reviewer or assignee, only when the work is finished, its tests pass and a reviewer passed it.");
     expect(flat).toContain("Small unrelated fixes do not get a pull request each.");
     expect(flat).toContain("An optimisation becomes a pull request only with a measurement before and after");
     for (const type of ["feat", "fix", "refactor", "perf", "test", "docs", "chore"]) expect(flat).toContain(`\`${type}/...\``);
@@ -52,6 +52,17 @@ describe("the night contract", () => {
     expect(flat).toContain('goes back to the worker of tonight that wrote it, with `codedeck send <id> "<message>"`');
     expect(flat).toContain("Never send to a session from before tonight");
     expect(flat).toContain("--role reviewer --no-worktree --cwd <the worker's worktree>");
+  });
+
+  it("says what the human allowed, and that a refusal is final (PERM-09)", () => {
+    expect(flat).toContain("installing in a worktree what its lockfile already pins (`npm ci` and the like)");
+    expect(flat).toContain("with a message that starts with `CodeDeck night:`");
+    expect(flat).toContain("a refusal is an answer, not an obstacle");
+    expect(flat).toContain("When it says how to do the thing right, do that.");
+    expect(flat).toContain("Nobody looks for another way to what it refuses, such as an alias, another tool, a direct API call or a change of PATH");
+    expect(flat).toContain("note on the card what was refused, leave the work on its branch, and go on.");
+    expect(flat).toContain("What is not enforced is still forbidden.");
+    expect(prompt).not.toContain("Checked at the start");
   });
 
   it("forbids what cannot be undone (NIGHT-15)", () => {
