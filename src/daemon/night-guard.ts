@@ -44,6 +44,8 @@ export function dropNightGuard(env: NodeJS.ProcessEnv): void {
   else delete env.BASH_ENV;
   delete env.CODEDECK_NIGHT_PATH;
   delete env.CODEDECK_NIGHT_BASH_ENV;
+  // What guard.sh leaves to itself.
+  delete env.CODEDECK_NIGHT_SEEN;
 }
 
 /** What the program itself said, in one line that is safe to show. */

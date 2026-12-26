@@ -18,7 +18,9 @@ for arg in "$@"; do
     *:--prefix | *:--filter | *:-F | *:-C | *:--dir | *:--cwd | *:--workspace | *:--tag | npm:-w | yarn:workspace) skip=1 ;;
     *:-*=* | *:-s | *:--silent | *:-r | *:--recursive | *:-w) after= ;;
     *:-*) after=1 ;;
-    *:publish | *:unpublish | npm:pu | npm:pub | npm:unp | npm:unpub)
+    # npm takes any abbreviation. Spelled out, since `--cache public` is no command.
+    *:publish | npm:pu | npm:pub | npm:publ | npm:publi | npm:publis | \
+      *:unpublish | npm:unp | npm:unpu | npm:unpub | npm:unpubl | npm:unpubli | npm:unpublis)
       # yarn 1 takes --dry-run and publishes all the same.
       case "$tool $* " in yarn* | *" --dry-run false "*) ;; *" --dry-run "*) break ;; esac
       refuse "\`$tool $arg\`. The night publishes nothing."

@@ -84,7 +84,7 @@ describe.skipIf(onWindows)("gh during a night (PERM-04, PERM-06)", () => {
 describe.skipIf(onWindows)("package managers during a night (PERM-05)", () => {
   it("publish nothing, and do the rest as always", () => {
     const refused = [
-      "npm publish", "npm publish --access public", "npm pub", "npm pu", "npm unpub x", "npm unp x", "npm --silent -- publish", "npm publish --dry-run=false", "npm publish --dry-run false", "npm dist-tag add x@1 beta --dry-run", "npm dist-tag rm x beta --dry-run", "npm --loglevel silent publish", "npm --cache /c --scope @x publish", "npm --tag next publish", "npm --tag test publish", "npm --silent publish", "npm --prefix pkg publish", "npm -w pkg publish", "npm unpublish x", "npm deprecate x y", "npm dist-tag add x y",
+      "npm publish", "npm publish --access public", ...["pu", "pub", "publ", "publi", "publis", "unp", "unpu", "unpub", "unpubl", "unpubli", "unpublis"].map((command) => `npm ${command}`), "npm --silent -- publish", "npm publish --dry-run=false", "npm publish --dry-run false", "npm dist-tag add x@1 beta --dry-run", "npm dist-tag rm x beta --dry-run", "npm --loglevel silent publish", "npm --cache /c --scope @x publish", "npm --tag next publish", "npm --tag test publish", "npm --silent publish", "npm --prefix pkg publish", "npm -w pkg publish", "npm unpublish x", "npm deprecate x y", "npm dist-tag add x y",
       "pnpm publish", "pnpm -r publish", "pnpm --recursive publish", "yarn -s publish", "pnpm --filter pkg publish", "pnpm -w publish", "yarn publish", "yarn npm publish", "yarn workspace pkg npm publish", "yarn workspace pkg publish", "bun publish",
       "yarn workspaces foreach -A --no-private npm publish", "yarn npm tag add x@1 latest", "yarn workspace a npm tag add x@1 latest", "yarn tag add x@1 latest", "pnpm recursive publish", "pnpm multi publish", "pnpm m publish", "pnpm dist-tag add x@1 beta --dry-run",
       "yarn publish --dry-run", "yarn --silent publish --dry-run", "yarn tag remove x beta", "yarn tag rm x beta",
@@ -160,6 +160,7 @@ describe.skipIf(onWindows)("git during a night (PERM-03, PERM-06)", () => {
     ["with a hooks path of its own", "git -c core.hooksPath=/dev/null push origin feat/x:main"],
     ["from a subtree", "git subtree push --prefix=dist origin main"],
     ["from a rebase", "git rebase -x 'git push origin HEAD:main' main"],
+    ["from a rebase, with an option before the command", "git rebase -x 'git -C . push origin HEAD:main' main"],
     ["from a bisect", "git bisect run sh -c 'git push origin HEAD:main'"],
     ["from the submodules", "git submodule foreach 'git push origin main'"],
     ["through the plumbing", "git send-pack ../remote.git feat/x:main"],
@@ -205,6 +206,17 @@ describe.skipIf(onWindows)("git during a night (PERM-03, PERM-06)", () => {
     fs.writeFileSync(path.join(root, "shims", "npm"), `#!/bin/sh\nexec "$(PATH=$(printf %s "$PATH" | sed "s#$root/shims:##g"); command -v npm)" "$@"\n`, { mode: 0o755 });
     const { out } = bash(`export PATH="$CODEDECK_NIGHT_PATH:$root/shims:$PATH"; timeout 5 npm ci; echo " code $?"; timeout 5 npm publish 2>/dev/null; echo "code $?"`);
     expect(out).toBe("real [ci] code 0\ncode 1\n");
+    // Also with the shims twice on the PATH, or gone from it once they were called.
+    expect(bash(`PATH="$CODEDECK_NIGHT_PATH:$root/shims:/nowhere:$root/shims:$PATH"; timeout 5 npm ci`).out).toBe("real [ci]");
+    fs.mkdirSync(path.join(root, "left"));
+    fs.writeFileSync(path.join(root, "left", "npm"), `#!/bin/sh\nPATH=$(printf %s "$PATH" | sed "s#$root/left:##g")\nexec npm "$@"\n`, { mode: 0o755 });
+    expect(bash(`PATH="$CODEDECK_NIGHT_PATH:$root/left:$PATH"; timeout 5 npm ci`).out).toBe("real [ci]");
+  });
+
+  it("starts over for a command that a command runs", () => {
+    fs.mkdirSync(path.join(root, "nested"));
+    fs.writeFileSync(path.join(root, "nested", "npm"), "#!/bin/sh\nif [ \"$1\" = run ]; then npm ci; npm publish; else echo \"nested $1\"; fi\n", { mode: 0o755 });
+    expect(bash(`PATH="$CODEDECK_NIGHT_PATH:$root/nested:$PATH"; npm run x`).out).toMatch(/^nested ci\nCodeDeck night: refused, `npm publish`/);
   });
 
   it("says so when the command is not installed", () => {
@@ -216,7 +228,7 @@ describe.skipIf(onWindows)("git during a night (PERM-03, PERM-06)", () => {
     const { out } = bash(`${clone("other")}
       git -C . -c alias.x=status stash list; git log --format=%s -1; git commit -q --allow-empty -m 'push it'; git log --format=%s -1
       echo in | git hash-object --stdin; git nonsense; echo "code $?"
-      git branch push main; git rebase -q push; echo "rebase $?"; git submodule status; echo "submodule $?"; git bisect log; echo bisected`);
+      git branch push main; git rebase -q push; echo "rebase $?"; git submodule foreach 'git stash push'; echo "submodule $?"; git bisect log; echo bisected`);
     expect(out).toContain("two\npush it\n");
     expect(out).toContain("code 1");
     expect(out).toMatch(/rebase 0\nsubmodule 0\n[^]*bisected/);
@@ -234,6 +246,7 @@ describe.skipIf(onWindows)("the environment of a night", () => {
     const env = night(base);
     const dirs = ["git", "gh", "npm", "pnpm", "yarn"].map((tool) => `${guard}/bin/${tool}`);
     expect(env).toEqual({ PATH: [...dirs, base.PATH].join(":"), CODEDECK_NIGHT_PATH: dirs.join(":"), BASH_ENV: `${guard}/env.sh`, CODEDECK_NIGHT_BASH_ENV: "/me/env.sh", HOME: "/me" });
+    env.CODEDECK_NIGHT_SEEN = "1::/usr/bin/npm";
     dropNightGuard(env);
     expect(env).toEqual(base);
     const bare = night({ PATH: `${root}/real` });

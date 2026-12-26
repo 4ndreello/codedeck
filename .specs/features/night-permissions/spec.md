@@ -6,9 +6,9 @@ O `codedeck night` roda com todos os harnesses sem confirmação. O que ele não
 
 ## Goals
 
-- [ ] O que a noite não pode fazer é recusado por um comando, e não só pedido no prompt
-- [ ] Quem vai dormir sabe antes se push e PR vão funcionar
-- [ ] Nada disso vale fora da noite
+- [x] O que a noite não pode fazer é recusado por um comando, e não só pedido no prompt
+- [x] Quem vai dormir sabe antes se push e PR vão funcionar
+- [x] Nada disso vale fora da noite
 
 ## Out of Scope
 
@@ -19,7 +19,7 @@ O `codedeck night` roda com todos os harnesses sem confirmação. O que ele não
 | Travar dependência nova | Se desfaz com `git revert`; continua proibida pelo contrato |
 | Travar CLIs de deploy, `terraform`, bancos | A lista não teria fim; continuam proibidos pelo contrato |
 | Windows | A trava é em `sh`, e o PowerShell acharia nela um `git` que ele não consegue rodar. Lá a noite só tem o contrato, e o comando avisa. O caso do PowerShell vem da leitura do código dele, sem medida |
-| Alias e hook do usuário que fazem push, e script do yarn que publica com o próprio yarn | O git e o yarn chamam a si mesmos pela pasta deles, sem passar pelo PATH |
+| Alias e hook do usuário que fazem push, arquivo de script no `git bisect run`, e script do yarn que publica com o próprio yarn | O git e o yarn chamam a si mesmos pela pasta deles, sem passar pelo PATH |
 | Codex com zsh | O codex roda tudo em shell de login; no bash a trava volta para a frente depois do profile (`BASH_ENV`), no zsh não há equivalente sem mexer na configuração do usuário |
 | Afrouxar o sandbox do codex sozinho | É uma escolha do `codedeck setup`; a noite só avisa |
 
@@ -107,20 +107,20 @@ Medido com os binários reais e um provedor falso: a trava fica na frente no ope
 
 | Requirement ID | Story | Phase | Status |
 | -------------- | ----- | ----- | ------ |
-| PERM-01 | P1: O que não pode é recusado | Execute | Pending |
-| PERM-02 | P1: O que não pode é recusado | Execute | Pending |
-| PERM-03 | P1: O que não pode é recusado | Execute | Pending |
-| PERM-04 | P1: O que não pode é recusado | Execute | Pending |
-| PERM-05 | P1: O que não pode é recusado | Execute | Pending |
-| PERM-06 | P1: O que não pode é recusado | Execute | Pending |
-| PERM-07 | P1: Saber antes de dormir | Execute | Pending |
-| PERM-08 | P1: Saber antes de dormir | Execute | Pending |
-| PERM-09 | P1: O contrato | Execute | Pending |
+| PERM-01 | P1: O que não pode é recusado | Execute | Verified |
+| PERM-02 | P1: O que não pode é recusado | Execute | Verified |
+| PERM-03 | P1: O que não pode é recusado | Execute | Verified |
+| PERM-04 | P1: O que não pode é recusado | Execute | Verified |
+| PERM-05 | P1: O que não pode é recusado | Execute | Verified |
+| PERM-06 | P1: O que não pode é recusado | Execute | Verified |
+| PERM-07 | P1: Saber antes de dormir | Execute | Verified |
+| PERM-08 | P1: Saber antes de dormir | Execute | Verified |
+| PERM-09 | P1: O contrato | Execute | Verified |
 
 **Coverage:** 9 total, 9 mapped.
 
 ## Success Criteria
 
-- [ ] No binário construído, com o opencode real, a `main` do remoto não muda e a branch `feat/` chega
-- [ ] A trava não muda o resultado de nenhum comando permitido
-- [ ] A suíte não ganha falha nova em relação à base
+- [x] No binário construído, com o opencode real, a `main` do remoto não muda e a branch `feat/` chega
+- [x] A trava não muda o resultado de nenhum comando permitido
+- [x] A suíte não ganha falha nova em relação à base
