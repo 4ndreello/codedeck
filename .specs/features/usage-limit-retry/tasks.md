@@ -195,8 +195,8 @@ T14 -> T15
 
 **Done when**:
 
-- [ ] `EVENT_SCHEMA_VERSION` continua 1
-- [ ] Gate passa: `npx vitest run tests/event-contract-v1.test.ts && npx tsc --noEmit -p .`
+- [x] `EVENT_SCHEMA_VERSION` continua 1
+- [x] Gate passa: `npx vitest run tests/event-contract-v1.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: unit
 **Gate**: full
