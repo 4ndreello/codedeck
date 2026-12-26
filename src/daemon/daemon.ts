@@ -907,8 +907,9 @@ class Daemon {
       const role = parseRole(s.role ?? undefined);
       const tiers = resolveRoleTiers(role, cfg);
       const allEvents = this.events.listAll(s.id);
-      const limit = allEvents.findLast((event) => event.type === "session.failed");
-      const plan = limit && isOverdue(limit.timestamp, Date.now(), policy)
+      // A switch on record counts from the switch: the limit may be hours older.
+      const owed = allEvents.findLast((event) => event.type === "session.failed" || event.type === "session.fallback");
+      const plan = owed && isOverdue(owed.timestamp, Date.now(), policy)
         ? null
         : findPendingBootFallback(s, allEvents, tiers, readSessionProcessMetadata(s.id) !== undefined);
       if (!plan) {
@@ -1562,7 +1563,7 @@ class Daemon {
         // on the same session id.
         // One waiting out a usage limit takes the message after its retry.
         const busy =
-          this.fallbackInFlight.has(s.id) || s.status === "starting" || isWaitingOnLimit(s) ||
+          this.fallbackInFlight.has(s.id) || this.limitRetries.has(s.id) || s.status === "starting" || isWaitingOnLimit(s) ||
           runtimeBusy || this.pidMayBeLive(s);
         if (busy) {
           // One-slot queue, last-wins: persist without holding the lifecycle
@@ -2207,6 +2208,15 @@ class Daemon {
   ): Promise<void> {
     if (this.fallbackInFlight.has(sessionId)) return;
     this.fallbackInFlight.add(sessionId);
+    // Let go once only. This call lasts as long as the turn it starts, and a
+    // limit in that turn has the next switch claim the session meanwhile.
+    let claimed = true;
+    const releaseClaim = () => {
+      if (!claimed) return;
+      claimed = false;
+      this.fallbackInFlight.delete(sessionId);
+      this.cancellingFallback.delete(sessionId);
+    };
     try {
       if (this.shuttingDown || this.cancellingFallback.has(sessionId)) return;
       const current = this.sessions.get(sessionId);
@@ -2299,18 +2309,14 @@ class Daemon {
       await this.startDriverForSession(sessionId, nextPrompt, nextModel, {
         logGeneration: plan.logGeneration,
         isFallbackStart: true,
-        onStarted: () => {
-          this.fallbackInFlight.delete(sessionId);
-          this.cancellingFallback.delete(sessionId);
-        },
+        onStarted: releaseClaim,
       });
     } catch (e) {
       if (this.shuttingDown || this.cancellingFallback.has(sessionId)) return;
       if (isStoreBusy(e) && this.keepLimitWait(sessionId)) return;
       await this.recordStartFailure(sessionId, e);
     } finally {
-      this.fallbackInFlight.delete(sessionId);
-      this.cancellingFallback.delete(sessionId);
+      releaseClaim();
     }
   }
 
@@ -2673,6 +2679,9 @@ class Daemon {
   +   */
   private async tryDispatch(sessionId: string): Promise<boolean> {
     if (this.shuttingDown || this.sessionLocks.has(sessionId)) return false;
+    // A tier switch goes first: the row still names the harness it is leaving,
+    // and the message goes out after the turn of the next one.
+    if (this.fallbackInFlight.has(sessionId)) return false;
     const queued = this.sessions.get(sessionId);
     // A session waiting out a usage limit takes its queue after the retry.
     if (!queued || !queued.pendingMessage || queued.origin === "open" || queued.retryAt) return false;

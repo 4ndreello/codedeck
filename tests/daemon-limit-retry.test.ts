@@ -444,6 +444,64 @@ describe("what must not go wrong while nobody looks", () => {
     await status(id, "completed");
   });
 
+  /** A harness that hits its limit at once and, the first time, takes `ended` to go away. */
+  function slowToEnd(harness: AgentId, ended: Promise<void>, key = "log:10:0") {
+    const fake = makeFakeDriver(harness, { eventsForStart: (s) => [limit(s.sessionId, iso(HOUR), key)] });
+    const ending = Promise.withResolvers<void>();
+    const { stop } = fake.driver;
+    fake.driver.stop = async (session) => {
+      await stop(session);
+      if (fake.stops.length > 1) return;
+      ending.resolve();
+      await ended;
+    };
+    return { ...fake, ending: ending.promise };
+  }
+
+  it("a stop while the second tier is being ended keeps the third from starting", async () => {
+    start({
+      agents: { general: { harness: "antigravity", model: "gemini-pro", fallbacks: [
+        { harness: "opencode", model: "openrouter/r1" }, { harness: "claude", model: "sonnet" },
+      ] } },
+    });
+    const ended = Promise.withResolvers<void>();
+    const second = slowToEnd("opencode", ended.promise, "log:11:0");
+    const third = makeFakeDriver("claude", { eventsForStart: (s) => [completedEvent(s.sessionId, "log:12:0")] });
+    registerDrivers(makeFakeDriver("antigravity", { eventsForStart: (s) => [limit(s.sessionId, iso(HOUR))] }), second, third);
+    const id = await create({ prompt: "composed", rawPrompt: "p", role: "general", agent: "antigravity", model: "gemini-pro" });
+    await second.ending;
+    // The switch that started the second tier is over by now.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await rpc("session.stop", { id });
+    ended.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(third.starts).toEqual([]);
+    expect(row(id)).toMatchObject({ status: "stopped", agent: "opencode" });
+  });
+
+  it("a message sent while a tier is being ended goes to the next one, once", async () => {
+    start({
+      agents: { general: { harness: "antigravity", model: "gemini-pro", fallbacks: [{ harness: "opencode", model: "openrouter/r1" }] } },
+    });
+    const ended = Promise.withResolvers<void>();
+    const first = slowToEnd("antigravity", ended.promise);
+    const oc = makeFakeDriver("opencode", {
+      eventsForStart: (s) => [completedEvent(s.sessionId, "log:20:0")],
+      eventsForSend: (s) => [completedEvent(s.id, "log:30:0")],
+    });
+    registerDrivers(first, oc);
+    const id = await create({ prompt: "composed", rawPrompt: "p", role: "general", agent: "antigravity", model: "gemini-pro" });
+    await first.ending;
+    expect(await rpc("session.send", { id, message: "and test it" })).toEqual({ ok: true, queued: true });
+    ended.resolve();
+    await waitFor(() => oc.sends.length === 1, "the message");
+    expect(first.sends).toEqual([]);
+    expect(oc.starts).toHaveLength(1);
+    expect(oc.starts[0].prompt).not.toContain("and test it");
+    expect(oc.sends[0].message).toBe("and test it");
+    await status(id, "completed");
+  });
+
   it("never resumes the conversation a previous tier left in its runtime", async () => {
     const { id, agy } = await limited();
     seam(daemon).sessions.update(id, { nativeSessionId: null as unknown as undefined });
@@ -1053,6 +1111,22 @@ describe("stop, send and restart while waiting", () => {
     await status(id, "completed");
   });
 
+  it.skipIf(onWindows)("send queues while a new daemon ends the harness an earlier one left running", async () => {
+    const { id, agy } = await waiting("build it");
+    restart();
+    agy.handles.clear();
+    leftRunning(id);
+    // Marked as going on, but the daemon died before the new process was on record.
+    seam(daemon).sessions.update(id, { status: "working" });
+    openQuota(id, "antigravity");
+    const retry = internals().retryAfterLimit(id);
+    expect(await rpc("session.send", { id, message: "and test it" })).toEqual({ ok: true, queued: true });
+    await retry;
+    await waitFor(() => agy.sends.length === 2, "the queued message");
+    expect(agy.sends.map((sent) => sent.message)).toEqual(["build it", "and test it"]);
+    await status(id, "completed");
+  });
+
   it("send queues, and the message goes out after the retried turn", async () => {
     const { id, agy } = await waiting("build it");
     expect(await rpc("session.send", { id, message: "and test it" })).toEqual({ ok: true, queued: true });
@@ -1098,6 +1172,25 @@ describe("stop, send and restart while waiting", () => {
     restart();
     expect(row(id).status).toBe("idle");
     expect(row(id).retryAt).toBeDefined();
+  });
+
+  it("boot recovery finishes a recent switch, however old the limit behind it", async () => {
+    start({ agents: { general: { harness: "antigravity", model: "m", fallbacks: [{ harness: "opencode", model: "x/y" }] } } });
+    const oc = makeFakeDriver("opencode", { eventsForStart: (s) => [completedEvent(s.sessionId, "log:20:0")] });
+    registerDrivers(makeFakeDriver("antigravity"), oc);
+    seed(daemon, "sess-late", "starting", { agent: "opencode", model: "x/y", role: "general", cwd: env.workDir });
+    const events = [
+      { type: "turn.started", sessionId: "sess-late", timestamp: iso(-14 * HOUR), prompt: "composed", raw: { rawPrompt: "p" } },
+      { ...limit("sess-late"), timestamp: iso(-13 * HOUR) },
+      {
+        type: "session.fallback", sessionId: "sess-late", timestamp: iso(-HOUR), reason: "USAGE_LIMIT", tier: 1,
+        from: { harness: "antigravity", model: "m" }, to: { harness: "opencode", model: "x/y" },
+      },
+    ] as AgentEvent[];
+    for (const event of events) seam(daemon).events.append("sess-late", event);
+    await seam(daemon).recover();
+    await status("sess-late", "completed");
+    expect(oc.starts).toHaveLength(1);
   });
 
   it("boot recovery does not take a waiting session with a role for an unfinished fallback", async () => {
