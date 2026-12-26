@@ -3,8 +3,8 @@ import {
   CONTINUATION_RAW,
   LIMIT_RETRY_PROMPT,
   LimitRetryScheduler,
-  announcedReset,
   buildLimitRetryPrompt,
+  ownReset,
   planLimitWait,
   planLimitWake,
   readLimitStreak,
@@ -188,16 +188,29 @@ describe("buildLimitRetryPrompt", () => {
   });
 });
 
-describe("announcedReset", () => {
+describe("ownReset", () => {
+  const COOLDOWN = 30 * 60_000;
   const failed = (failure: Record<string, unknown>) => ev("session.failed", { error: "x", failure });
+  const read = (events: Parameters<typeof ownReset>[0]) => ownReset(events, NOW, COOLDOWN);
 
-  it("reads the last failure, and only when it is a limit with a date", () => {
-    const limit = failed({ code: "USAGE_LIMIT", resetsAt: iso(HOUR) });
-    expect(announcedReset([limit, waiting(iso(0))])).toBe(NOW + HOUR);
-    expect(announcedReset([limit, failed({ code: "USAGE_LIMIT" })])).toBeUndefined();
-    expect(announcedReset([limit, failed({ code: "HARNESS_CRASH" })])).toBeUndefined();
-    expect(announcedReset([failed({ code: "USAGE_LIMIT", resetsAt: "soon" })])).toBeUndefined();
-    expect(announcedReset([])).toBeUndefined();
+  it("takes the date the last limit announced", () => {
+    expect(read([failed({ code: "USAGE_LIMIT", resetsAt: iso(HOUR) }), waiting(iso(0))])).toBe(NOW + HOUR);
+  });
+
+  it("counts the cooldown from the limit when no date was announced", () => {
+    const old = failed({ code: "USAGE_LIMIT", resetsAt: iso(HOUR) });
+    expect(read([old, failed({ code: "USAGE_LIMIT" })])).toBe(NOW + COOLDOWN);
+    expect(read([failed({ code: "USAGE_LIMIT", resetsAt: "soon" })])).toBe(NOW + COOLDOWN);
+  });
+
+  it("keeps counting from when the wait began once it is on record", () => {
+    const wait = { ...waiting(iso(0)), timestamp: iso(-2 * HOUR) };
+    expect(read([failed({ code: "USAGE_LIMIT" }), wait])).toBe(NOW - 2 * HOUR + COOLDOWN);
+  });
+
+  it("knows nothing when the session did not stop on a limit", () => {
+    expect(read([failed({ code: "USAGE_LIMIT" }), failed({ code: "HARNESS_CRASH" })])).toBeUndefined();
+    expect(read([])).toBeUndefined();
   });
 });
 

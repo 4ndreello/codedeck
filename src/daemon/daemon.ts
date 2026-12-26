@@ -70,9 +70,9 @@ import {
 import {
   CONTINUATION_RAW,
   LimitRetryScheduler,
-  announcedReset,
   buildLimitRetryPrompt,
   isOverdue,
+  ownReset,
   planLimitWait,
   planLimitWake,
   readLimitStreak,
@@ -218,6 +218,8 @@ export interface DaemonOptions {
 // the daemon runs (see persistDriverEvent).
 const STORE_BUSY_RETRY_BASE_MS = 25;
 const STORE_BUSY_RETRY_MAX_MS = 2000;
+// How far a frame's own date may be past the last write of its log.
+const LOG_CLOCK_SLACK_MS = 1000;
 
 function firstTurnHasRawPrompt(events: readonly AgentEvent[]): boolean {
   return rawPromptOf(events.find((event) => event.type === "turn.started")) !== undefined;
@@ -272,6 +274,8 @@ class Daemon {
   // Sessions whose harness died while no daemon ran, with the last time it
   // wrote: what recovery reads from that log happened then, not now.
   private deadLogEnds = new Map<string, Date>();
+  // Due sessions already reported as held back by their old harness.
+  private heldRetries = new Set<string>();
   // Usage limit retries between taking the session lock and letting go of it.
   // `cancelled` calls off one whose harness has not started yet.
   private limitRetries = new Map<string, { cancelled: boolean; settled: Promise<void> }>();
@@ -880,6 +884,7 @@ class Daemon {
   private revivePendingFallbacks(): Set<string> {
     const queued = new Set<string>();
     const cfg = loadConfig();
+    const policy = resolveLimitRetry(cfg);
     const candidates = new Map<string, Session>();
 
     // Case A: failed with USAGE_LIMIT before fallback started.
@@ -902,10 +907,13 @@ class Daemon {
       const role = parseRole(s.role ?? undefined);
       const tiers = resolveRoleTiers(role, cfg);
       const allEvents = this.events.listAll(s.id);
-      const plan = findPendingBootFallback(s, allEvents, tiers, readSessionProcessMetadata(s.id) !== undefined);
+      const limit = allEvents.findLast((event) => event.type === "session.failed");
+      const plan = limit && isOverdue(limit.timestamp, Date.now(), policy)
+        ? null
+        : findPendingBootFallback(s, allEvents, tiers, readSessionProcessMetadata(s.id) !== undefined);
       if (!plan) {
-        // The failure was durable, but configuration may have removed every
-        // remaining tier before recovery could start one.
+        // The failure was durable, but it is too old to go on by itself, or
+        // configuration removed every remaining tier before recovery.
         const last = allEvents.findLast((event) => event.type !== "usage.updated");
         if ((s.status === "starting" || s.status === "working") &&
           last?.type === "session.failed" && last.failure?.code === "USAGE_LIMIT") {
@@ -926,7 +934,7 @@ class Daemon {
       });
       queued.add(s.id);
       appendDaemonLog(`reviving pending fallback for ${s.id} (${plan.mode} tier=${plan.index} -> ${plan.to.harness}/${plan.to.model})`);
-      void this.executeFallback(s.id, plan);
+      void this.executeFallback(s.id, plan, async () => { await this.endLimitedProcess(s.id); });
     }
 
     return queued;
@@ -1534,8 +1542,9 @@ class Daemon {
         }
         // A lifecycle operation owns the session: retry instead of queueing,
         // so a send racing stop cannot strand a phantom slot with no stream
-        // tail left to consume it (stop cancels the queue on exit).
-        if (this.sessionLocks.has(s.id)) {
+        // tail left to consume it (stop cancels the queue on exit). A usage
+        // limit retry does leave one: the queue goes out after its turn.
+        if (this.sessionLocks.has(s.id) && !this.limitRetries.has(s.id)) {
           send({ error: { code: "SESSION_BUSY", message: `Session ${s.id} has another lifecycle operation in progress` } });
           return;
         }
@@ -1735,6 +1744,12 @@ class Daemon {
           // A send may have persisted a slot after the entry clear (it saw a
           // live turn before this stop took the lock): stop wins, clear again.
           this.clearPending(s.id);
+          // The wait is over either way; only the process needs the user.
+          const left = s.retryAt && !hasRuntime ? this.unprovenProcess(s.id) : undefined;
+          if (left !== undefined) {
+            send({ error: { code: "STOP_UNSAFE", message: `Session ${s.id} is stopped and will not resume, but PID ${left} may be its old harness still running: end it yourself if it is` } });
+            return;
+          }
           send({ result: { ok: true } });
         } catch (e) {
           if (this.shuttingDown) {
@@ -2098,8 +2113,6 @@ class Daemon {
 
     const driver = this.registry.get(session.agent);
     if (cancelled()) return;
-    this.sessions.update(sessionId, { status: "working" });
-
     const turnEvent: AgentEvent = {
       type: "turn.started",
       sessionId,
@@ -2108,7 +2121,12 @@ class Daemon {
       ...(options?.rawPrompt !== undefined ? { raw: { rawPrompt: options.rawPrompt } } : {}),
       ...(options?.isFallbackStart ? { raw: CONTINUATION_RAW } : {}),
     };
-    this.emit(sessionId, turnEvent);
+    const recorded = await this.writeWhenFree(() => this.inTransaction(() => {
+      this.sessions.update(sessionId, { status: "working" });
+      this.events.append(sessionId, turnEvent);
+    }), cancelled);
+    if (!recorded) return;
+    this.broadcast(sessionId, turnEvent);
 
     const pendingStart = Promise.withResolvers<void>();
     this.pendingDriverStarts.add(pendingStart.promise);
@@ -2181,7 +2199,12 @@ class Daemon {
     await this.attachDriverEvents(sessionId, driver, drvSession);
   }
 
-  private async executeFallback(sessionId: string, plan: PendingBootFallback): Promise<void> {
+  /** `endOld` ends the harness of the tier being left. */
+  private async executeFallback(
+    sessionId: string,
+    plan: PendingBootFallback,
+    endOld?: () => Promise<void>,
+  ): Promise<void> {
     if (this.fallbackInFlight.has(sessionId)) return;
     this.fallbackInFlight.add(sessionId);
     try {
@@ -2192,8 +2215,16 @@ class Daemon {
       const restart = plan.mode === "restart";
       if (!current.role && !restart) return;
 
+      const cancelled = () => this.shuttingDown || this.cancellingFallback.has(sessionId);
+      // One that reported its limit and stayed would edit the same directory
+      // as the next tier, and the log rotation below drops the record of it.
+      try {
+        await endOld?.();
+      } catch (error) {
+        appendDaemonLog(`could not end the limited harness of ${sessionId}: ${errorMessage(error)}`);
+      }
       const allEventsBefore = this.events.listAll(sessionId);
-      if (this.shuttingDown || this.cancellingFallback.has(sessionId)) return;
+      if (cancelled()) return;
 
       const cfg = loadConfig();
       const tierStart = restart
@@ -2219,7 +2250,7 @@ class Daemon {
       // Everything below is the switch itself and must be all-or-nothing: a
       // cancellation raised while the prompt was composed leaves the row
       // claiming a tier that never runs, and the event log recording it.
-      if (this.shuttingDown || this.cancellingFallback.has(sessionId)) return;
+      if (cancelled()) return;
 
       let fallbackEvent: SessionFallbackEvent | undefined;
       if (plan.mode === "emit_and_start") {
@@ -2240,7 +2271,7 @@ class Daemon {
 
       // One transaction, so a busy store leaves no switch on record that the
       // row does not show, and a retry does not record it twice.
-      this.inTransaction(() => {
+      const switched = await this.writeWhenFree(() => this.inTransaction(() => {
         if (fallbackEvent) this.events.append(sessionId, fallbackEvent);
         this.sessions.update(sessionId, {
           agent: plan.to.harness,
@@ -2258,7 +2289,8 @@ class Daemon {
           lastEvent: `${restart ? "restart" : "fallback"}: ${plan.to.harness}/${nextModel}`.slice(0, 200),
           updatedAt: new Date(),
         });
-      });
+      }), cancelled);
+      if (!switched) return;
       if (fallbackEvent) this.broadcast(sessionId, fallbackEvent);
 
       // A restart appends to the logs of the generation it is already on.
@@ -2275,7 +2307,7 @@ class Daemon {
     } catch (e) {
       if (this.shuttingDown || this.cancellingFallback.has(sessionId)) return;
       if (isStoreBusy(e) && this.keepLimitWait(sessionId)) return;
-      this.recordStartFailure(sessionId, e);
+      await this.recordStartFailure(sessionId, e);
     } finally {
       this.fallbackInFlight.delete(sessionId);
       this.cancellingFallback.delete(sessionId);
@@ -2283,7 +2315,7 @@ class Daemon {
   }
 
   /** A turn the daemon tried to start by itself and could not. */
-  private recordStartFailure(sessionId: string, error: unknown): void {
+  private async recordStartFailure(sessionId: string, error: unknown): Promise<void> {
     const msg = errorMessage(error);
     const failure = classifyStartFailure(error);
     const failEv: AgentEvent = {
@@ -2294,8 +2326,17 @@ class Daemon {
       failure,
       raw: error,
     };
-    try { this.events.append(sessionId, failEv); } catch {}
-    try { this.sessions.setStatus(sessionId, "failed", { lastEvent: msg.slice(0, 200), failure }); } catch {}
+    // Insists on a busy store: an unrecorded failure leaves a row that looks
+    // active with nothing behind it.
+    try {
+      const recorded = await this.writeWhenFree(() => this.inTransaction(() => {
+        this.events.append(sessionId, failEv);
+        this.sessions.setStatus(sessionId, "failed", { lastEvent: msg.slice(0, 200), failure });
+      }));
+      if (!recorded) return;
+    } catch (writeError) {
+      appendDaemonLog(`could not record the failure of ${sessionId}: ${errorMessage(writeError)}`);
+    }
     this.broadcast(sessionId, failEv);
   }
 
@@ -2314,7 +2355,11 @@ class Daemon {
     const wait = planLimitWait({
       nowMs: limitedAt.getTime(),
       tiers: [
-        { harness: session.agent, model: session.model, resetsAtMs: announcedReset(events) },
+        {
+          harness: session.agent,
+          model: session.model,
+          resetsAtMs: ownReset(events, limitedAt.getTime(), resolveCooldownMinutes(cfg) * 60_000),
+        },
         ...roleTiersOf(session, cfg),
       ],
       cooldowns: this.cooldowns.listActive(limitedAt),
@@ -2327,6 +2372,11 @@ class Daemon {
   /** When a limit being recorded now was hit: long ago, if recovery found it in the log of a dead harness. */
   private limitedAt(sessionId: string): Date {
     return this.deadLogEnds.get(sessionId) ?? new Date();
+  }
+
+  /** Whether a limit was hit too long ago for any tier to go on by itself. */
+  private limitIsStale(sessionId: string, cfg: CodedeckConfig): boolean {
+    return isOverdue(this.limitedAt(sessionId).toISOString(), Date.now(), resolveLimitRetry(cfg));
   }
 
   /** Puts the session to wait. The caller owns the transaction and calls announceLimitWait. */
@@ -2372,13 +2422,13 @@ class Daemon {
     // which is gone if the harness was seen to exit. Only one proven to be ours
     // is stopped. Where that cannot be proven (Windows, macOS) the retry holds:
     // it can be late, but two harnesses on one conversation cannot be undone.
-    const proven = this.limitedProcess(s.id);
-    if (proven) {
-      await killTree(proven.pid, 3000, proven.pidStartTime);
-      return true;
-    }
-    const left = readSessionProcessMetadata(s.id);
-    return !left || recordedIdentity(left) !== "unknown" || predatesBoot(left.recordedAt);
+    return await this.endLimitedProcess(s.id) || this.unprovenProcess(s.id) === undefined;
+  }
+
+  /** A live PID that may be the harness of a limited turn, where the platform cannot tell. */
+  private unprovenProcess(sessionId: string): number | undefined {
+    const left = readSessionProcessMetadata(sessionId);
+    return left && recordedIdentity(left) === "unknown" && !predatesBoot(left.recordedAt) ? left.pid : undefined;
   }
 
   /** The harness of a limited turn that is still alive and proven to be ours. */
@@ -2386,6 +2436,12 @@ class Daemon {
     const left = readSessionProcessMetadata(sessionId);
     if (!left || recordedIdentity(left) !== "match") return undefined;
     return { pid: left.pid, pidStartTime: left.pidStartTime };
+  }
+
+  private async endLimitedProcess(sessionId: string): Promise<boolean> {
+    const proven = this.limitedProcess(sessionId);
+    if (proven) await killTree(proven.pid, 3000, proven.pidStartTime);
+    return proven !== undefined;
   }
 
   /** The wait of a session is over: go on, on whichever tier has quota. */
@@ -2404,7 +2460,14 @@ class Daemon {
       const ended = await this.endLimitedTurn(s);
       if (this.shuttingDown || retry.cancelled) return;
       // An old turn that never lets go holds the retry only so long.
-      if (!ended && !isOverdue(s.retryAt, Date.now(), policy)) return;
+      if (!ended && !isOverdue(s.retryAt, Date.now(), policy)) {
+        if (!this.heldRetries.has(sessionId)) {
+          this.heldRetries.add(sessionId);
+          appendDaemonLog(`usage limit wait of ${sessionId} is over, but its old harness may still run; holding the retry`);
+        }
+        return;
+      }
+      this.heldRetries.delete(sessionId);
 
       const now = new Date();
       const events = this.events.listAll(sessionId);
@@ -2412,7 +2475,11 @@ class Daemon {
       const wake = planLimitWake({
         nowMs: now.getTime(),
         retryAt: s.retryAt,
-        current: { harness: s.agent, model: s.model, resetsAtMs: announcedReset(events) },
+        current: {
+          harness: s.agent,
+          model: s.model,
+          resetsAtMs: ownReset(events, now.getTime(), resolveCooldownMinutes(cfg) * 60_000),
+        },
         roleTiers: roleTiersOf(s, cfg),
         cooldowns: this.cooldowns.listActive(now),
         streak: readLimitStreak(events),
@@ -2433,9 +2500,9 @@ class Daemon {
           logGeneration: progress.usageLimitFallbacks + 1,
         };
       } else {
-        const nativeSessionId = s.nativeSessionId ?? this.runtimeNativeId(s);
-        if (nativeSessionId && this.registry.get(s.agent).capabilities().resume) {
-          await this.runResumeTurn({ ...s, nativeSessionId }, buildLimitRetryPrompt(events), CONTINUATION_RAW);
+        // Only the row's id: a runtime of this harness may be from an earlier tier.
+        if (s.nativeSessionId && this.registry.get(s.agent).capabilities().resume) {
+          await this.runResumeTurn(s, buildLimitRetryPrompt(events), CONTINUATION_RAW);
         } else {
           start = {
             mode: "restart",
@@ -2449,7 +2516,7 @@ class Daemon {
       // Shutting down: the row still waits, and the next boot picks it up.
       if (this.shuttingDown) return;
       if (isStoreBusy(e) && this.keepLimitWait(sessionId)) return;
-      this.recordStartFailure(sessionId, e);
+      await this.recordStartFailure(sessionId, e);
     } finally {
       if (!this.shuttingDown) this.sessionLocks.delete(sessionId);
       this.limitRetries.delete(sessionId);
@@ -2484,12 +2551,12 @@ class Daemon {
   }
 
   /**
-   * Writes about a process that already runs. Giving up on a busy store there
-   * would leave the harness going with nobody reading it. Returns false when a
-   * shutdown came first.
+   * Insists on a write until the store is free. Giving up on one about a
+   * process that runs, or a switch half made, would strand the session.
+   * Returns false when a shutdown, or whatever `cancelled` reads, came first.
    */
-  private async writeWhenFree(write: () => void): Promise<boolean> {
-    for (let attempt = 0; !this.shuttingDown; attempt += 1) {
+  private async writeWhenFree(write: () => void, cancelled: () => boolean = () => this.shuttingDown): Promise<boolean> {
+    for (let attempt = 0; !cancelled(); attempt += 1) {
       try {
         write();
         return true;
@@ -2706,7 +2773,10 @@ class Daemon {
                 provider: cooldownProvider(current.agent, current.model),
                 until,
               };
-              if (!this.fallbackInFlight.has(sessionId)) {
+              if (this.limitIsStale(sessionId, cfg)) {
+                // Dated by the log, so the next boot does not take it for news.
+                eventToPersist = { ...ev, timestamp: this.limitedAt(sessionId).toISOString() };
+              } else if (!this.fallbackInFlight.has(sessionId)) {
                 const role = parseRole(current.role ?? undefined);
                 const tiers = resolveRoleTiers(role, cfg);
                 const allEvents = this.events.listAll(sessionId);
@@ -2776,7 +2846,20 @@ class Daemon {
   // Codex names no reset time when it fails on a limit, but its rollout file
   // has just recorded which window ran out. Read before the transaction.
   private dateUsageLimit(sessionId: string, ev: AgentEvent): AgentEvent {
-    if (ev.type !== "session.failed" || ev.failure?.code !== "USAGE_LIMIT" || ev.failure.resetsAt) return ev;
+    if (ev.type !== "session.failed" || ev.failure?.code !== "USAGE_LIMIT") return ev;
+    if (ev.failure.resetsAt) {
+      // "Resets in 3h" in a frame with no date of its own counts from when it
+      // was read, which for the log of a dead harness is this boot.
+      const writtenAt = this.deadLogEnds.get(sessionId);
+      const readAt = Date.parse(ev.timestamp);
+      if (!writtenAt || readAt <= writtenAt.getTime() + LOG_CLOCK_SLACK_MS) return ev;
+      const { resetsAt } = classifyFailure(ev.error, undefined, undefined, { now: writtenAt });
+      if (!resetsAt) return ev;
+      // Leaves alone a reset that did not come from the text.
+      const shiftMs = Date.parse(ev.failure.resetsAt) - Date.parse(resetsAt);
+      if (Math.abs(shiftMs - (readAt - writtenAt.getTime())) > LOG_CLOCK_SLACK_MS) return ev;
+      return { ...ev, timestamp: writtenAt.toISOString(), failure: { ...ev.failure, resetsAt } };
+    }
     if (this.sessions.get(sessionId)?.agent !== "codex") return ev;
     const now = Date.now();
     const resetsAt = spentWindowReset(readCodexQuota({ now }), now);
@@ -2786,8 +2869,12 @@ class Daemon {
   private async attachDriverEvents(sessionId: string, driver: AgentDriver, drvSession: DriverSession): Promise<void> {
     // This turn ended on a usage limit and the session waits for the retry.
     let waiting = false;
+    // It ended on one and another tier took over: read to the end, so the
+    // runtime can be released, but nothing it still says is about the session.
+    let switched = false;
     try {
       for await (const ev of driver.events(drvSession)) {
+        if (switched) continue;
         // A stop operation owns the terminal outcome. A terminal frame already
         // buffered by the harness must not race it into the event log. Codex
         // reports one limit in two frames: the second must not end the wait.
@@ -2813,15 +2900,20 @@ class Daemon {
         if (persisted.fallbackPlan) {
           // Do not broadcast the intermediate session.failed (would emit `done`
           // and terminate foreground `run` / `wait` callers mid-fallback).
-          void this.executeFallback(sessionId, { mode: "emit_and_start", ...persisted.fallbackPlan });
-          return;
+          switched = true;
+          void this.executeFallback(
+            sessionId,
+            { mode: "emit_and_start", ...persisted.fallbackPlan },
+            () => driver.stop(drvSession),
+          );
+          continue;
         }
         // Broadcast only after the durable event+cursor commit, and never
         // broadcast a replay that was already in the event store.
         if (persisted.inserted !== 0) this.broadcast(sessionId, persisted.event);
       }
     } catch (e) {
-      if (this.shuttingDown || waiting) return;
+      if (this.shuttingDown || waiting || switched) return;
       // A driver exception mid-stream is a harness/pipe failure, not task
       // output — classify so agents can retry instead of blaming the work.
       const msg = errorMessage(e);
@@ -2840,6 +2932,11 @@ class Daemon {
     }
 
     if (this.shuttingDown) return;
+    if (switched) {
+      // Leaves the runtime of the new tier alone when it is the same harness.
+      try { driver.release?.(sessionId); } catch {}
+      return;
+    }
     if (waiting) {
       this.finishHeal(sessionId);
       forgetSessionProcess(sessionId, drvSession.pid);

@@ -14,6 +14,12 @@ export const FALLBACK_NOTICE =
 export const FOLLOW_UPS_NOTICE =
   "After that, the user sent these messages, oldest first. The last one is the request that was interrupted. Everything before it may already be done.";
 
+// The prompt travels as one argument: 128 KiB on Linux, 32 K for the whole
+// command line on Windows, and a role takes some 18 KB of it. A lone original
+// prompt is never cut, since the first start already carried it.
+const TASK_PROMPT_MAX_BYTES = process.platform === "win32" ? 12_000 : 90_000;
+const CUT_MARK = "\n[cut here to fit]";
+
 export function buildFallbackPrompt(originalPrompt: string): string {
   return `${originalPrompt}\n\n${FALLBACK_NOTICE}`;
 }
@@ -219,7 +225,10 @@ export function extractOriginalPrompt(events: readonly AgentEvent[]): string | u
  * prompt plus whatever the user sent since. Without the later messages the new
  * tier would redo the first request and drop the one that was interrupted.
  */
-export function extractTaskPrompt(events: readonly AgentEvent[]): string | undefined {
+export function extractTaskPrompt(
+  events: readonly AgentEvent[],
+  maxBytes: number = TASK_PROMPT_MAX_BYTES,
+): string | undefined {
   const original = extractOriginalPrompt(events);
   if (original === undefined) return undefined;
   const followUps: string[] = [];
@@ -236,9 +245,35 @@ export function extractTaskPrompt(events: readonly AgentEvent[]): string | undef
       startsTier = false;
     }
   }
-  if (followUps.length === 0) return original;
-  const list = followUps.map((message, index) => `${index + 1}. ${message}`).join("\n\n");
-  return `${original}\n\n${FOLLOW_UPS_NOTICE}\n\n${list}`;
+  const last = followUps.pop();
+  if (last === undefined) return original;
+
+  // The interrupted request comes first, then the original one, then as many
+  // of the messages in between as fit, newest first.
+  let room = maxBytes;
+  const take = (text: string, limit: number) => {
+    const part = cutToBytes(text, limit);
+    room -= Buffer.byteLength(part);
+    return part;
+  };
+  const lastPart = take(last, maxBytes - Math.floor(maxBytes / 4));
+  const originalPart = take(original, room);
+  const between: string[] = [];
+  while (followUps.length > 0 && Buffer.byteLength(followUps.at(-1)!) <= room) {
+    between.unshift(take(followUps.pop()!, room));
+  }
+  const left = followUps.length > 0 ? [`(${followUps.length} earlier message(s) left out to fit.)`] : [];
+  const list = [...between, lastPart].map((message, index) => `${followUps.length + index + 1}. ${message}`);
+  return [originalPart, FOLLOW_UPS_NOTICE, ...left, ...list].join("\n\n");
+}
+
+/** At most `limit` bytes of `text`, never half a character, saying so when it had to cut. */
+function cutToBytes(text: string, limit: number): string {
+  const bytes = Buffer.from(text);
+  if (bytes.length <= limit) return text;
+  let end = Math.max(0, limit - Buffer.byteLength(CUT_MARK));
+  while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end -= 1;
+  return bytes.subarray(0, end).toString("utf8") + CUT_MARK;
 }
 
 export interface PendingBootFallback {

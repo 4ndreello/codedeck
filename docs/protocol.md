@@ -83,7 +83,9 @@ falhar. `limitRetry` no `config.json` controla isso: `enabled` (padrão `true`) 
   atual segue sem cota e outro abriu, a sessão muda para ele com um
   `session.fallback`.
 - `session.send` numa sessão em espera responde `queued: true` e sai depois do
-  turno retomado. `session.stop` cancela a espera.
+  turno retomado. `session.stop` cancela a espera. Se o harness antigo ainda pode
+  estar vivo e a plataforma não prova de quem é o PID (Windows, macOS), a sessão
+  fica `stopped` do mesmo jeito e a resposta é o erro `STOP_UNSAFE` com o PID.
 - A espera é só a linha no banco: sobrevive ao restart do daemon, e uma sessão
   que venceu com ele parado retoma no boot.
 

@@ -64,7 +64,7 @@ Quem usa isto roda sobretudo antigravity e opencode, então a solução fica no 
 1. WHEN uma sessão que não é `open` falha com `USAGE_LIMIT` e não há próximo tier THEN o daemon SHALL deixar a linha `idle` com `retryAt`, sem `failure` e sem PID, na mesma transação que grava o evento (LIMIT-01)
 2. WHEN a sessão entra em espera THEN o daemon SHALL gravar `session.failed` e depois `session.waiting` com `reason: USAGE_LIMIT`, `until`, `attempt` e `since`, e SHALL transmitir aos assinantes só o `session.waiting` (LIMIT-01)
 3. WHEN o limite tem horário de reset conhecido THEN `retryAt` SHALL ser esse horário mais 1 segundo, mesmo que o cooldown guardado do harness seja mais longo por causa de outro modelo ou sessão (LIMIT-02)
-4. WHEN o limite não tem horário de reset THEN `retryAt` SHALL ser agora mais `tiers.cooldownMinutes` mais 1 segundo (LIMIT-02)
+4. WHEN o limite não tem horário de reset THEN `retryAt` SHALL ser agora mais `tiers.cooldownMinutes` mais 1 segundo, mesmo que o harness tenha um cooldown guardado mais longo (LIMIT-02)
 5. WHEN `retryAt` chega e a sessão tem id nativo THEN o daemon SHALL retomar a mesma conversa nativa, com a mesma sessão CodeDeck (LIMIT-03)
 6. IF a sessão não tem id nativo ou o harness não sabe retomar THEN o daemon SHALL recomeçar a rodada no mesmo tier com o prompt original, as mensagens que o usuário mandou depois dele e as mesmas instruções de run da primeira partida (LIMIT-03)
 7. WHEN a rodada interrompida produziu mensagem, ferramenta ou arquivo THEN o prompt da retomada SHALL ser o aviso de continuação; WHEN ela não produziu nada THEN SHALL ser o prompt daquela rodada, repetido (LIMIT-04)
@@ -91,10 +91,10 @@ Quem usa isto roda sobretudo antigravity e opencode, então a solução fica no 
 2. WHEN o daemon sobe e há sessões em espera THEN ele SHALL reagendar cada uma, retomando de imediato as que já venceram (LIMIT-09)
 3. IF o daemon morreu entre disparar a retomada e registrar o PID THEN o próximo boot SHALL voltar a sessão para a espera em vez de marcá-la `failed` (LIMIT-09)
 4. WHEN a máquina fica suspensa além de `retryAt` THEN o daemon SHALL retomar em até 30 segundos depois de acordar (LIMIT-10)
-5. WHEN o usuário roda `stop` numa sessão em espera, ou no meio da retomada, THEN ela SHALL terminar `stopped`, sem `retryAt`, SHALL NOT retomar, e o harness antigo que ainda esteja vivo SHALL ser encerrado, mesmo depois de um restart do daemon (LIMIT-11)
-6. WHEN o usuário roda `send` numa sessão em espera THEN a mensagem SHALL entrar na fila (`queued: true`) e sair depois da rodada retomada (LIMIT-12)
+5. WHEN o usuário roda `stop` numa sessão em espera, ou no meio da retomada, THEN ela SHALL terminar `stopped`, sem `retryAt`, SHALL NOT retomar, e o harness antigo que ainda esteja vivo SHALL ser encerrado, mesmo depois de um restart do daemon; IF a plataforma não sabe provar de quem é o processo THEN o `stop` SHALL acabar com a espera do mesmo jeito e responder `STOP_UNSAFE` com o PID (LIMIT-11)
+6. WHEN o usuário roda `send` numa sessão em espera THEN a mensagem SHALL entrar na fila (`queued: true`), mesmo enquanto a retomada encerra o harness antigo, e sair depois da rodada retomada (LIMIT-12)
 7. IF o processo do harness antigo ainda está vivo quando `retryAt` chega THEN o daemon SHALL encerrá-lo antes de retomar (LIMIT-03)
-8. IF há um processo vivo com o PID do harness antigo e a plataforma não sabe provar de quem ele é (Windows, macOS) THEN o daemon SHALL segurar a retomada, até `limitRetry.maxWaitHours`, em vez de abrir um segundo harness na mesma conversa (LIMIT-03)
+8. IF há um processo vivo com o PID do harness antigo e a plataforma não sabe provar de quem ele é (Windows, macOS) THEN o daemon SHALL segurar a retomada, até `limitRetry.maxWaitHours`, em vez de abrir um segundo harness na mesma conversa, registrar isso uma vez no `daemon.log` e terminar `failed` se o prazo passar (LIMIT-03)
 9. IF o banco está ocupado em qualquer ponto da retomada THEN a sessão SHALL tentar de novo sozinha, e um harness que já iniciou SHALL continuar sendo lido (LIMIT-09)
 10. IF o `stop` falha THEN a sessão SHALL voltar para a espera com o mesmo `retryAt` (LIMIT-11)
 
@@ -168,7 +168,10 @@ Quem usa isto roda sobretudo antigravity e opencode, então a solução fica no 
 - WHEN o modelo do opencode não tem `/` ou a sessão não tem modelo THEN o cooldown SHALL valer para o harness inteiro
 - IF a retomada está atrasada mais que `limitRetry.maxWaitHours` (máquina desligada por dias) THEN a sessão SHALL terminar `failed` com `USAGE_LIMIT`
 - WHEN duas sessões vencem no mesmo instante THEN as duas SHALL retomar
-- WHEN o boot encontra um limite no log de um harness que morreu sem daemon THEN a espera SHALL contar da última escrita do log, e não do boot
+- WHEN o boot encontra um limite no log de um harness que morreu sem daemon THEN a espera SHALL contar da última escrita do log, e não do boot, inclusive para um "Resets in 3h" num frame sem data
+- IF esse limite é mais velho que `limitRetry.maxWaitHours` THEN a sessão SHALL terminar `failed`, sem passar para outro tier, neste boot e nos seguintes
+- WHEN outro tier assume, na hora ou depois da espera, THEN o harness do tier anterior SHALL ser encerrado antes, e nada que ele ainda diga SHALL mudar a sessão
+- WHEN a conversa é longa demais para caber num argumento do harness THEN o prompt do novo tier SHALL manter a última mensagem e o pedido original, e dizer quantas do meio ficaram de fora
 - WHEN o harness completa a rodada por conta própria depois de informar o limite THEN a sessão SHALL terminar `completed`, sem retomada
 - WHEN o harness imprime o próprio `turn.started` (codex) THEN ele SHALL NOT contar como mensagem do usuário na contagem de tentativas nem na escolha do prompt
 - WHEN a sessão desiste de esperar com uma mensagem na fila THEN a falha SHALL dizer qual mensagem não saiu

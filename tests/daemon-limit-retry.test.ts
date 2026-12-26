@@ -281,12 +281,10 @@ describe("coming back", () => {
 
   it("waits again without starting anything when no tier opened, and gives up past the limit", async () => {
     start();
-    // No announced reset: only the store knows when the harness opens.
-    const agy = makeFakeDriver("antigravity", { eventsForStart: (s) => [limit(s.sessionId)] });
+    const agy = makeFakeDriver("antigravity", { eventsForStart: (s) => [limit(s.sessionId, iso(3 * HOUR))] });
     registerDrivers(agy);
     const id = await create({ prompt: "p", agent: "antigravity" });
     await status(id, "idle");
-    internals().cooldowns.set("antigravity", new Date(Date.now() + 3 * HOUR), "USAGE_LIMIT");
     seam(daemon).sessions.update(id, { retryAt: iso(-1) });
     await internals().retryAfterLimit(id);
     expect(row(id).status).toBe("idle");
@@ -396,6 +394,78 @@ describe("what must not go wrong while nobody looks", () => {
     expect(claude.sends).toHaveLength(1);
   });
 
+  it("does not take the long reset of another session for its own when it was told none", async () => {
+    start({ tiers: { cooldownMinutes: 25 } });
+    const claude = makeFakeDriver("claude", { eventsForStart: (s) => [limit(s.sessionId)] });
+    registerDrivers(claude);
+    internals().cooldowns.set("claude", new Date(Date.now() + 5 * 24 * HOUR), "USAGE_LIMIT");
+    const id = await create({ prompt: "p", agent: "claude", model: "sonnet" });
+    await status(id, "idle");
+    const due = Date.parse(row(id).retryAt!);
+    expect(Math.abs(due - (Date.now() + 25 * 60_000 + 1000))).toBeLessThan(5000);
+
+    internals().cooldowns.set("claude", new Date(Date.now() + 5 * 24 * HOUR), "USAGE_LIMIT");
+    await waitFor(() => (claude.handles.get(id) as any).drained === true, "turn to drain");
+    vi.useFakeTimers({ toFake: ["Date"], now: due });
+    try { await internals().retryAfterLimit(id); } finally { vi.useRealTimers(); }
+    expect(claude.sends).toHaveLength(1);
+  });
+
+  it("ends the limited harness before the next tier starts in the same directory", async () => {
+    start({
+      agents: { general: { harness: "antigravity", model: "gemini-pro", fallbacks: [{ harness: "opencode", model: "openrouter/r1" }] } },
+    });
+    const gone = Promise.withResolvers<void>();
+    const agy = makeFakeDriver("antigravity", {
+      eventsForStart: async function* (s) {
+        yield limit(s.sessionId, iso(HOUR));
+        await gone.promise;
+        // What it still says is about a tier the session has left.
+        yield completedEvent(s.sessionId, "log:30:0");
+      },
+    });
+    const { stop } = agy.driver;
+    agy.driver.stop = async (session) => { await stop(session); gone.resolve(); };
+    let stopsAtStart = -1;
+    const running = Promise.withResolvers<void>();
+    const oc = makeFakeDriver("opencode", {
+      onStart: () => { stopsAtStart = agy.stops.length; },
+      eventsForStart: async function* (s) { await running.promise; yield completedEvent(s.sessionId, "log:40:0"); },
+    });
+    const released: string[] = [];
+    agy.driver.release = (sessionId) => { released.push(sessionId); };
+    registerDrivers(agy, oc);
+    const id = await create({ prompt: "composed", rawPrompt: "p", role: "general", agent: "antigravity", model: "gemini-pro" });
+    await waitFor(() => oc.starts.length === 1 && released.length === 1, "the switch");
+    expect(stopsAtStart).toBe(1);
+    expect(row(id)).toMatchObject({ agent: "opencode" });
+    expect(types(id)).not.toContain("session.completed");
+    running.resolve();
+    await status(id, "completed");
+  });
+
+  it("never resumes the conversation a previous tier left in its runtime", async () => {
+    const { id, agy } = await limited();
+    seam(daemon).sessions.update(id, { nativeSessionId: null as unknown as undefined });
+    expect((agy.handles.get(id) as any).nativeSessionId).toBe("antigravity-native-1");
+    await wake(id, "antigravity");
+    expect(agy.sends).toEqual([]);
+    expect(agy.starts).toHaveLength(2);
+  });
+
+  it("says once in the log that a retry is held back", async () => {
+    const { id, agy } = await limited();
+    agy.handles.clear();
+    const file = path.join(getPaths().logsDir, `${id}.process.json`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ pid: process.pid }));
+    vi.spyOn(proc, "pidIdentity").mockReturnValue("unknown");
+    await wake(id, "antigravity");
+    await internals().retryAfterLimit(id);
+    const log = fs.readFileSync(getPaths().daemonLog, "utf8");
+    expect(log.split("holding the retry")).toHaveLength(2);
+  });
+
   it("hands a new tier the message that was interrupted, not only the first prompt", async () => {
     start({
       agents: { general: { harness: "antigravity", model: "gemini-pro", fallbacks: [{ harness: "opencode", model: "openrouter/r1" }] } },
@@ -419,10 +489,17 @@ describe("what must not go wrong while nobody looks", () => {
   });
 
   it.each([
-    [72, "failed"],
-    [2, "idle"],
-  ] as const)("a limit found at boot in a log last written %i hours ago leaves the session %s", async (hours, want) => {
-    start();
+    [72, "failed", undefined],
+    [2, "idle", undefined],
+    // A tier with quota left is no reason to run three-day-old work.
+    [72, "failed", "general"],
+    [2, "completed", "general"],
+  ] as const)("a limit found at boot in a log last written %i hours ago leaves the session %s (role: %s)", async (hours, want, role) => {
+    start(role ? {
+      agents: { general: { harness: "opencode", model: "opencode-go/glm-5", fallbacks: [{ harness: "antigravity", model: "gemini-pro" }] } },
+    } : {});
+    const agy = makeFakeDriver("antigravity", { eventsForStart: (s) => [completedEvent(s.sessionId, "log:99:0")] });
+    registerDrivers(agy);
     const at = Date.now() - hours * HOUR;
     const file = path.join(getPaths().logsDir, "sess-old.ndjson");
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -433,7 +510,7 @@ describe("what must not go wrong while nobody looks", () => {
     fs.utimesSync(file, new Date(at), new Date(at));
     const deadPid = spawnSync(process.execPath, ["-e", ""]).pid!;
     seed(daemon, "sess-old", "working", {
-      agent: "opencode", model: "opencode-go/glm-5", nativeSessionId: "ses_old", cwd: env.workDir,
+      agent: "opencode", model: "opencode-go/glm-5", nativeSessionId: "ses_old", cwd: env.workDir, role,
       pid: deadPid, pidStartTime: "1", logOffset: 0, stderrOffset: 0,
     });
     const retry = vi.spyOn(internals().limitRetry, "arm").mockImplementation(() => {});
@@ -442,10 +519,41 @@ describe("what must not go wrong while nobody looks", () => {
     if (want === "failed") {
       expect(row("sess-old").failure?.code).toBe("USAGE_LIMIT");
       expect(retry).not.toHaveBeenCalled();
+      // Nor at the next boot, which reads it from the store.
+      close(daemon);
+      daemon = new Daemon();
+      vi.spyOn(internals().limitRetry, "arm").mockImplementation(() => {});
+      await seam(daemon).recover();
+      expect(row("sess-old").status).toBe("failed");
+      expect(agy.starts).toEqual([]);
+    } else if (role) {
+      expect(agy.starts).toHaveLength(1);
     } else {
       // Counted from when the harness stopped, not from this boot.
       expect(Math.abs(Date.parse(row("sess-old").retryAt!) - (at + HOUR + 1000))).toBeLessThan(2000);
     }
+  });
+
+  it.each([
+    // [hours since the log was written, what is left of "Resets in 3h"]
+    [2, HOUR],
+    [10, 0],
+  ])("a relative reset with no date, read %i hours late, counts from the log", async (hours, left) => {
+    start();
+    const at = Date.now() - hours * HOUR;
+    const file = path.join(getPaths().logsDir, "sess-undated.ndjson");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ error: "Individual quota reached. Resets in 3h." }) + "\n");
+    fs.utimesSync(file, new Date(at), new Date(at));
+    seed(daemon, "sess-undated", "working", {
+      agent: "antigravity", nativeSessionId: "n", cwd: env.workDir,
+      pid: spawnSync(process.execPath, ["-e", ""]).pid!, pidStartTime: "1", logOffset: 0, stderrOffset: 0,
+    });
+    vi.spyOn(internals().limitRetry, "arm").mockImplementation(() => {});
+    await seam(daemon).recover();
+    await status("sess-undated", "idle");
+    expect(Math.abs(Date.parse(row("sess-undated").retryAt!) - (at + 3 * HOUR + 1000))).toBeLessThan(2000);
+    expect(Date.parse(row("sess-undated").retryAt!) - Date.now()).toBeLessThan(left + 2000);
   });
 
   async function limited(options: Parameters<typeof makeFakeDriver>[1] = {}) {
@@ -478,6 +586,20 @@ describe("what must not go wrong while nobody looks", () => {
     expect(agy.stops).toEqual([]);
   });
 
+  it("keeps reading a restarted harness whose start could not be written down at first", async () => {
+    const { id, agy } = await limited({
+      nativeIdForStart: () => "",
+      eventsForStart: (s, attempt) => attempt === 1 ? [limit(s.sessionId, iso(HOUR))] : [completedEvent(s.sessionId, "log:99:0")],
+    });
+    openQuota(id, "antigravity");
+    const left = lockRowWrites(3, (patch) => patch.retryAt === null && patch.status === undefined);
+    await internals().retryAfterLimit(id);
+    expect(left()).toBe(0);
+    await status(id, "completed");
+    expect(agy.starts).toHaveLength(2);
+    expect(agy.stops).toEqual([]);
+  });
+
   it("retries a tier switch after a busy store, and records it once", async () => {
     start({
       agents: { general: { harness: "antigravity", model: "gemini-pro", fallbacks: [{ harness: "opencode", model: "openrouter/r1" }] } },
@@ -488,12 +610,11 @@ describe("what must not go wrong while nobody looks", () => {
     registerDrivers(agy, makeFakeDriver("opencode", { eventsForStart: (s) => [limit(s.sessionId, iso(5 * HOUR), "log:11:0")] }));
     const id = await create({ prompt: "composed", rawPrompt: "p", role: "general", agent: "antigravity", model: "gemini-pro" });
     await waitFor(() => row(id).agent === "opencode" && row(id).status === "idle", "the wait on the second tier");
-    const left = lockRowWrites(1, (patch) => patch.agent === "antigravity");
+    // Neither the switch nor the turn that starts it may be left half made.
+    const switching = lockRowWrites(1, (patch) => patch.agent === "antigravity");
+    const starting = lockRowWrites(2, (patch) => patch.status === "working" && !patch.agent);
     await wake(id, "antigravity");
-    expect(left()).toBe(0);
-    expect(row(id)).toMatchObject({ status: "idle", agent: "opencode", retryAt: expect.any(String) });
-
-    internals().limitRetry.arm();
+    expect([switching(), starting()]).toEqual([0, 0]);
     await status(id, "completed");
     expect(agy.starts).toHaveLength(2);
     expect(seam(daemon).events.listByType(id, "session.fallback")).toHaveLength(2);
@@ -561,12 +682,130 @@ describe("what must not go wrong while nobody looks", () => {
     expect(waits(id)).toHaveLength(1);
   });
 
-  it("a stop that fails leaves the wait on", async () => {
+  it("a stop that fails leaves the wait on, even past its time", async () => {
     const { id, agy } = await limited();
     const { retryAt } = row(id);
+    const { stop } = agy.driver;
     agy.driver.stop = async () => { throw new Error("EPERM"); };
     await expect(rpc("session.stop", { id })).rejects.toThrow("STOP_FAILED");
     expect(row(id)).toMatchObject({ status: "idle", retryAt });
+
+    // The timer finds nothing due while a stop has the row, and must come back.
+    openQuota(id, "antigravity");
+    agy.driver.stop = async () => {
+      internals().limitRetry.arm();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      throw new Error("EPERM");
+    };
+    await expect(rpc("session.stop", { id })).rejects.toThrow("STOP_FAILED");
+    agy.driver.stop = stop;
+    await status(id, "completed");
+    expect(agy.sends).toHaveLength(1);
+  });
+
+  it("a stop ends the wait but owns up to a process it cannot prove to be the old harness", async () => {
+    const { id, agy } = await limited();
+    agy.handles.clear();
+    const file = path.join(getPaths().logsDir, `${id}.process.json`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ pid: process.pid }));
+    vi.spyOn(proc, "pidIdentity").mockReturnValue("unknown");
+    await expect(rpc("session.stop", { id })).rejects.toThrow(new RegExp(`STOP_UNSAFE.*PID ${process.pid} `));
+    expect(row(id).status).toBe("stopped");
+    expect(row(id).retryAt).toBeUndefined();
+    await wake(id, "antigravity").catch(() => {});
+    expect(agy.sends).toEqual([]);
+  });
+
+  it("ignores a completion that arrives while the retry ends the old harness, and resumes once", async () => {
+    start();
+    const gone = Promise.withResolvers<void>();
+    const agy = makeFakeDriver("antigravity", {
+      eventsForStart: async function* (s) {
+        yield limit(s.sessionId, iso(HOUR));
+        await gone.promise;
+        yield completedEvent(s.sessionId, "log:30:0");
+      },
+      eventsForSend: (s) => [completedEvent(s.id, "log:99:0")],
+    });
+    const { stop } = agy.driver;
+    agy.driver.stop = async (session) => {
+      gone.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      await stop(session);
+    };
+    registerDrivers(agy);
+    const id = await create({ prompt: "p", agent: "antigravity" });
+    await status(id, "idle");
+    openQuota(id, "antigravity");
+    internals().limitRetry.arm();
+    await status(id, "completed");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(agy.sends).toHaveLength(1);
+    expect(events(id).filter((event) => event.type === "session.completed")).toHaveLength(1);
+    expect(events(id).filter((event) => event.type === "session.failed")).toHaveLength(1);
+  });
+
+  it("keeps a stopped session stopped when its harness completes on the way out", async () => {
+    start();
+    const gone = Promise.withResolvers<void>();
+    const agy = makeFakeDriver("antigravity", {
+      eventsForStart: async function* (s) {
+        yield limit(s.sessionId, iso(HOUR));
+        await gone.promise;
+        yield completedEvent(s.sessionId, "log:30:0");
+      },
+    });
+    const { stop } = agy.driver;
+    agy.driver.stop = async (session) => {
+      gone.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      await stop(session);
+    };
+    registerDrivers(agy);
+    const id = await create({ prompt: "p", agent: "antigravity" });
+    await status(id, "idle");
+    await rpc("session.stop", { id });
+    expect(row(id).status).toBe("stopped");
+    expect(types(id).slice(-2)).toEqual(["session.waiting", "session.completed"]);
+    expect(events(id).at(-1)).toMatchObject({ reason: "stopped" });
+  });
+
+  it("fails out loud when the store is busy as an immediate switch begins", async () => {
+    start({
+      agents: { general: { harness: "antigravity", model: "gemini-pro", fallbacks: [{ harness: "opencode", model: "openrouter/r1" }] } },
+    });
+    const agy = makeFakeDriver("antigravity", { eventsForStart: (s) => [limit(s.sessionId, iso(HOUR))] });
+    const store = seam(daemon).events;
+    const { stop } = agy.driver;
+    // Called right before the switch reads the history.
+    agy.driver.stop = async (session) => {
+      await stop(session);
+      vi.spyOn(store, "listAll").mockImplementationOnce(() => { throw locked(); });
+    };
+    registerDrivers(agy, makeFakeDriver("opencode"));
+    const id = await create({ prompt: "composed", rawPrompt: "p", role: "general", agent: "antigravity", model: "gemini-pro" });
+    await status(id, "failed");
+    expect(row(id).failure?.code).toBe("STORE_BUSY");
+  });
+
+  it("gives up in one write: a busy store does not record it twice", async () => {
+    const { id } = await limited();
+    await rpc("session.send", { id, message: "and test it" });
+    seam(daemon).sessions.update(id, { retryAt: iso(-13 * HOUR) });
+    const { sessions } = seam(daemon);
+    const setStatus = sessions.setStatus.bind(sessions);
+    let busy = 1;
+    vi.spyOn(sessions, "setStatus").mockImplementation((sid: string, next: any, extra?: any) => {
+      if (next === "failed" && busy > 0) { busy -= 1; throw locked(); }
+      return setStatus(sid, next, extra);
+    });
+    await internals().retryAfterLimit(id);
+    expect(busy).toBe(0);
+    expect(row(id).status).toBe("idle");
+    await internals().retryAfterLimit(id);
+    expect(events(id).filter((event) => event.type === "session.failed")).toHaveLength(2);
+    expect(row(id).failure?.detail).toBe("quota (queued message not sent: and test it)");
   });
 
   it("starts over with the run instructions when the session has no role", async () => {
@@ -790,6 +1029,28 @@ describe("stop, send and restart while waiting", () => {
     await Promise.all([retry, stopped]);
     expect(agy.stops).toHaveLength(1);
     expect(row(id).status).toBe("stopped");
+  });
+
+  it("send queues even while the retry is ending the old harness", async () => {
+    start();
+    const gone = Promise.withResolvers<void>();
+    const agy = makeFakeDriver("antigravity", {
+      eventsForStart: async function* (s) { yield limit(s.sessionId, iso(HOUR)); await gone.promise; },
+      eventsForSend: async function* (s) { await new Promise((resolve) => setTimeout(resolve, 30)); yield completedEvent(s.id, `log:${agy.sends.length}00:0`); },
+    });
+    const { stop } = agy.driver;
+    const ending = Promise.withResolvers<void>();
+    agy.driver.stop = async (session) => { ending.resolve(); await new Promise((resolve) => setTimeout(resolve, 50)); gone.resolve(); await stop(session); };
+    registerDrivers(agy);
+    const id = await create({ prompt: "build it", agent: "antigravity" });
+    await status(id, "idle");
+    openQuota(id, "antigravity");
+    internals().limitRetry.arm();
+    await ending.promise;
+    expect(await rpc("session.send", { id, message: "and test it" })).toEqual({ ok: true, queued: true });
+    await waitFor(() => agy.sends.length === 2, "the queued message");
+    expect(agy.sends.map((sent) => sent.message)).toEqual(["build it", "and test it"]);
+    await status(id, "completed");
   });
 
   it("send queues, and the message goes out after the retried turn", async () => {

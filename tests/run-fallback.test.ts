@@ -297,4 +297,16 @@ describe("codedeck run foreground follow across a usage limit wait (LIMIT-19)", 
     await vi.waitFor(() => expect(exits).toEqual([0]));
     await run;
   });
+
+  it("stops counting as a wait once the retried turn starts", async () => {
+    const run = startFollow();
+    await waitForReplay();
+    handlers.onEvent?.(waitingEvent());
+    handlers.onEvent?.({ type: "turn.started", sessionId: SESSION_ID, timestamp: new Date().toISOString() } as AgentEvent);
+    request.mockImplementation(async () => { throw new Error("connect ENOENT daemon.sock"); });
+    handlers.onDone?.();
+    // Nothing to hold on for: the turn was running and its daemon is gone.
+    await vi.waitFor(() => expect(exits).toHaveLength(1), { timeout: 1000 });
+    await run;
+  });
 });

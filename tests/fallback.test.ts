@@ -368,6 +368,28 @@ describe("extractTaskPrompt", () => {
     ];
     expect(extractTaskPrompt(events)).toBe(`build it\n\n${FOLLOW_UPS_NOTICE}\n\n1. test it\n\n2. ship it`);
   });
+
+  it("drops the oldest messages in between when a long session does not fit in one argument", () => {
+    const events = [turn(1, "build it"), turn(2, "a".repeat(60)), turn(3, "b".repeat(60)), turn(4, "ship it")];
+    expect(extractTaskPrompt(events, 100)).toBe([
+      "build it", FOLLOW_UPS_NOTICE, "(1 earlier message(s) left out to fit.)", `2. ${"b".repeat(60)}`, "3. ship it",
+    ].join("\n\n"));
+  });
+
+  it("cuts the last message and the original prompt only when they alone do not fit", () => {
+    const task = extractTaskPrompt([turn(1, "é".repeat(300)), turn(2, "ç".repeat(300))], 400)!;
+    expect(task).toMatch(/^é+\n\[cut here to fit\]\n/);
+    expect(task).toMatch(/1\. ç+\n\[cut here to fit\]$/);
+    expect(task).not.toContain("\ufffd");
+    expect(Buffer.byteLength(task)).toBeLessThan(400 + 250);
+  });
+
+  it("keeps the prompt of a very long session under the size of one argument", () => {
+    const huge = Array.from({ length: 8 }, (_, index) => turn(index + 1, `${index} `.padEnd(60_000, "x")));
+    expect(Buffer.byteLength(extractTaskPrompt(huge)!)).toBeLessThan(100_000);
+    // A prompt with nothing after it already fitted the first start.
+    expect(extractTaskPrompt([huge[0]])).toHaveLength(60_000);
+  });
 });
 
 function limitedTurnEvents(): AgentEvent[] {

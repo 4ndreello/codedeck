@@ -22,7 +22,7 @@ export interface LimitTier {
   harness: AgentId;
   model?: string;
   /**
-   * When this tier's own failure said it reopens (ms). It beats the stored
+   * When this tier's own failure says it reopens (ms). It beats the stored
    * cooldown, which keeps the latest reset any session saw on the harness: one
    * model out for days would otherwise hold back another that is out for hours.
    */
@@ -61,12 +61,19 @@ export function isUserTurn(event: AgentEvent): event is TurnStartedEvent & { pro
   return isDaemonTurn(event) && !isContinuation(event);
 }
 
-/** When the limit the session last stopped on said it resets (ms), if it said. */
-export function announcedReset(events: readonly AgentEvent[]): number | undefined {
-  const last = events.findLast((event) => event.type === "session.failed");
-  if (last?.failure?.code !== "USAGE_LIMIT" || !last.failure.resetsAt) return undefined;
-  const at = Date.parse(last.failure.resetsAt);
-  return Number.isFinite(at) ? at : undefined;
+/**
+ * When the limit the session last stopped on resets (ms): what the failure
+ * said, or the configured cooldown counted from `limitedAtMs`, which is when
+ * the wait began if one is already on record.
+ */
+export function ownReset(events: readonly AgentEvent[], limitedAtMs: number, cooldownMs: number): number | undefined {
+  const index = events.findLastIndex((event) => event.type === "session.failed");
+  const last = events[index];
+  if (last?.type !== "session.failed" || last.failure?.code !== "USAGE_LIMIT") return undefined;
+  const announced = Date.parse(last.failure.resetsAt ?? "");
+  if (Number.isFinite(announced)) return announced;
+  const wait = events.slice(index + 1).find((event) => event.type === "session.waiting");
+  return (wait ? Date.parse(wait.timestamp) : limitedAtMs) + cooldownMs;
 }
 
 /**
