@@ -5,6 +5,7 @@ import type { AgentEvent, SessionFallbackEvent, SessionFailedEvent, TurnStartedE
 import type { AgentId, Session } from "../core/session.js";
 import { findCatalogModel, loadDiskModelsCache, resolveModelEffort, type HarnessModels } from "../core/models.js";
 import { withOpencodeVariant } from "../drivers/opencode/driver.js";
+import { cooldownEnd, type HarnessCooldown } from "../store/cooldowns.js";
 
 export const FALLBACK_NOTICE =
   "The previous tier hit its account usage limit before finishing. Inspect `git status` and `git diff` first because the directory may contain partial work, then continue the task.";
@@ -172,32 +173,21 @@ export interface StartingTierSelection {
 
 export function pickStartingTier(
   tiers: readonly RoleTier[],
-  cooldowns: readonly { harness: AgentId; until: string }[],
+  cooldowns: readonly Pick<HarnessCooldown, "harness" | "provider" | "until">[],
   now: Date,
 ): StartingTierSelection {
   if (tiers.length === 0) {
     throw new Error("pickStartingTier requires at least one tier");
   }
 
-  const nowMs = now.getTime();
-  const activeCooldowns = new Map<AgentId, string>();
-  for (const cooldown of cooldowns) {
-    const untilMs = Date.parse(cooldown.until);
-    if (!Number.isFinite(untilMs) || untilMs <= nowMs) continue;
-    const previous = activeCooldowns.get(cooldown.harness);
-    if (!previous || untilMs > Date.parse(previous)) {
-      activeCooldowns.set(cooldown.harness, cooldown.until);
-    }
-  }
-
   const skipped: SkippedTier[] = [];
   for (let index = 0; index < tiers.length; index++) {
     const tier = tiers[index];
-    const until = activeCooldowns.get(tier.harness);
-    if (until === undefined) {
+    const end = cooldownEnd(cooldowns, tier.harness, tier.model, now.getTime());
+    if (end === undefined) {
       return { index, tier, skipped };
     }
-    skipped.push({ harness: tier.harness, model: tier.model, until });
+    skipped.push({ harness: tier.harness, model: tier.model, until: new Date(end).toISOString() });
   }
 
   // Every tier is in cooldown; start from the primary tier without warnings.

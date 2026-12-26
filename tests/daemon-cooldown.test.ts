@@ -8,7 +8,7 @@ import {
   seam,
 } from "./helpers/daemon-seam.js";
 
-import { tierEnvironment, roleConfig, sessionParams, makeFakeDriver, registerDrivers, waitFor } from "./helpers/tier-daemon.js";
+import { tierEnvironment, roleConfig, sessionParams, makeFakeDriver, registerDrivers, usageLimitEvent, waitFor } from "./helpers/tier-daemon.js";
 
 let env: ReturnType<typeof tierEnvironment>;
 let workDir: string;
@@ -167,6 +167,42 @@ describe("Daemon harness cooldowns (TIER-14..TIER-16)", () => {
         reason: "USAGE_LIMIT",
       }),
     ]);
+  });
+
+  it("limits only the opencode provider that hit the limit, and clears only that one", async () => {
+    let limited = true;
+    const opencode = makeFakeDriver("opencode", {
+      eventsForStart: (start) => limited
+        ? [usageLimitEvent(start.sessionId)]
+        : [{
+            type: "session.completed", sessionId: start.sessionId,
+            timestamp: new Date().toISOString(), reason: "completed",
+          }],
+    });
+    registerDrivers(opencode, cooldownCompletedDriver("codex"));
+    daemon = env.startRole({
+      harness: "opencode", model: "opencode-go/glm-5", effort: "high",
+      fallbacks: [{ harness: "opencode", model: "openrouter/deepseek-v4" }],
+    });
+    const direct = (model: string) => rpc(daemon!, "session.create", {
+      prompt: "go", agent: "opencode", model, cwd: workDir, noWorktree: true,
+    });
+    const settled = async (id: string, status: string) =>
+      waitFor(() => seam(daemon!).sessions.get(id)?.status === status, `${id} to be ${status}`);
+    const cooling = async () => (await rpc(daemon!, "doctor", {})).cooldowns.map((c: any) => [c.harness, c.provider]);
+
+    await settled((await direct("opencode-go/glm-5")).session.id, "failed");
+    expect(await cooling()).toEqual([["opencode", "opencode-go"]]);
+
+    limited = false;
+    const viaRole = await rpc(daemon, "session.create", cooldownSession("work", "work"));
+    expect(viaRole.session.model).toBe("openrouter/deepseek-v4");
+    expect(viaRole.skippedTiers).toMatchObject([{ harness: "opencode", model: "opencode-go/glm-5" }]);
+    await settled(viaRole.session.id, "completed");
+    expect(await cooling()).toEqual([["opencode", "opencode-go"]]);
+
+    await settled((await direct("opencode-go/glm-5")).session.id, "completed");
+    expect(await cooling()).toEqual([]);
   });
 
   it("uses tiers.cooldownMinutes (default 60) when USAGE_LIMIT omits resetsAt", async () => {

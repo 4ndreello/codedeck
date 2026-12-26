@@ -8,7 +8,7 @@ import { EventStore } from "../store/events.js";
 import { ClaimsStore } from "../store/claims.js";
 import { BoardStore, CardArchivedError } from "../store/board.js";
 import { handleBoardRequest } from "./board-handlers.js";
-import { CooldownStore } from "../store/cooldowns.js";
+import { CooldownStore, cooldownProvider } from "../store/cooldowns.js";
 import { getPaths, ensureDirs } from "../config/paths.js";
 import { createIpcServer } from "./ipc.js";
 import { acquireInstanceLock, type InstanceLock } from "./instance-lock.js";
@@ -2337,7 +2337,7 @@ class Daemon {
         try {
           let fallbackPlan: NextFallbackTierPlan | undefined;
           let eventToPersist: AgentEvent = ev;
-          let usageLimitCooldown: { harness: AgentId; until: Date } | undefined;
+          let usageLimitCooldown: { harness: AgentId; provider?: string; until: Date } | undefined;
           if (ev.type === "session.failed" && ev.failure?.code === "USAGE_LIMIT") {
             const current = this.sessions.get(sessionId);
             if (current && current.status !== "stopped") {
@@ -2346,7 +2346,11 @@ class Daemon {
               const until = Number.isFinite(parsedReset)
                 ? new Date(parsedReset)
                 : new Date(Date.now() + resolveCooldownMinutes(cfg) * 60_000);
-              usageLimitCooldown = { harness: current.agent, until };
+              usageLimitCooldown = {
+                harness: current.agent,
+                provider: cooldownProvider(current.agent, current.model),
+                until,
+              };
               if (!this.fallbackInFlight.has(sessionId)) {
                 const role = parseRole(current.role ?? undefined);
                 const tiers = resolveRoleTiers(role, cfg);
@@ -2374,7 +2378,12 @@ class Daemon {
           }
           if (inserted !== 0) {
             if (usageLimitCooldown) {
-              this.cooldowns.set(usageLimitCooldown.harness, usageLimitCooldown.until, "USAGE_LIMIT");
+              this.cooldowns.set(
+                usageLimitCooldown.harness,
+                usageLimitCooldown.until,
+                "USAGE_LIMIT",
+                usageLimitCooldown.provider,
+              );
             }
             if (fallbackPlan) {
               // Keep the session non-terminal while switching tiers.
@@ -2522,7 +2531,7 @@ class Daemon {
       } else if (ev.type === "session.completed") {
         this.sessions.setStatus(sessionId, "completed", { lastEvent: ev.reason || "completed" });
         if (current && ev.reason !== "stopped") {
-          this.cooldowns.clear(current.agent);
+          this.cooldowns.clear(current.agent, cooldownProvider(current.agent, current.model));
         }
       } else if (ev.type === "session.failed") {
         const status = ev.failure?.code === "SHUTDOWN" ? "interrupted" : "failed";

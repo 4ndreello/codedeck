@@ -266,6 +266,30 @@ describe("pickStartingTier", () => {
     });
   });
 
+  it("skips an opencode tier only for its own provider or the whole harness", () => {
+    const tiers: RoleTier[] = [
+      { harness: "opencode", model: "opencode-go/glm-5" },
+      { harness: "opencode", model: "openrouter/deepseek-v4" },
+      { harness: "codex", model: "gpt-5" },
+    ];
+    const go = { harness: "opencode", provider: "opencode-go", until: "2026-12-19T14:00:00.000Z" } as const;
+    expect(pickStartingTier(tiers, [go], now)).toEqual({
+      index: 1,
+      tier: tiers[1],
+      skipped: [{ harness: "opencode", model: "opencode-go/glm-5", until: "2026-12-19T14:00:00.000Z" }],
+    });
+    // The whole harness is out too: the later of the two covers the go tier.
+    const whole = { harness: "opencode", until: "2026-12-19T13:00:00.000Z" } as const;
+    expect(pickStartingTier(tiers, [whole, go], now)).toEqual({
+      index: 2,
+      tier: tiers[2],
+      skipped: [
+        { harness: "opencode", model: "opencode-go/glm-5", until: "2026-12-19T14:00:00.000Z" },
+        { harness: "opencode", model: "openrouter/deepseek-v4", until: "2026-12-19T13:00:00.000Z" },
+      ],
+    });
+  });
+
   it("starts at the primary tier with empty skipped list when all tiers are in cooldown", () => {
     const picked = pickStartingTier(
       TIERS,

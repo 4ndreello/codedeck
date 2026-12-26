@@ -147,8 +147,8 @@ T14 -> T15
 
 **Done when**:
 
-- [ ] Limite em `opencode-go/*` não pula `openrouter/*`; harness inteiro ainda pula
-- [ ] Gate passa: `npx vitest run tests/fallback.test.ts tests/daemon-cooldown.test.ts && npx tsc --noEmit -p .`
+- [x] Limite em `opencode-go/*` não pula `openrouter/*`; harness inteiro ainda pula
+- [x] Gate passa: `npx vitest run tests/fallback.test.ts tests/daemon-cooldown.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: integration
 **Gate**: full
