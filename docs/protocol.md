@@ -106,9 +106,10 @@ até `until`. O contrato dela é `plugin/night.md`.
 - Com worker rodando, a próxima rodada vem quando um termina, ou em 30 minutos.
 - Uma rodada que falha, que não deixa worker rodando ou cujos workers falharam todos não
   rendeu. A primeira ganha outra na hora; as seguidas esperam 1, 2, 4... até 30 minutos
-  (`night.idleTurns` conta). Da terceira falha seguida do orquestrador em diante, ele
+  (`night.idleTurns` conta). Da terceira seguida em diante, um orquestrador que falhou
   recomeça do contrato numa conversa nova.
-- Depois da rodada de fechamento, os workers têm até 30 minutos depois de `until`. Aí o
+- Depois da rodada de fechamento, os workers têm até 30 minutos depois de `until`. Vale
+  também sem ela, quando o orquestrador espera o limite de uso no fim da noite. Aí o
   daemon para o orquestrador e todas as sessões abaixo dele.
 - `session.stop` no orquestrador encerra a noite também entre duas rodadas.
 - `night.endedAt` e `night.outcome` (`deadline` ou `stopped`) marcam o fim.

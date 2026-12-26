@@ -38,8 +38,8 @@ Quem quer deixar o CodeDeck trabalhando de madrugada hoje abre uma sessão, digi
 | Quem é o orquestrador | O papel `orchestrator` configurado no `setup`, com os fallbacks dele; sem binding o comando recusa | Uma noite inteira num modelo que ninguém escolheu é caro | n |
 | Quando acordar | Quando um worker termina, ou quando não há worker rodando; com worker rodando e nada novo, uma vez a cada 30 minutos | Esperar dentro da rodada gasta cota e prende o contexto | n |
 | Rodada que não rende (falhou, não deixou worker rodando, ou todos os workers falharam) | A primeira ganha outra na hora; as seguidas esperam 1, 2, 4... até 30 minutos | Sem tarefa, acordar a cada poucos segundos só queima cota | n |
-| Falhas seguidas do orquestrador | Mesmo recuo, até o horário; da terceira em diante recomeça numa conversa nova | Uma queda de rede de uma hora não pode custar a noite, e uma conversa quebrada não se conserta repetindo | n |
-| Onde os workers escrevem | Cada um no próprio worktree, partindo da branch padrão remota | Três workers no checkout do usuário trocariam de branch um por cima do outro e levariam trabalho não commitado dele | n |
+| Falhas seguidas do orquestrador | Mesmo recuo, até o horário; da terceira rodada seguida que não rende em diante, uma que falhou recomeça numa conversa nova | Uma queda de rede de uma hora não pode custar a noite, e uma conversa quebrada não se conserta repetindo | n |
+| Onde os workers escrevem | Cada um no próprio worktree, partindo da branch padrão remota, ou da branch que já tem o começo do trabalho | Três workers no checkout do usuário trocariam de branch um por cima do outro e levariam trabalho não commitado dele | n |
 | Fim | No horário, uma rodada de fechamento; 30 minutos depois, corte do que ainda rodar | "até a hora que você marcar", com tempo de escrever o relatório | n |
 | Uma noite por projeto | A segunda é recusada | Dois orquestradores disputariam os mesmos cards | n |
 | Onde fica o relatório | Nas notas do card da noite | O orquestrador não escreve arquivo, e o board já é o registro | n |
@@ -64,7 +64,7 @@ Quem quer deixar o CodeDeck trabalhando de madrugada hoje abre uma sessão, digi
 6. WHILE há worker rodando e nenhum terminou depois da rodada the daemon SHALL esperar, no máximo 30 minutos (NIGHT-04)
 7. WHEN um worker termina THEN o daemon SHALL acordar o orquestrador em até 10 segundos, a não ser que as rodadas anteriores não tenham rendido e este também não (NIGHT-04, NIGHT-05)
 8. WHEN uma rodada não rende (não deixou worker rodando e nenhum worker dela completou) THEN o daemon SHALL abrir a próxima na hora na primeira vez, e depois de 1, 2, 4... até 30 minutos nas seguidas; uma nota no board não conta como rendimento (NIGHT-05)
-9. IF a rodada do orquestrador falha THEN o daemon SHALL tentar de novo com o mesmo recuo até o horário, recomeçando do contrato quando não há conversa nativa ou da terceira falha seguida em diante (NIGHT-06)
+9. IF a rodada do orquestrador falha THEN o daemon SHALL tentar de novo com o mesmo recuo até o horário, recomeçando do contrato quando não há conversa nativa ou quando esta é a terceira rodada seguida, ou mais, que não rende (NIGHT-06)
 10. WHILE o orquestrador espera o limite de uso the daemon SHALL NOT acordá-lo; a retomada é a do `limitRetry` (NIGHT-07)
 11. WHEN o daemon reinicia no meio da noite THEN ela SHALL continuar, acordando o orquestrador que ficou `interrupted` (NIGHT-08)
 
@@ -80,7 +80,7 @@ Quem quer deixar o CodeDeck trabalhando de madrugada hoje abre uma sessão, digi
 
 1. WHEN o horário chega THEN o daemon SHALL abrir uma única rodada de fechamento, que proíbe começar trabalho novo e pede a última nota do card da noite (NIGHT-09)
 2. WHEN a rodada de fechamento terminou e não há worker rodando, ou 30 minutos depois do horário, THEN o daemon SHALL parar o orquestrador e todos os workers que descendem dele, inclusive um que comece enquanto os outros são parados (NIGHT-10)
-3. IF o horário chega com o orquestrador esperando o limite de uso, ou sem conversa nativa para continuar, THEN a noite SHALL terminar sem rodada de fechamento, e a espera SHALL acabar (NIGHT-10)
+3. IF o horário chega com o orquestrador esperando o limite de uso, ou sem conversa nativa para continuar, THEN a noite SHALL terminar sem rodada de fechamento, com o mesmo prazo para os workers que ainda rodam, e a espera SHALL acabar (NIGHT-10)
 4. IF a máquina volta mais de 30 minutos depois do horário THEN a noite SHALL terminar sem abrir rodada (NIGHT-10)
 5. WHEN a noite termina, por qualquer motivo, THEN o daemon SHALL gravar no card da noite uma nota com o motivo, as rodadas e os workers por resultado, e mover o card para `review` (NIGHT-11)
 6. WHEN o usuário para a sessão do orquestrador com `codedeck stop`, durante ou entre rodadas, THEN a noite SHALL terminar e os workers dela SHALL ser parados (NIGHT-12)
@@ -101,7 +101,7 @@ Quem quer deixar o CodeDeck trabalhando de madrugada hoje abre uma sessão, digi
 2. The contract SHALL dar a ordem das tarefas: objetivo, board, vasculhar; e SHALL exigir um card antes de qualquer achado virar trabalho, sem repetir card ou PR que já existe (NIGHT-14)
 3. The contract SHALL permitir push da branch do próprio trabalho e PR em rascunho só do que passou em teste e revisão, com branch `feat/`, `fix/`, `refactor/`...; miudezas num PR só; otimização só com medida antes e depois (NIGHT-15)
 4. The contract SHALL proibir merge, push na branch padrão, force-push, apagar dado ou branch, release, deploy, migração em banco compartilhado e dependência nova (NIGHT-15)
-5. The contract SHALL mandar despachar com `--bg` e encerrar a rodada, sem `wait` nem espera ativa, e SHALL dar `--worktree` a todo worker que escreve (NIGHT-04, NIGHT-15)
+5. The contract SHALL mandar despachar com `--bg` e encerrar a rodada, sem `wait` nem espera ativa, SHALL dar `--worktree` a todo worker que escreve, e SHALL mandar partir da branch que já existe quando o trabalho continua uma (NIGHT-04, NIGHT-15)
 6. WHEN o orquestrador muda de tier THEN o novo SHALL receber o contrato e o objetivo, sem as mensagens com que o daemon o acordou (NIGHT-07)
 
 **Independent Test**: `npx vitest run tests/night-prompt.test.ts`.

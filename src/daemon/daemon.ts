@@ -2511,7 +2511,7 @@ class Daemon {
     this.sessionLocks.add(sessionId);
     const resumes = !!s.nativeSessionId && !restart;
     try {
-      if (!(await this.endLimitedTurn(s)) || this.shuttingDown) return false;
+      if ((!exited && !(await this.endLimitedTurn(s))) || this.shuttingDown) return false;
       if (resumes) await this.runResumeTurn(s, message, CONTINUATION_RAW);
       else this.sessions.setStatus(sessionId, "starting", { failure: null, completedAt: null });
     } catch (e) {

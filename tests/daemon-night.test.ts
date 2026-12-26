@@ -26,6 +26,7 @@ interface Internals {
   nightRunner: NightRunner;
   limitRetry: { stop(): void };
   retryAfterLimit(id: string): Promise<void>;
+  endLimitedTurn(session: Session): Promise<boolean>;
 }
 const internals = (d: Daemon = daemon) => d as unknown as Internals;
 
@@ -274,6 +275,14 @@ describe("while the night goes on", () => {
     await look(id);
     expect(night(id).outcome).toBe("deadline");
     expect(notes(cardId).at(-1)).toMatch(/The last turn of the orchestrator failed: opencode exploded$/);
+  });
+
+  it("is not held back by whatever now has the PID of a harness that left (edge)", async () => {
+    const { id, oc } = await going();
+    await settled(id);
+    vi.spyOn(internals(), "endLimitedTurn").mockResolvedValue(false);
+    await look(id);
+    expect(oc.sends).toHaveLength(1);
   });
 
   it("ends a harness that reported its result and never left, before the next turn (edge)", async () => {

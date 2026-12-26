@@ -109,8 +109,12 @@ describe("planNight from the time on", () => {
     expect(plan({ ...late(0), session: { ...ended(0), nativeSessionId: undefined } })).toEqual({ action: "finish", outcome: "deadline" });
   });
 
-  it("opens no closing turn without quota", () => {
-    expect(plan({ ...late(0), session: { ...ended(0, "idle"), retryAt: iso(0) } })).toEqual({ action: "finish", outcome: "deadline" });
+  it("opens no closing turn without quota, and still gives running workers their half hour", () => {
+    const session = { ...ended(0, "idle" as const), retryAt: iso(0) };
+    expect(plan({ ...late(0), session })).toEqual({ action: "finish", outcome: "deadline" });
+    const workers = [worker("working")];
+    expect(plan({ ...late(30 * MIN - 1), session, workers })).toEqual({ action: "wait" });
+    expect(plan({ ...late(30 * MIN), session, workers })).toEqual({ action: "finish", outcome: "deadline" });
   });
 });
 
@@ -169,6 +173,17 @@ describe("NightRunner", () => {
     });
     await nights.step(over());
     expect(deps.stop).toHaveBeenCalledTimes(4);
+    expect(deps.finish).toHaveBeenCalledTimes(1);
+  });
+
+  it("tries again at an orchestrator that did not stop", async () => {
+    const statuses = ["working", "working", "working"];
+    const { deps, runner: nights } = runner({
+      session: vi.fn(() => ({ id: "aaaa1111bbbb2222", ...ended(0), status: statuses.shift() ?? "stopped" }) as never),
+      stop: vi.fn().mockRejectedValueOnce(new Error("database is locked")),
+    });
+    await nights.step(over());
+    expect(vi.mocked(deps.stop).mock.calls).toEqual([["aaaa1111bbbb2222"], ["aaaa1111bbbb2222"], ["aaaa1111bbbb2222"]]);
     expect(deps.finish).toHaveBeenCalledTimes(1);
   });
 

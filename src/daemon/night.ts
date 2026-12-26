@@ -55,11 +55,11 @@ export function planNight({ nowMs, night, session, workers }: NightSnapshot): Ni
   if (nowMs >= untilMs + NIGHT_GRACE_MS) return { action: "finish", outcome: "deadline" };
   const busy = isActiveStatus(session.status);
   if (nowMs >= untilMs) {
-    // No quota for a closing turn, and the wait must not outlive the night.
-    if (isWaitingOnLimit(session)) return { action: "finish", outcome: "deadline" };
-    if (busy) return { action: "wait" };
+    // No quota for a closing turn. The wait ends with the night.
+    const waiting = isWaitingOnLimit(session);
+    if (busy && !waiting) return { action: "wait" };
     // Without a conversation to go back to, a turn would start the night over.
-    if (!night.closingAt && session.nativeSessionId) return { action: "close" };
+    if (!waiting && !night.closingAt && session.nativeSessionId) return { action: "close" };
     return running ? { action: "wait" } : { action: "finish", outcome: "deadline" };
   }
   if (busy) return { action: "wait" };
@@ -241,13 +241,15 @@ export class NightRunner {
   }
 
   private async finish(night: Night, outcome: NightOutcome, session: Session): Promise<void> {
+    const { sessionId } = night;
     // The orchestrator first, so it cannot dispatch while its workers end.
-    await this.tryStop(night, night.sessionId);
+    await this.tryStop(night, sessionId);
     // A worker can still start one of its own while the others are stopped.
     for (let pass = 0; pass < STOP_PASSES; pass += 1) {
-      const running = this.deps.workers(night.sessionId, true).filter(isRunning);
+      const running = this.deps.workers(sessionId, true).filter(isRunning).map(({ id }) => id);
+      if (isActiveStatus(this.deps.session(sessionId)?.status ?? "stopped")) running.unshift(sessionId);
       if (running.length === 0) break;
-      for (const worker of running) await this.tryStop(night, worker.id);
+      for (const id of running) await this.tryStop(night, id);
     }
     const failure = session.status === "failed" ? session.failure?.detail ?? session.lastEvent : undefined;
     const summary = nightSummary(night, outcome, this.deps.workers(night.sessionId, true), failure, new Date());

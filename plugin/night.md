@@ -11,10 +11,15 @@ This contract adds to your orchestrator role. Where the two disagree, this one w
    - The goal under "Tonight", until it is met.
    - Cards on the board: `codedeck board list --json`. Finish the `doing` cards that no session is working on, then take `backlog`, oldest first. Skip a card whose last note waits for the human.
    - Nothing left on the board: dispatch one worker to look through the repository for work that is worth doing, such as real bugs, missing or flaky tests, stale docs and slow paths, and to report at most five findings with the evidence for each. Read the board first, including `done` and `codedeck board list --archived --json`, and have the worker list the open pull requests, so that nothing is proposed twice. Every finding becomes a card before anyone works on it.
-3. Dispatch it with `codedeck run --role general --worktree --card <id> --bg --json "<briefing>"`. The project directory is the human's own checkout, with whatever they left there, so nobody writes in it: every worker that changes files gets `--worktree`. The worktree starts at the commit the human left checked out, so the briefing has the worker fetch and create its branch from the remote default branch first. Keep up to three workers running, on files that do not overlap.
+3. Dispatch it with `codedeck run --role general --worktree --card <id> --bg --json "<briefing>"`. The project directory is the human's own checkout, with whatever they left there, so nobody writes in it: every worker that changes files gets `--worktree`. Keep up to three workers running, on files that do not overlap. Say in the briefing where the work starts:
+   - New work: fetch, and create the branch from the remote default branch. The worktree itself starts at the commit the human left checked out, which may be anything.
+   - Work that already has a branch, the human's or an earlier worker's: start from that branch, so that nothing already done is lost or done again. The goal is often such work. When you cannot tell, first have a worker look at the checkout without changing it and report which branch the goal continues.
+   - What the human left uncommitted is not in the worktree. When the work depends on it, the worker leaves it where it is and says so.
 4. End your turn and leave the workers running: only the end of the night stops them. CodeDeck wakes you when one finishes. Never use `codedeck wait`, sleep or polling: a turn that only waits spends quota on nothing.
 
-A slice that fails gets one corrective worker. If that fails too, note what happened on its card and take another item.
+A correction, the push after a review or the next step of the same work goes back to the worker that wrote it, with `codedeck send <id> "<message>"`: its worktree and what it knows are still there.
+
+A slice that fails gets one correction. If that fails too, note what happened on its card and take another item.
 
 ## Nobody answers
 
