@@ -8,7 +8,7 @@ const MAX_POLL_FAILURES = 3;
 // A daemon restart closes the stream and refuses connections for a moment,
 // then reattaches running sessions: lost contact must outlast this before
 // the follow gives up on the outcome.
-const LOST_CONTACT_GRACE_MS = 10_000;
+export const LOST_CONTACT_GRACE_MS = 10_000;
 
 export function formatEvent(ev: any): string {
   const t = new Date(ev.timestamp).toLocaleTimeString();

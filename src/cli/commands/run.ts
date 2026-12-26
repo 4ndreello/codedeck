@@ -10,6 +10,7 @@ import { formatRetryAt, isTerminalStatus, normalizeAgentId, shortSessionId, type
 import { findCatalogModel, findClosestModel, loadDiskModelsCache, modelNames, resolveModelEffort } from "../../core/models.js";
 import { parseRole, resolvePluginDir, resolveRolePrompt, ROLES } from "../../core/roles.js";
 import { getCliInvocation, getCliName } from "../cli-name.js";
+import { LOST_CONTACT_GRACE_MS } from "./logs.js";
 
 export function runIdFromEnvironment(env: NodeJS.ProcessEnv = process.env): string | null {
   return env.CODEDECK_RUN_ID || null;
@@ -304,6 +305,11 @@ Resume with: ${getCliName()} send <id> "continue"
       let outcome: { status: string; failure?: FailureInfo } | null = null;
       let settlePromise: Promise<boolean> | null = null;
       let unsubscribe = () => {};
+      // Waiting out a usage limit can take hours, and a daemon restart in the
+      // middle does not end it: only then is losing the daemon not the end.
+      let waitingOnLimit = false;
+      let streamEnded = false;
+      let lostSince: number | undefined;
 
       const renderEvent = (ev: AgentEvent) => {
         if (opts.json) {
@@ -331,6 +337,8 @@ Resume with: ${getCliName()} send <id> "continue"
         } else if (ev.type === "session.failed") {
           outcome = { status: "failed", failure: ev.failure };
         }
+        if (ev.type === "session.waiting") waitingOnLimit = true;
+        else if (ev.type === "turn.started") waitingOnLimit = false;
       };
 
       // A terminal frame is only the end of the follow when the store says the
@@ -349,6 +357,7 @@ Resume with: ${getCliName()} send <id> "continue"
               process.exit(exitCodeForOutcome({ status: info.session.status, failure: info.session.failure }));
               return true;
             } catch {
+              if (waitingOnLimit) return false;
               // Store AND stream both lost: the terminal frame is all we have.
               followDone = true;
               unsubscribe();
@@ -369,12 +378,22 @@ Resume with: ${getCliName()} send <id> "continue"
         }
       };
 
-      unsubscribe = client.subscribe(session.id, onEvent, () => {
-        if (!followDone && !opts.json) console.log(`\n— log stream ended —`);
-        void finishIfTerminal();
-      }, (err) => {
-        console.error(`Subscribe error: ${err.message}`);
-      });
+      // The done frame and the socket close both report the end of a stream;
+      // the generation drops a late one from a stream already replaced.
+      let streamGen = 0;
+      const openStream = () => {
+        const gen = ++streamGen;
+        streamEnded = false;
+        unsubscribe = client.subscribe(session.id, onEvent, () => {
+          if (gen !== streamGen) return;
+          streamEnded = true;
+          if (!followDone && !opts.json) console.log(`\n— log stream ended —`);
+          void finishIfTerminal();
+        }, (err) => {
+          console.error(`Subscribe error: ${err.message}`);
+        });
+      };
+      openStream();
 
       // Also fetch initial logs that may have been missed before subscribe.
       // The reply carries the row the events were read with: a replayed
@@ -421,7 +440,20 @@ Resume with: ${getCliName()} send <id> "continue"
               unsubscribe();
               process.exit(exitCodeForOutcome({ status, failure: info.session.failure }));
             }
-          } catch {}
+            lostSince = undefined;
+            if (streamEnded && waitingOnLimit) {
+              if (!opts.json) console.log(`\n— log stream resumed —`);
+              unsubscribe();
+              openStream();
+            }
+          } catch {
+            if (!waitingOnLimit || !streamEnded) continue;
+            lostSince ??= Date.now();
+            if (Date.now() - lostSince < LOST_CONTACT_GRACE_MS) continue;
+            followDone = true;
+            console.error(`Lost contact with the daemon; ${displayId} goes on when it is back.`);
+            process.exit(3);
+          }
         }
       };
       poll();

@@ -223,6 +223,54 @@ describe("codedeck run foreground follow across a tier fallback", () => {
 });
 
 describe("codedeck run foreground follow across a usage limit wait (LIMIT-19)", () => {
+  const until = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  const waitingEvent = () => ({
+    type: "session.waiting", sessionId: SESSION_ID, timestamp: new Date().toISOString(),
+    reason: "USAGE_LIMIT", until, attempt: 1, since: new Date().toISOString(),
+  }) as AgentEvent;
+
+  async function loseDaemonWhileWaiting() {
+    const run = startFollow();
+    await waitForReplay();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const answer = request.getMockImplementation()!;
+    const down = async () => { throw new Error("connect ENOENT daemon.sock"); };
+    current = sessionRow({ status: "idle", retryAt: until });
+    handlers.onEvent?.(waitingEvent());
+    request.mockImplementation(down);
+    const lost = handlers;
+    lost.onDone?.();
+    lost.onDone?.();
+    return { run, answer };
+  }
+
+  it("outlives a daemon restart: takes the stream back and exits on the real outcome", async () => {
+    const { run, answer } = await loseDaemonWhileWaiting();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(exits).toEqual([]);
+
+    request.mockImplementation(answer);
+    await vi.waitFor(() => expect(subscribe).toHaveBeenCalledTimes(2), { timeout: 4000 });
+    current = sessionRow({ status: "completed" });
+    handlers.onEvent?.(completedEvent());
+    await vi.waitFor(() => expect(exits).toEqual([0]));
+    await run;
+  });
+
+  it("exits 3, not 1, when the daemon stays gone", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const { run } = await loseDaemonWhileWaiting();
+      await vi.waitFor(() => expect(request.mock.calls.length).toBeGreaterThan(4), { timeout: 4000 });
+      expect(exits).toEqual([]);
+      vi.setSystemTime(Date.now() + 11_000);
+      await vi.waitFor(() => expect(exits).toEqual([3]), { timeout: 4000 });
+      await run;
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 10_000);
+
   it("says when it goes on, keeps following, and exits 0 when the retry completes", async () => {
     const until = new Date(Date.now() + 60 * 60 * 1000);
     const waiting = {
