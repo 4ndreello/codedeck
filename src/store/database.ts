@@ -177,6 +177,16 @@ export class Database {
         reason TEXT,
         updated_at TEXT NOT NULL
       );
+      -- Successor of harness_cooldowns, which keyed on the harness alone.
+      -- provider is '' when the limit covers the whole harness.
+      CREATE TABLE IF NOT EXISTS provider_cooldowns (
+        harness TEXT NOT NULL,
+        provider TEXT NOT NULL DEFAULT '',
+        until TEXT NOT NULL,
+        reason TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (harness, provider)
+      );
 
       CREATE INDEX IF NOT EXISTS idx_events_session_seq ON events(session_id, sequence);
       -- Per-type lookups (session.started counts on every usage.updated,
@@ -191,6 +201,29 @@ export class Database {
     `);
 
     this.addMissingColumns();
+    this.moveHarnessCooldowns();
+  }
+
+  // Moved, not copied: a row left behind would bring a cleared cooldown back
+  // on the next open. The old table stays, because a daemon from before the
+  // upgrade may still be writing to it.
+  private moveHarnessCooldowns(): void {
+    if (this.db.prepare(`SELECT 1 FROM harness_cooldowns LIMIT 1`).get() === undefined) return;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.exec(`
+        INSERT INTO provider_cooldowns (harness, provider, until, reason, updated_at)
+          SELECT harness, '', until, reason, updated_at FROM harness_cooldowns WHERE true
+          ON CONFLICT(harness, provider) DO UPDATE SET
+            until = excluded.until, reason = excluded.reason, updated_at = excluded.updated_at
+          WHERE excluded.until > provider_cooldowns.until;
+        DELETE FROM harness_cooldowns;
+      `);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      try { this.db.exec("ROLLBACK"); } catch {}
+      throw error;
+    }
   }
 
   // CREATE TABLE IF NOT EXISTS is a no-op on databases that already exist, so

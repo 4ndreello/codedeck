@@ -131,8 +131,8 @@ T14 -> T15
 
 **Done when**:
 
-- [ ] Banco com `harness_cooldowns` preenchida mantém o cooldown, e um `clear` posterior não o ressuscita
-- [ ] Gate passa: `npx vitest run tests/cooldown-store.test.ts && npx tsc --noEmit -p .`
+- [x] Banco com `harness_cooldowns` preenchida mantém o cooldown, e um `clear` posterior não o ressuscita
+- [x] Gate passa: `npx vitest run tests/cooldown-store.test.ts && npx tsc --noEmit -p .`
 
 **Tests**: integration
 **Gate**: full
