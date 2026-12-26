@@ -5,6 +5,8 @@ import {
   buildFallbackPrompt,
   deriveTierProgress,
   extractOriginalPrompt,
+  extractTaskPrompt,
+  FOLLOW_UPS_NOTICE,
   findPendingBootFallback,
   nextFallbackTier,
   pickStartingTier,
@@ -339,6 +341,32 @@ describe("extractOriginalPrompt", () => {
 
   it("returns undefined when no turn.started event exists", () => {
     expect(extractOriginalPrompt([])).toBeUndefined();
+  });
+});
+
+describe("extractTaskPrompt", () => {
+  const turn = (sequence: number, prompt: string | undefined, raw?: unknown) =>
+    createEvent({ type: "turn.started", sessionId: "sess-1", sequence, prompt, raw });
+
+  it("is the original prompt while the user sent nothing else", () => {
+    expect(extractTaskPrompt([turn(1, "role + build it", { rawPrompt: "build it" })])).toBe("build it");
+    expect(extractTaskPrompt([])).toBeUndefined();
+  });
+
+  it("adds what the user sent since, in order, and nothing the daemon or the harness began", () => {
+    const events = [
+      turn(1, "role + build it", { rawPrompt: "build it" }),
+      turn(2, undefined),
+      turn(3, "test it"),
+      turn(4, "limit is over", { continuation: true }),
+      createEvent({
+        type: "session.fallback", sessionId: "sess-1", sequence: 5, reason: "USAGE_LIMIT", tier: 1,
+        from: { harness: "claude", model: "a" }, to: { harness: "opencode", model: "b/c" },
+      }),
+      turn(6, "role + build it + notice"),
+      turn(7, "resumed after a shutdown: ship it", { rawPrompt: "ship it" }),
+    ];
+    expect(extractTaskPrompt(events)).toBe(`build it\n\n${FOLLOW_UPS_NOTICE}\n\n1. test it\n\n2. ship it`);
   });
 });
 

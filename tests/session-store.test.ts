@@ -420,11 +420,19 @@ describe("SessionStore usage limit waits", () => {
       add("late", { retryAt: "2026-12-20T05:00:00.000Z" });
       add("second", { retryAt });
       add("first", { retryAt: "2026-12-20T03:00:00.000Z" });
-      add("running", { retryAt: "2026-12-20T01:00:00.000Z", status: "working" });
+      add("over", { retryAt: "2026-12-20T01:00:00.000Z", status: "failed" });
       add("plain-idle");
       expect(store.nextRetryAt()).toBe(Date.parse("2026-12-20T03:00:00.000Z"));
       expect(store.listRetryDue(new Date(retryAt)).map((s) => s.id)).toEqual(["first", "second"]);
       expect(store.listRetryDue(new Date("2026-12-20T02:59:59.999Z"))).toEqual([]);
+    });
+  });
+
+  it.each(["starting", "working"] as const)("still finds a retry that a busy store left %s", (status) => {
+    withStore((store, add) => {
+      add("stuck", { retryAt, status });
+      expect(store.nextRetryAt()).toBe(Date.parse(retryAt));
+      expect(store.listRetryDue(new Date(retryAt)).map((s) => s.id)).toEqual(["stuck"]);
     });
   });
 });

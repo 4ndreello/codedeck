@@ -38,8 +38,8 @@ stateDiagram-v2
 
 ### `src/daemon/limit-retry.ts` (novo, puro)
 
-- `readLimitStreak(events)`: conta as `session.waiting` seguidas, de trás para a frente, até a primeira `tool.started`, `session.completed` ou `turn.started` que o daemon não começou sozinho. Devolve `{ waits, since }`.
-- `tierOpenAt(tier, cooldowns)`: fim do cooldown mais tardio que bloqueia o tier, ou `undefined` se aberto.
+- `readLimitStreak(events)`: conta as `session.waiting` seguidas, de trás para a frente, até a primeira `tool.started`, `session.completed` ou mensagem do usuário. Devolve `{ waits, since }`. Só conta como mensagem o `turn.started` com `prompt` e sem `raw.continuation`: o codex imprime um `turn.started` próprio em toda rodada.
+- `tierOpensAt(cooldowns, tier)`: fim do cooldown que bloqueia o tier. No tier atual vale o reset que a própria falha anunciou (`announcedReset`), porque a tabela guarda o mais tardio de todas as sessões do harness.
 - `planLimitWait({ now, tiers, cooldowns, streak, maxWaitMs })`: `{ retryAt, attempt, since }` ou `undefined` quando passa do teto. `retryAt = max(primeiro tier a abrir, agora + piso) + 1s`; piso 0 na primeira, depois `min(60min, 1min * 2^(attempt-2))`.
 - `planLimitWake({ now, current, tiers, cooldowns, ... })`: `resume`, `switch`, `wait` ou `give_up`.
 - `buildLimitRetryPrompt(events)`: aviso de continuação se a última rodada teve atividade; senão, o prompt dela.
@@ -50,6 +50,9 @@ stateDiagram-v2
 - `persistDriverEvent`: no `USAGE_LIMIT` sem tier, grava `session.failed`, `session.waiting`, o cooldown e a linha `idle` em uma transação.
 - `attachDriverEvents`: depois de agendar, segue drenando o fluxo, ignora frames terminais e sai sem sintetizar falha nem disparar a fila.
 - `retryAfterLimit(id)`: segura `sessionLocks`, encerra harness antigo vivo, replaneja e age.
+- `writeWhenFree`: gravações sobre um processo que já iniciou insistem até o banco liberar; desistir deixaria o harness rodando sem leitor.
+- `deadLogEnds`: última escrita do log de cada harness que morreu sem daemon; a espera achada no boot conta daí.
+- `extractTaskPrompt` (`fallback.ts`): prompt original mais as mensagens posteriores do usuário, para um tier que não tem a conversa. Vale também para o fallback imediato.
 - `recover`: pula linhas em espera e as que têm `retry_at` sem PID; o timer é armado depois.
 - Shutdown: linhas em espera ficam como estão.
 - `session.send`: linha em espera conta como ocupada. `tryDispatch`: não despacha com `retry_at`.
@@ -95,9 +98,10 @@ interface CodedeckConfig {
 
 | Error Scenario | Handling | User Impact |
 | -------------- | -------- | ----------- |
-| Banco ocupado ao acordar | A linha continua vencida; o timer tenta de novo em 1s | Atraso de segundos |
+| Banco ocupado ao acordar | A linha continua vencida em qualquer status ativo; o timer tenta de novo em 1s | Atraso de segundos |
 | Binário ou diretório sumiu | `session.failed` com `SPAWN_FAILED` | Aparece como falha de infra |
 | Harness antigo ainda vivo | `driver.stop` antes de retomar | Nenhum |
+| PID vivo sem dono provado (Windows, macOS) | Segura a retomada, com teto em `maxWaitHours`; o registro do processo é apagado quando o daemon vê o fim dele, então o caso só aparece se o daemon caiu antes | Espera mais longa |
 | Rollout do codex ilegível | Sem `resetsAt`; cooldown padrão | Sondagem de hora em hora |
 
 ## Tech Decisions

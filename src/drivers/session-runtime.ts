@@ -73,9 +73,17 @@ export function rotateSessionLogs(sessionId: string, archiveIndex: number): void
   }
 }
 
-export function readSessionProcessMetadata(sessionId: string): { pid: number; pidStartTime?: string } | undefined {
+export interface SessionProcessMetadata {
+  pid: number;
+  pidStartTime?: string;
+  /** When the process was spawned, give or take the write. */
+  recordedAt: Date;
+}
+
+export function readSessionProcessMetadata(sessionId: string): SessionProcessMetadata | undefined {
   try {
-    const value = JSON.parse(fs.readFileSync(sessionLogPaths(sessionId).metadataPath, "utf8")) as {
+    const { metadataPath } = sessionLogPaths(sessionId);
+    const value = JSON.parse(fs.readFileSync(metadataPath, "utf8")) as {
       pid?: unknown;
       pidStartTime?: unknown;
     };
@@ -83,10 +91,20 @@ export function readSessionProcessMetadata(sessionId: string): { pid: number; pi
     return {
       pid: value.pid,
       pidStartTime: typeof value.pidStartTime === "string" ? value.pidStartTime : undefined,
+      recordedAt: fs.statSync(metadataPath).mtime,
     };
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Drop the record of a process this daemon saw exit, so a later daemon does
+ * not mistake whoever holds its PID by then for the harness.
+ */
+export function forgetSessionProcess(sessionId: string, pid: number | undefined): void {
+  if (pid === undefined || readSessionProcessMetadata(sessionId)?.pid !== pid) return;
+  try { fs.rmSync(sessionLogPaths(sessionId).metadataPath, { force: true }); } catch {}
 }
 
 type StreamName = "log" | "stderr";

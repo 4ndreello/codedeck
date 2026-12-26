@@ -3,6 +3,7 @@ import {
   CONTINUATION_RAW,
   LIMIT_RETRY_PROMPT,
   LimitRetryScheduler,
+  announcedReset,
   buildLimitRetryPrompt,
   planLimitWait,
   planLimitWake,
@@ -12,6 +13,7 @@ import {
 } from "../src/daemon/limit-retry.js";
 import type { RoleTier } from "../src/config/config.js";
 import type { AgentEvent } from "../src/core/events.js";
+import { parseCodexLine } from "../src/drivers/codex/parser.js";
 
 const NOW = Date.parse("2026-12-20T02:00:00.000Z");
 const MIN = 60_000;
@@ -78,6 +80,14 @@ describe("planLimitWait", () => {
     expect(plan({ streak, cooldowns: [limited("antigravity", HOUR)] })).toBeUndefined();
   });
 
+  it("trusts the reset this tier announced over a later one stored for the same harness", () => {
+    const sonnet = { harness: "claude", model: "sonnet", resetsAtMs: NOW + 2 * HOUR } as const;
+    const cooldowns = [limited("claude", 5 * 24 * HOUR)];
+    expect(plan({ tiers: [sonnet, { harness: "claude", model: "opus" }], cooldowns })?.retryAt).toBe(iso(2 * HOUR + 1000));
+    // Only the tier that announced it: any other one still reads the store.
+    expect(plan({ tiers: [{ harness: "claude", model: "opus" }], cooldowns })).toBeUndefined();
+  });
+
   it("never waits when turned off", () => {
     expect(plan({ policy: { ...policy, enabled: false } })).toBeUndefined();
   });
@@ -93,6 +103,12 @@ describe("readLimitStreak", () => {
     expect(readLimitStreak([
       ev("tool.started", { tool: { name: "x" } }), limit, waiting(since), retried, ev("message"), limit, waiting(since, 2), retried, limit,
     ])).toEqual({ waits: 2, since });
+  });
+
+  it("does not take the turn frame codex prints for a user message", () => {
+    const codex = parseCodexLine('{"type":"turn.started"}', "s");
+    expect(codex.map((event) => event.type)).toEqual(["turn.started"]);
+    expect(readLimitStreak([limit, waiting(since), retried, ...codex, limit])).toEqual({ waits: 1, since });
   });
 
   it.each([
@@ -129,6 +145,15 @@ describe("planLimitWake", () => {
     expect(wake({ cooldowns, streak: { waits: 1, since: iso(-11.5 * HOUR) } })).toEqual({ action: "give_up" });
   });
 
+  it("goes on once its own reset passed, even with the harness marked for longer", () => {
+    const cooldowns = [limited("claude", 5 * 24 * HOUR)];
+    const sonnet = (resetsAtMs: number) => ({ harness: "claude", model: "sonnet", resetsAtMs }) as const;
+    expect(wake({ current: sonnet(NOW), cooldowns })).toEqual({ action: "resume" });
+    expect(wake({ current: sonnet(NOW + HOUR), cooldowns })).toMatchObject({
+      action: "wait", wait: { retryAt: iso(HOUR + 1000) },
+    });
+  });
+
   it("does not bring back a session overdue by more than the limit", () => {
     expect(wake({ retryAt: iso(-12 * HOUR) })).toEqual({ action: "resume" });
     expect(wake({ retryAt: iso(-12 * HOUR - 1) })).toEqual({ action: "give_up" });
@@ -152,9 +177,27 @@ describe("buildLimitRetryPrompt", () => {
     ])).toBe("now test it");
   });
 
+  it("reads past the turn frame codex prints", () => {
+    const codex = parseCodexLine('{"type":"turn.started"}', "s");
+    expect(buildLimitRetryPrompt([turn("build it"), ...codex, ev("session.failed")])).toBe("build it");
+  });
+
   it("falls back to the notice without a recorded prompt", () => {
     expect(buildLimitRetryPrompt([])).toBe(LIMIT_RETRY_PROMPT);
     expect(buildLimitRetryPrompt([ev("turn.started")])).toBe(LIMIT_RETRY_PROMPT);
+  });
+});
+
+describe("announcedReset", () => {
+  const failed = (failure: Record<string, unknown>) => ev("session.failed", { error: "x", failure });
+
+  it("reads the last failure, and only when it is a limit with a date", () => {
+    const limit = failed({ code: "USAGE_LIMIT", resetsAt: iso(HOUR) });
+    expect(announcedReset([limit, waiting(iso(0))])).toBe(NOW + HOUR);
+    expect(announcedReset([limit, failed({ code: "USAGE_LIMIT" })])).toBeUndefined();
+    expect(announcedReset([limit, failed({ code: "HARNESS_CRASH" })])).toBeUndefined();
+    expect(announcedReset([failed({ code: "USAGE_LIMIT", resetsAt: "soon" })])).toBeUndefined();
+    expect(announcedReset([])).toBeUndefined();
   });
 });
 

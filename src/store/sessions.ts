@@ -261,10 +261,13 @@ export class SessionStore {
     return rows.map(rowToSession);
   }
 
+  // Both read any active row, not only `idle`: a retry that lost its store
+  // half way leaves the row `working` with `retry_at` still set, and only the
+  // scheduler can pick it up. One really under way is held by its locks.
   /** Sessions waiting out a usage limit whose time is up at `now`, oldest first. */
   listRetryDue(now: Date): Session[] {
     const rows = this.db.prepare(
-      `SELECT * FROM sessions WHERE status = 'idle' AND retry_at <= ? ORDER BY retry_at ASC`,
+      `SELECT * FROM sessions WHERE status IN ('starting','working','needs_input','idle') AND retry_at <= ? ORDER BY retry_at ASC`,
     ).all(now.toISOString()) as unknown as SessionRow[];
     return rows.map(rowToSession);
   }
@@ -272,7 +275,7 @@ export class SessionStore {
   /** When the next waiting session is due (ms), or undefined when none waits. */
   nextRetryAt(): number | undefined {
     const row = this.db.prepare(
-      `SELECT MIN(retry_at) AS at FROM sessions WHERE status = 'idle' AND retry_at IS NOT NULL`,
+      `SELECT MIN(retry_at) AS at FROM sessions WHERE status IN ('starting','working','needs_input','idle')`,
     ).get() as { at: string | null };
     return row.at === null ? undefined : Date.parse(row.at);
   }

@@ -1,5 +1,5 @@
 import type { RoleTier } from "../config/config.js";
-import type { AgentEvent, SessionWaitingEvent } from "../core/events.js";
+import type { AgentEvent, SessionWaitingEvent, TurnStartedEvent } from "../core/events.js";
 import type { AgentId } from "../core/session.js";
 import { cooldownEnd, type HarnessCooldown } from "../store/cooldowns.js";
 
@@ -21,6 +21,12 @@ type Cooldowns = readonly Pick<HarnessCooldown, "harness" | "provider" | "until"
 export interface LimitTier {
   harness: AgentId;
   model?: string;
+  /**
+   * When this tier's own failure said it reopens (ms). It beats the stored
+   * cooldown, which keeps the latest reset any session saw on the harness: one
+   * model out for days would otherwise hold back another that is out for hours.
+   */
+  resetsAtMs?: number;
 }
 
 export interface LimitRetryPolicy {
@@ -43,6 +49,27 @@ function isContinuation(event: AgentEvent): boolean {
 }
 
 /**
+ * A `turn.started` the daemon recorded. Codex prints a frame of its own by the
+ * same name in every turn; that one carries no prompt and starts nothing.
+ */
+export function isDaemonTurn(event: AgentEvent): event is TurnStartedEvent & { prompt: string } {
+  return event.type === "turn.started" && event.prompt !== undefined;
+}
+
+/** A turn that carries the user's own words, not one the daemon began. */
+export function isUserTurn(event: AgentEvent): event is TurnStartedEvent & { prompt: string } {
+  return isDaemonTurn(event) && !isContinuation(event);
+}
+
+/** When the limit the session last stopped on said it resets (ms), if it said. */
+export function announcedReset(events: readonly AgentEvent[]): number | undefined {
+  const last = events.findLast((event) => event.type === "session.failed");
+  if (last?.failure?.code !== "USAGE_LIMIT" || !last.failure.resetsAt) return undefined;
+  const at = Date.parse(last.failure.resetsAt);
+  return Number.isFinite(at) ? at : undefined;
+}
+
+/**
  * The waits since the session last made progress: a tool call, a completed
  * turn or a new user message starts the count again.
  */
@@ -56,7 +83,7 @@ export function readLimitStreak(events: readonly AgentEvent[]): LimitStreak {
     } else if (
       event.type === "tool.started" ||
       event.type === "session.completed" ||
-      (event.type === "turn.started" && !isContinuation(event))
+      isUserTurn(event)
     ) {
       break;
     }
@@ -79,13 +106,21 @@ export interface LimitWaitInput {
   policy: LimitRetryPolicy;
 }
 
+function tierOpensAt(cooldowns: Cooldowns, tier: LimitTier, nowMs: number): number {
+  const end = cooldownEnd(cooldowns, tier.harness, tier.model, nowMs);
+  return end === undefined ? nowMs : Math.max(nowMs, tier.resetsAtMs ?? end);
+}
+
+/** Whether a session due at `retryAt` is too old to go on by itself. */
+export function isOverdue(retryAt: string, nowMs: number, policy: LimitRetryPolicy): boolean {
+  return nowMs > Date.parse(retryAt) + policy.maxWaitMs;
+}
+
 /** The next wait, or undefined when the session should fail instead. */
 export function planLimitWait(input: LimitWaitInput): LimitWait | undefined {
   const { nowMs, tiers, cooldowns, streak, policy } = input;
   if (!policy.enabled) return undefined;
-  const opensMs = Math.min(
-    ...tiers.map((tier) => cooldownEnd(cooldowns, tier.harness, tier.model, nowMs) ?? nowMs),
-  );
+  const opensMs = Math.min(...tiers.map((tier) => tierOpensAt(cooldowns, tier, nowMs)));
   const attempt = streak.waits + 1;
   // The first wait trusts the announced reset. A limit that comes back with
   // no work done in between means the reset was wrong, so each one waits longer.
@@ -114,8 +149,8 @@ export interface LimitWakeInput extends Omit<LimitWaitInput, "tiers"> {
 export function planLimitWake(input: LimitWakeInput): LimitWake {
   const { nowMs, current, roleTiers, cooldowns, policy } = input;
   // A machine that was off for days should not come back running old work.
-  if (nowMs > Date.parse(input.retryAt) + policy.maxWaitMs) return { action: "give_up" };
-  const isOpen = (tier: LimitTier) => cooldownEnd(cooldowns, tier.harness, tier.model, nowMs) === undefined;
+  if (isOverdue(input.retryAt, nowMs, policy)) return { action: "give_up" };
+  const isOpen = (tier: LimitTier) => tierOpensAt(cooldowns, tier, nowMs) <= nowMs;
   // Keeping the conversation is worth more than going back to the first tier.
   if (isOpen(current)) return { action: "resume" };
   const index = roleTiers.findIndex(isOpen);
@@ -129,7 +164,7 @@ export function planLimitWake(input: LimitWakeInput): LimitWake {
  * produced anything is asked again, since the harness may not have kept it.
  */
 export function buildLimitRetryPrompt(events: readonly AgentEvent[]): string {
-  const index = events.findLastIndex((event) => event.type === "turn.started");
+  const index = events.findLastIndex(isDaemonTurn);
   const turn = events[index];
   const acted = events.slice(index + 1).some((event) =>
     event.type === "message" || event.type === "text.delta" ||

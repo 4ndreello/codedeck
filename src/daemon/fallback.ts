@@ -6,9 +6,13 @@ import type { AgentId, Session } from "../core/session.js";
 import { findCatalogModel, loadDiskModelsCache, resolveModelEffort, type HarnessModels } from "../core/models.js";
 import { withOpencodeVariant } from "../drivers/opencode/driver.js";
 import { cooldownEnd, type HarnessCooldown } from "../store/cooldowns.js";
+import { isDaemonTurn, isUserTurn } from "./limit-retry.js";
 
 export const FALLBACK_NOTICE =
   "The previous tier hit its account usage limit before finishing. Inspect `git status` and `git diff` first because the directory may contain partial work, then continue the task.";
+
+export const FOLLOW_UPS_NOTICE =
+  "After that, the user sent these messages, oldest first. The last one is the request that was interrupted. Everything before it may already be done.";
 
 export function buildFallbackPrompt(originalPrompt: string): string {
   return `${originalPrompt}\n\n${FALLBACK_NOTICE}`;
@@ -194,19 +198,47 @@ export function pickStartingTier(
   return { index: 0, tier: tiers[0], skipped: [] };
 }
 
+/** The user's own words, before a role was composed around them. */
+export function rawPromptOf(turn: AgentEvent | undefined): string | undefined {
+  if (!turn?.raw || typeof turn.raw !== "object") return undefined;
+  const { rawPrompt } = turn.raw as Record<string, unknown>;
+  return typeof rawPrompt === "string" && rawPrompt.length > 0 ? rawPrompt : undefined;
+}
+
 export function extractOriginalPrompt(events: readonly AgentEvent[]): string | undefined {
   const firstTurn = sortBySequence(
     events.filter((event): event is TurnStartedEvent => event.type === "turn.started"),
   )[0];
   if (!firstTurn) return undefined;
 
-  if (firstTurn.raw && typeof firstTurn.raw === "object") {
-    const rawPrompt = (firstTurn.raw as Record<string, unknown>).rawPrompt;
-    if (typeof rawPrompt === "string" && rawPrompt.length > 0) {
-      return rawPrompt;
+  return rawPromptOf(firstTurn) ?? firstTurn.prompt;
+}
+
+/**
+ * The whole job for a harness that has none of the conversation: the original
+ * prompt plus whatever the user sent since. Without the later messages the new
+ * tier would redo the first request and drop the one that was interrupted.
+ */
+export function extractTaskPrompt(events: readonly AgentEvent[]): string | undefined {
+  const original = extractOriginalPrompt(events);
+  if (original === undefined) return undefined;
+  const followUps: string[] = [];
+  let first = true;
+  let startsTier = false;
+  for (const event of sortBySequence([...events])) {
+    if (event.type === "session.fallback") {
+      startsTier = true;
+    } else if (isDaemonTurn(event)) {
+      // Rows from before the continuation mark: the turn right after a
+      // fallback is the daemon starting the new tier.
+      if (!first && !startsTier && isUserTurn(event)) followUps.push(rawPromptOf(event) ?? event.prompt);
+      first = false;
+      startsTier = false;
     }
   }
-  return firstTurn.prompt;
+  if (followUps.length === 0) return original;
+  const list = followUps.map((message, index) => `${index + 1}. ${message}`).join("\n\n");
+  return `${original}\n\n${FOLLOW_UPS_NOTICE}\n\n${list}`;
 }
 
 export interface PendingBootFallback {
