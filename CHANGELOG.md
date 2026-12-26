@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/4ndreello/codedeck/compare/v0.9.0...v0.10.0) (2026-12-26)
+
+
+### Features
+
+* **night:** Keep an orchestrator working until a given time ([#210](https://github.com/4ndreello/codedeck/issues/210)) ([816f901](https://github.com/4ndreello/codedeck/commit/816f9013f9d9caae3ca9afc2c0c431ac0396e069))
+
 ## [0.9.0](https://github.com/4ndreello/codedeck/compare/v0.8.1...v0.9.0) (2026-12-26)
 
 
