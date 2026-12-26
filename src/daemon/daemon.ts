@@ -1544,8 +1544,9 @@ class Daemon {
         // A lifecycle operation owns the session: retry instead of queueing,
         // so a send racing stop cannot strand a phantom slot with no stream
         // tail left to consume it (stop cancels the queue on exit). A usage
-        // limit retry does leave one: the queue goes out after its turn.
-        if (this.sessionLocks.has(s.id) && !this.limitRetries.has(s.id)) {
+        // limit retry does leave one: the queue goes out after its turn. A
+        // tier switch that was stopped does not, until it lets go.
+        if ((this.sessionLocks.has(s.id) && !this.limitRetries.has(s.id)) || this.cancellingFallback.has(s.id)) {
           send({ error: { code: "SESSION_BUSY", message: `Session ${s.id} has another lifecycle operation in progress` } });
           return;
         }

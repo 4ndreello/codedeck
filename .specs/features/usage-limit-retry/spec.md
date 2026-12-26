@@ -169,7 +169,7 @@ Quem usa isto roda sobretudo antigravity e opencode, então a solução fica no 
 - IF a retomada está atrasada mais que `limitRetry.maxWaitHours` (máquina desligada por dias) THEN a sessão SHALL terminar `failed` com `USAGE_LIMIT`
 - WHEN duas sessões vencem no mesmo instante THEN as duas SHALL retomar
 - WHEN o boot encontra um limite no log de um harness que morreu sem daemon THEN a espera SHALL contar da última escrita do log, e não do boot, inclusive para um "Resets in 3h" num frame sem data
-- IF esse limite é mais velho que `limitRetry.maxWaitHours` THEN a sessão SHALL terminar `failed`, sem passar para outro tier, neste boot e nos seguintes
+- IF esse limite é mais velho que `limitRetry.maxWaitHours` e a sessão tem role THEN ela SHALL terminar `failed`, sem passar para outro tier, neste boot e nos seguintes; sem role vale só o atraso em relação ao reset, como no item da retomada atrasada
 - WHEN outro tier assume, na hora ou depois da espera, THEN o harness do tier anterior SHALL ser encerrado antes, e nada que ele ainda diga SHALL mudar a sessão
 - WHEN a conversa é longa demais para caber num argumento do harness THEN o prompt do novo tier SHALL manter a última mensagem e o pedido original, e dizer quantas do meio ficaram de fora
 - WHEN o harness completa a rodada por conta própria depois de informar o limite THEN a sessão SHALL terminar `completed`, sem retomada

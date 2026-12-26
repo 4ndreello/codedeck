@@ -473,8 +473,11 @@ describe("what must not go wrong while nobody looks", () => {
     // The switch that started the second tier is over by now.
     await new Promise((resolve) => setTimeout(resolve, 20));
     await rpc("session.stop", { id });
+    // Queued now, it would wait for a turn that never comes.
+    await expect(rpc("session.send", { id, message: "one more thing" })).rejects.toThrow("SESSION_BUSY");
     ended.resolve();
     await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(row(id).pendingMessage).toBeUndefined();
     expect(third.starts).toEqual([]);
     expect(row(id)).toMatchObject({ status: "stopped", agent: "opencode" });
   });
@@ -547,12 +550,13 @@ describe("what must not go wrong while nobody looks", () => {
   });
 
   it.each([
-    [72, "failed", undefined],
-    [2, "idle", undefined],
+    [72, "failed", undefined, true],
+    [2, "idle", undefined, true],
     // A tier with quota left is no reason to run three-day-old work.
-    [72, "failed", "general"],
-    [2, "completed", "general"],
-  ] as const)("a limit found at boot in a log last written %i hours ago leaves the session %s (role: %s)", async (hours, want, role) => {
+    [72, "failed", "general", true],
+    [72, "failed", "general", false],
+    [2, "completed", "general", true],
+  ] as const)("a limit found at boot in a log last written %i hours ago leaves the session %s (role: %s, frame with a date: %s)", async (hours, want, role, dated) => {
     start(role ? {
       agents: { general: { harness: "opencode", model: "opencode-go/glm-5", fallbacks: [{ harness: "antigravity", model: "gemini-pro" }] } },
     } : {});
@@ -562,7 +566,7 @@ describe("what must not go wrong while nobody looks", () => {
     const file = path.join(getPaths().logsDir, "sess-old.ndjson");
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, JSON.stringify({
-      type: "error", timestamp: at, sessionID: "ses_old",
+      type: "error", ...(dated ? { timestamp: at } : {}), sessionID: "ses_old",
       error: { name: "APIError", data: { message: "OpenCode Go weekly usage limit reached." } },
     }) + "\n");
     fs.utimesSync(file, new Date(at), new Date(at));
@@ -676,6 +680,26 @@ describe("what must not go wrong while nobody looks", () => {
     await status(id, "completed");
     expect(agy.starts).toHaveLength(2);
     expect(seam(daemon).events.listByType(id, "session.fallback")).toHaveLength(2);
+  });
+
+  it("a stop wins over a tier switch that is waiting for the store", async () => {
+    start({
+      agents: { general: { harness: "antigravity", model: "gemini-pro", fallbacks: [{ harness: "opencode", model: "openrouter/r1" }] } },
+    });
+    const agy = makeFakeDriver("antigravity", { eventsForStart: (s) => [limit(s.sessionId, iso(HOUR))] });
+    registerDrivers(agy, makeFakeDriver("opencode", { eventsForStart: (s) => [limit(s.sessionId, iso(5 * HOUR), "log:11:0")] }));
+    const id = await create({ prompt: "composed", rawPrompt: "p", role: "general", agent: "antigravity", model: "gemini-pro" });
+    await waitFor(() => row(id).agent === "opencode" && row(id).status === "idle", "the wait on the second tier");
+    let busy = true;
+    const left = lockRowWrites(1000, (patch) => busy && patch.agent === "antigravity");
+    const switching = wake(id, "antigravity");
+    await waitFor(() => left() < 1000, "the busy store");
+    await rpc("session.stop", { id });
+    busy = false;
+    await switching;
+    expect(row(id)).toMatchObject({ status: "stopped", agent: "opencode" });
+    expect(seam(daemon).events.listByType(id, "session.fallback")).toHaveLength(1);
+    expect(agy.starts).toHaveLength(1);
   });
 
   it("holds the retry while a process that may be the old harness lives, and only up to the limit", async () => {
