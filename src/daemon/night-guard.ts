@@ -49,13 +49,13 @@ function reason(error: unknown): string {
 }
 
 /** Runs a check. Gives up on time even when a child, such as ssh, keeps the output open. */
-async function run(file: string, args: string[], cwd: string, timeoutMs: number): Promise<string> {
+async function run(file: string, args: string[], cwd: string, deadline: number): Promise<string> {
   const abort = new AbortController();
   const timeout = Promise.withResolvers<never>();
   const timer = setTimeout(() => {
     abort.abort();
-    timeout.reject(new Error(`no answer in ${Math.round(timeoutMs / 1000)} seconds`));
-  }, timeoutMs);
+    timeout.reject(new Error("no answer in time"));
+  }, Math.max(0, deadline - Date.now()));
   try {
     const running = execFileAsync(file, args, {
       cwd,
@@ -69,10 +69,10 @@ async function run(file: string, args: string[], cwd: string, timeoutMs: number)
 }
 
 /** What would leave the human without pull requests in the morning, tried from where the workers run. */
-async function checkRemote(cwd: string, timeoutMs: number): Promise<string[]> {
+async function checkRemote(cwd: string, deadline: number): Promise<string[]> {
   let remotes: string[];
   try {
-    remotes = (await run("git", ["remote"], cwd, timeoutMs)).split("\n").filter(Boolean);
+    remotes = (await run("git", ["remote"], cwd, deadline)).split("\n").filter(Boolean);
   } catch (error) {
     return [`This is not a git repository the daemon can use, so nothing can be pushed: ${reason(error)}`];
   }
@@ -82,7 +82,7 @@ async function checkRemote(cwd: string, timeoutMs: number): Promise<string[]> {
   const push = async (): Promise<string[]> => {
     try {
       // --no-verify: the user's own pre-push hook may run a whole test suite.
-      await run("git", ["push", "--dry-run", "--no-verify", remote, "HEAD:refs/heads/chore/codedeck-night-check"], cwd, timeoutMs);
+      await run("git", ["push", "--dry-run", "--no-verify", remote, "HEAD:refs/heads/chore/codedeck-night-check"], cwd, deadline);
       return [];
     } catch (error) {
       return [`A push to ${remote} does not work from the daemon, so the work stays on local branches: ${reason(error)}`];
@@ -90,8 +90,8 @@ async function checkRemote(cwd: string, timeoutMs: number): Promise<string[]> {
   };
   const pullRequests = async (): Promise<string[]> => {
     try {
-      if (!/github\.com[:/]/i.test(await run("git", ["remote", "get-url", remote], cwd, timeoutMs))) return [];
-      await run("gh", ["api", "repos/{owner}/{repo}", "--silent"], cwd, timeoutMs);
+      if (!/github\.com[:/]/i.test(await run("git", ["remote", "get-url", remote], cwd, deadline))) return [];
+      await run("gh", ["api", "repos/{owner}/{repo}", "--silent"], cwd, deadline);
       return [];
     } catch (error) {
       const missing = (error as { code?: unknown }).code === "ENOENT";
@@ -109,7 +109,7 @@ export interface NightCheck {
 
 /** What the human should know before going to sleep. Empty when all is well. */
 export async function checkNight({ cwd, tiers, codexSandbox }: NightCheck, timeoutMs = CHECK_TIMEOUT_MS): Promise<string[]> {
-  const warnings = await checkRemote(cwd, timeoutMs);
+  const warnings = await checkRemote(cwd, Date.now() + timeoutMs);
   if (codexSandbox === "danger-full-access") return warnings;
   const onCodex = (role: readonly RoleTier[]) => role.some((tier) => tier.harness === "codex");
   const fix = "Change the sandbox or the harness with `codedeck setup`.";

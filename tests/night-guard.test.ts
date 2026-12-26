@@ -246,7 +246,7 @@ describe("the check before a night (PERM-07, PERM-08)", () => {
     expect(failed).not.toContain("hunter2");
     bash(`cd slow/work; git remote set-url origin 'ext::sleep 5'`);
     const started = Date.now();
-    expect(await check(cwd, {}, 1000)).toEqual([expect.stringContaining("no answer in 1 seconds")]);
+    expect(await check(cwd, {}, 1000)).toEqual([expect.stringContaining("no answer in time")]);
     expect(Date.now() - started).toBeLessThan(4000);
   });
 
