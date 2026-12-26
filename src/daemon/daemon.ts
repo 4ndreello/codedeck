@@ -2410,8 +2410,12 @@ class Daemon {
   }
 
   private runtimeNativeId(session: Session): string | undefined {
-    const runtime = this.runtimeOf(session) as { nativeSessionId?: unknown } | undefined;
-    return typeof runtime?.nativeSessionId === "string" ? runtime.nativeSessionId : undefined;
+    return this.handleNativeId(this.registry.get(session.agent), session.id);
+  }
+
+  private handleNativeId(driver: AgentDriver, sessionId: string): string | undefined {
+    const handle = driver.getHandle?.(sessionId) as { nativeSessionId?: unknown } | undefined;
+    return typeof handle?.nativeSessionId === "string" ? handle.nativeSessionId : undefined;
   }
 
   // A harness that reported its limit but never exited would share the native
@@ -2882,9 +2886,17 @@ class Daemon {
     // It ended on one and another tier took over: read to the end, so the
     // runtime can be released, but nothing it still says is about the session.
     let switched = false;
+    let nativeIdMissing = !this.sessions.getExact(sessionId)?.nativeSessionId;
     try {
       for await (const ev of driver.events(drvSession)) {
         if (switched) continue;
+        // A harness that takes longer to speak than the start waits for its id
+        // still has to leave it on the row: a restarted daemon resumes from there.
+        const nativeSessionId = nativeIdMissing ? this.handleNativeId(driver, sessionId) : undefined;
+        if (nativeSessionId) {
+          await this.writeWhenFree(() => this.sessions.update(sessionId, { nativeSessionId }));
+          nativeIdMissing = false;
+        }
         // A stop operation owns the terminal outcome. A terminal frame already
         // buffered by the harness must not race it into the event log. Codex
         // reports one limit in two frames: the second must not end the wait.
