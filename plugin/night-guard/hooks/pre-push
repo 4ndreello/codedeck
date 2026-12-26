@@ -6,7 +6,7 @@ while read -r _ new ref old; do
   [ -n "$ref" ] || continue
   case $new in
     *[!0]*) ;;
-    *) refuse "deleting $ref on the remote." ;;
+    *) refuse "deleting $ref on the remote. Leave it there." ;;
   esac
   case $ref in
     refs/heads/feat/?* | refs/heads/fix/?* | refs/heads/refactor/?* | refs/heads/perf/?* | \
@@ -16,7 +16,7 @@ while read -r _ new ref old; do
   case $old in
     *[!0]*)
       git merge-base --is-ancestor "$old" "$new" 2>/dev/null ||
-        refuse "rewriting $ref on the remote. Add commits on top instead of forcing."
+        refuse "a push that would drop commits $ref has on the remote. Fetch and add yours on top, without forcing."
       ;;
   esac
 done <<END

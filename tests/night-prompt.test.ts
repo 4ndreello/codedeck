@@ -58,7 +58,9 @@ describe("the night contract", () => {
     expect(flat).toContain("installing in a worktree what its lockfile already pins (`npm ci` and the like)");
     expect(flat).toContain("with a message that starts with `CodeDeck night:`");
     expect(flat).toContain("a refusal is an answer, not an obstacle");
-    expect(flat).toContain("Note on the card what was refused, leave the work on its branch, and go on.");
+    expect(flat).toContain("When it says how to do the thing right, do that.");
+    expect(flat).toContain("Nobody looks for another way to what it refuses, such as an alias, another tool, a direct API call or a change of PATH");
+    expect(flat).toContain("note on the card what was refused, leave the work on its branch, and go on.");
     expect(flat).toContain("What is not enforced is still forbidden.");
     expect(prompt).not.toContain("Checked at the start");
   });

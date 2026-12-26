@@ -41,7 +41,7 @@ class EnvDriver extends SessionDriver {
   protected buildArgs(_options: StartOptions): string[] {
     return [
       "-e",
-      'process.stdout.write(JSON.stringify({ present: Object.hasOwn(process.env, "CODEDECK_RUN_ID"), value: process.env.CODEDECK_RUN_ID ?? null, added: process.env.CODEDECK_TEST_ADDED }) + "\\n");',
+      'process.stdout.write(JSON.stringify({ present: Object.hasOwn(process.env, "CODEDECK_RUN_ID"), value: process.env.CODEDECK_RUN_ID ?? null, added: process.env.CODEDECK_TEST_ADDED, pwd: process.env.CODEDECK_TEST_PWD && process.env.PWD }) + "\\n");',
     ];
   }
 
@@ -87,8 +87,8 @@ async function readEnvironment(runId?: string): Promise<{ present: boolean; valu
 async function drainEnvironment(
   driver: EnvDriver,
   session: DriverSession,
-): Promise<{ present: boolean; value: string | null; added?: string }> {
-  let output: { present: boolean; value: string | null; added?: string } | undefined;
+): Promise<{ present: boolean; value: string | null; added?: string; pwd?: string }> {
+  let output: { present: boolean; value: string | null; added?: string; pwd?: string } | undefined;
   for await (const event of driver.events(session)) {
     if (event.type === "message") output = JSON.parse(String(event.content)) as typeof output;
   }
@@ -130,6 +130,22 @@ describe("the environment the daemon adds (PERM-01)", () => {
       expect(await read("none")).toEqual(["own", "two", "own"]);
     } finally {
       delete process.env.CODEDECK_TEST_ADDED;
+    }
+  });
+});
+
+describe("the working directory", () => {
+  // opencode works in $PWD, whatever its cwd is.
+  it("is the one of the session in PWD too, not that of the daemon", async () => {
+    const own = process.env.PWD;
+    process.env.PWD = "/where/the/daemon/started";
+    try {
+      const driver = new EnvDriver();
+      const session = await driver.start({ sessionId: `env-pwd-${Math.random().toString(36).slice(2)}`, prompt: "", cwd: os.tmpdir(), env: { CODEDECK_TEST_PWD: "1" } });
+      expect((await drainEnvironment(driver, session)).pwd).toBe(os.tmpdir());
+    } finally {
+      if (own === undefined) delete process.env.PWD;
+      else process.env.PWD = own;
     }
   });
 });

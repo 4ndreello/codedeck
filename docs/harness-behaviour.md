@@ -393,8 +393,8 @@ $ opencode run --format json -m "<provider/model>#<variant>" "Reply with just: o
 
 ## A command in front of the PATH of a night
 
-`codedeck night` puts `plugin/night-guard/bin` first in the `PATH` of its sessions, so it
-matters whether the harness's shell keeps that order. Measured on 2026-12-26 with the real
+`codedeck night` puts the directories of `plugin/night-guard/bin` first in the `PATH` of its
+sessions, so it matters whether the harness's shell keeps that order. Measured on 2026-12-26 with the real
 binaries against a local fake provider that asks for one shell command, `command -v gh`,
 with a `.bashrc` and a `.bash_profile` that each prepend another directory with a `gh`:
 
@@ -408,9 +408,18 @@ with a `.bashrc` and a `.bash_profile` that each prepend another directory with 
 codex runs commands in a login shell, which reads the profile after the `PATH` is set.
 `BASH_ENV` is read after the profile, so `plugin/night-guard/env.sh` puts the guard back
 there. zsh has nothing like it that leaves the user's setup alone: under a codex whose
-login shell is zsh, a `.zprofile` that prepends to `PATH` wins. Not measured: agy, grok,
-omp and Windows.
+login shell is zsh, what the profile prepends to `PATH` wins. On macOS that should include
+the system's own `/etc/zprofile`, which puts `/usr/bin` first. Not measured: that, agy,
+grok and omp.
 
 In the default `workspace-write` sandbox, codex 0.180.0 cannot connect to a Unix socket
 (`EPERM`), so an orchestrator there cannot reach the daemon, nor write to the `.git` of the
 main checkout, so a worker cannot commit in a worktree. `codedeck night` warns about both.
+
+## opencode works in `$PWD`
+
+Measured on 2026-12-26 with opencode 1.19.6: started with its cwd in `A` and `PWD=B` in the
+environment, `opencode run` works in `B`, and so does the shell of its `bash` tool. A daemon
+hands its own environment down, with the `PWD` it was started with, so a worker with a
+worktree wrote in the human's checkout instead. `spawnDetached` sets `PWD` to the cwd of the
+session. claude and codex go by the cwd.

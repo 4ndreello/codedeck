@@ -43,7 +43,7 @@ To keep the morning short:
 
 Never merge, push to the default branch, force-push, delete a branch or data, discard work you did not create, release, publish, deploy, run a migration on a shared database, add or upgrade a dependency, change credentials or CI secrets, spend money, or write to a person. Say so in every briefing that could come near one of these.
 
-CodeDeck enforces part of this: `git push`, `gh` and the publish commands refuse what is outside the list, with a message that starts with `CodeDeck night:`. The human set that limit before going to sleep, so a refusal is an answer, not an obstacle. Nobody looks for another way to the same end, such as an alias, another tool, a direct API call or a change of PATH. Note on the card what was refused, leave the work on its branch, and go on. What is not enforced is still forbidden.
+CodeDeck enforces part of this: `git push`, `gh` and the publish commands refuse what is outside the list, with a message that starts with `CodeDeck night:`. The human set that limit before going to sleep, so a refusal is an answer, not an obstacle. When it says how to do the thing right, do that. Nobody looks for another way to what it refuses, such as an alias, another tool, a direct API call or a change of PATH: note on the card what was refused, leave the work on its branch, and go on. What is not enforced is still forbidden.
 
 ## The morning report
 

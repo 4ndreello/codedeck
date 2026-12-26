@@ -1,50 +1,55 @@
 import path from "node:path";
 import type { RoleTier } from "../config/config.js";
 import type { CodexSandbox } from "../core/driver.js";
+import { resolveCommand } from "../utils/command.js";
 import { execFileAsync } from "../utils/exec.js";
 
+/** For the whole check: the CLI waits 15 seconds for `night.start`. */
 const CHECK_TIMEOUT_MS = 8000;
 const GUARD_DIR = "night-guard";
-/** Holds the user's own BASH_ENV while the guard takes its place. */
-const USER_BASH_ENV = "CODEDECK_NIGHT_BASH_ENV";
-
-/** The one spelling of PATH in use: Windows has `Path`, and two entries would compete. */
-function pathKey(env: NodeJS.ProcessEnv): string {
-  return Object.keys(env).find((name) => name.toUpperCase() === "PATH") ?? "PATH";
-}
+const GUARDED = ["git", "gh", "npm", "pnpm", "yarn", "bun"];
 
 /**
  * What a session of a night in progress gets on top of the daemon's
  * environment: `git`, `gh` and the package managers behind plugin/night-guard.
+ * Nothing on Windows, where PowerShell would find a shell script it cannot run
+ * before the real command.
  */
-export function nightGuardEnv(pluginDir: string, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+export function nightGuardEnv(
+  pluginDir: string,
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv {
+  if (platform === "win32") return {};
   const guard = path.join(pluginDir, GUARD_DIR);
-  const key = pathKey(env);
+  // One directory each, and only for what is there: `command -v pnpm` must not
+  // find a pnpm that is not installed.
+  const dirs = GUARDED.filter((tool) => resolveCommand(tool, { env, platform })).map((tool) => path.join(guard, "bin", tool)).join(path.delimiter);
   return {
-    [key]: [path.join(guard, "bin"), env[key]].filter(Boolean).join(path.delimiter),
-    BASH_ENV: path.join(guard, "env.sh").replaceAll("\\", "/"),
-    ...(env.BASH_ENV ? { [USER_BASH_ENV]: env.BASH_ENV } : {}),
+    PATH: [dirs, env.PATH].filter(Boolean).join(path.delimiter),
+    CODEDECK_NIGHT_PATH: dirs,
+    BASH_ENV: path.join(guard, "env.sh"),
+    // The user's own, which env.sh reads too.
+    ...(env.BASH_ENV ? { CODEDECK_NIGHT_BASH_ENV: env.BASH_ENV } : {}),
   };
 }
 
 /** Takes the guard out of an environment, for a daemon that a worker of a night brought up. */
 export function dropNightGuard(env: NodeJS.ProcessEnv): void {
-  const key = pathKey(env);
-  const entries = env[key]?.split(path.delimiter);
-  const kept = entries?.filter((entry) => !entry.replaceAll("\\", "/").endsWith(`/${GUARD_DIR}/bin`));
-  if (entries && kept && kept.length < entries.length) env[key] = kept.join(path.delimiter);
-  if (env.BASH_ENV?.endsWith(`/${GUARD_DIR}/env.sh`)) {
-    if (env[USER_BASH_ENV]) env.BASH_ENV = env[USER_BASH_ENV];
-    else delete env.BASH_ENV;
-  }
-  delete env[USER_BASH_ENV];
+  if (env.CODEDECK_NIGHT_PATH === undefined) return;
+  const guard = env.CODEDECK_NIGHT_PATH.split(path.delimiter);
+  env.PATH = (env.PATH ?? "").split(path.delimiter).filter((dir) => !guard.includes(dir)).join(path.delimiter);
+  if (env.CODEDECK_NIGHT_BASH_ENV) env.BASH_ENV = env.CODEDECK_NIGHT_BASH_ENV;
+  else delete env.BASH_ENV;
+  delete env.CODEDECK_NIGHT_PATH;
+  delete env.CODEDECK_NIGHT_BASH_ENV;
 }
 
 /** What the program itself said, in one line that is safe to show. */
 function reason(error: unknown): string {
   const { stderr, message } = error as { stderr?: unknown; message?: string };
   const lines = `${typeof stderr === "string" ? stderr : ""}\n${message ?? String(error)}`.split("\n").map((line) => line.trim());
-  const line = lines.find((text) => text && !/^warning/i.test(text)) ?? "no reason given";
+  const line = lines.find((text) => text && !/^(\*\*|warning)/i.test(text)) ?? "no reason given";
   return line.replace(/\/\/[^/@\s]+@/g, "//").slice(0, 200);
 }
 
@@ -110,6 +115,9 @@ export interface NightCheck {
 /** What the human should know before going to sleep. Empty when all is well. */
 export async function checkNight({ cwd, tiers, codexSandbox }: NightCheck, timeoutMs = CHECK_TIMEOUT_MS): Promise<string[]> {
   const warnings = await checkRemote(cwd, Date.now() + timeoutMs);
+  if (process.platform === "win32") {
+    warnings.push("On Windows nothing enforces the limits of the night: the agents only have the contract. Protect the default branch.");
+  }
   if (codexSandbox === "danger-full-access") return warnings;
   const onCodex = (role: readonly RoleTier[]) => role.some((tier) => tier.harness === "codex");
   const fix = "Change the sandbox or the harness with `codedeck setup`.";

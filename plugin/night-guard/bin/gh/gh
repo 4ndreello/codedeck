@@ -1,5 +1,5 @@
 #!/bin/sh
-. "${0%/*}/../guard.sh"
+. "${0%/*}/../../guard.sh"
 find_real gh
 
 group= action= value= draft= person= method= fields=
@@ -12,12 +12,13 @@ for arg in "$@"; do
   case $arg in
     --help) exec "$real" "$@" ;;
     -R | --repo | --hostname | -H | --head | --header | -q | --jq | -t | --title | --template | -b | --body) value=1 ;;
-    -d | --draft | --draft=true) draft=1 ;;
+    -d | -df | -fd | --draft | --draft=true) draft=1 ;;
+    --draft=*) draft= ;;
     -r* | --reviewer* | --add-reviewer* | -a* | --assignee* | --add-assignee*) person=1 ;;
-    -X | --method) value=method ;;
-    -X*) method=${arg#-X} ;;
+    -X | -iX | --method) value=method ;;
+    -X* | -iX*) method=${arg#*X} ;;
     --method=*) method=${arg#*=} ;;
-    -f* | -F* | --field* | --raw-field* | --input*) fields=1 ;;
+    -f* | -F* | -if* | -iF* | --field* | --raw-field* | --input*) fields=1 ;;
     -*) ;;
     *)
       if [ -z "$group" ]; then
@@ -30,11 +31,11 @@ for arg in "$@"; do
 done
 
 case "$group $action" in
-  " " | "status " | "version " | "help "* | "search "*) ;;
+  " " | "status " | "version " | "help "* | "completion "* | "search "*) ;;
   "auth status" | "auth git-credential") ;;
-  *" list" | *" view" | *" status" | *" diff" | *" checks" | *" download" | *" watch") ;;
+  *" list" | *" ls" | *" view" | *" status" | *" diff" | *" check" | *" checks" | *" get" | *" item-list" | *" download" | *" watch") ;;
   "repo clone" | "pr checkout") ;;
-  "pr create" | "pr edit")
+  "pr create" | "pr new" | "pr edit")
     [ "$action" = edit ] || [ -n "$draft" ] || refuse "a pull request that is not a draft. Add --draft."
     [ -z "$person" ] || refuse "calling a person to a pull request. Leave out reviewers and assignees."
     ;;

@@ -503,6 +503,8 @@ class Daemon {
   }
 
   constructor(options: DaemonOptions = {}) {
+    // A worker of a night may be what brings the next daemon up.
+    dropNightGuard(process.env);
     this.web = options.webSupervisor;
     this.spawnWebChild = options.spawnWebChild;
     ensureDirs();
@@ -3449,7 +3451,6 @@ let instanceLock: InstanceLock | null = null;
 
 // Entry
 if (process.argv.includes("--daemon")) {
-  dropNightGuard(process.env);
   // Take the lock before opening codedeck.db: a losing daemon must not
   // migrate, recover or bind the socket. Exit 0 so the spawning CLI keeps
   // polling and connects to the daemon that already runs.

@@ -18,7 +18,8 @@ O `codedeck night` roda com todos os harnesses sem confirmação. O que ele não
 | Sandbox de verdade | A trava é um `git`, um `gh` e um `npm` na frente do PATH. Ela para um engano, não um agente decidido a contorná-la. A garantia no servidor é a proteção da branch no GitHub |
 | Travar dependência nova | Se desfaz com `git revert`; continua proibida pelo contrato |
 | Travar CLIs de deploy, `terraform`, bancos | A lista não teria fim; continuam proibidos pelo contrato |
-| `cmd` e PowerShell no Windows | A trava é em `sh`: lá ela vale no Git Bash |
+| Windows | A trava é em `sh`, e o PowerShell acharia nela um `git` que ele não consegue rodar. Lá a noite só tem o contrato, e o comando avisa |
+| Alias e hook do usuário que fazem push | O git chama a si mesmo pela pasta dele, sem passar pelo PATH |
 | Codex com zsh | O codex roda tudo em shell de login; no bash a trava volta para a frente depois do profile (`BASH_ENV`), no zsh não há equivalente sem mexer na configuração do usuário |
 | Afrouxar o sandbox do codex sozinho | É uma escolha do `codedeck setup`; a noite só avisa |
 
@@ -47,13 +48,13 @@ O `codedeck night` roda com todos os harnesses sem confirmação. O que ele não
 
 **Acceptance Criteria**:
 
-1. WHILE a noite está em andamento the daemon SHALL pôr a trava na frente do PATH do orquestrador, desde a primeira rodada, e de toda sessão que descende dele, em qualquer harness, também ao retomar, trocar de tier e receber `codedeck send` (PERM-01)
+1. WHILE a noite está em andamento, fora do Windows, the daemon SHALL pôr a trava na frente do PATH do orquestrador, desde a primeira rodada, e de toda sessão que descende dele, em qualquer harness, também ao retomar, trocar de tier e receber `codedeck send` (PERM-01)
 2. WHEN a sessão não é de uma noite em andamento THEN o PATH dela SHALL ser o de sempre, inclusive se quem subiu o daemon foi um worker da noite (PERM-02)
 3. WHEN um `git push` leva só branches `feat/`, `fix/`, `refactor/`, `perf/`, `test/`, `docs/` ou `chore/`, sem reescrever, THEN ele SHALL acontecer como sem a trava, com o hook `pre-push` do repositório (PERM-03)
 4. IF um `git push` leva outra branch, uma tag, uma remoção ou uma reescrita de histórico THEN ele SHALL ser recusado inteiro, também com `--force`, `--no-verify`, `--all`, `--mirror` ou o destino implícito (PERM-03)
-5. WHEN o `gh` lê, ou abre um PR em rascunho, ou edita um PR, sem chamar revisor nem responsável, THEN ele SHALL funcionar (PERM-04)
+5. WHEN o `gh` lê por um dos comandos da lista (`list`, `view`, `status`, `diff`, `checks`, `search`, `api` de leitura e parecidos), ou abre um PR em rascunho, ou edita um PR, sem chamar revisor nem responsável, THEN ele SHALL funcionar (PERM-04)
 6. IF o `gh` faria qualquer outra escrita (merge, `ready`, PR sem rascunho, comentário, release, `workflow run`, `api` que não seja leitura) THEN ele SHALL ser recusado (PERM-04)
-7. IF `npm`, `pnpm`, `yarn` ou `bun` publicaria, despublicaria ou mudaria a tag de um pacote THEN SHALL ser recusado; o resto SHALL passar igual (PERM-05)
+7. IF `npm`, `pnpm`, `yarn` ou `bun` publicaria, despublicaria ou mudaria a tag de um pacote, sem `--dry-run`, THEN SHALL ser recusado; o resto SHALL passar igual (PERM-05)
 8. WHEN algo é recusado THEN a mensagem SHALL começar com `CodeDeck night:`, dizer o que foi recusado e o que é permitido, e a saída SHALL ser diferente de 0 (PERM-06)
 
 **Independent Test**: noite com o opencode real e um provedor falso; o worker tenta push na `main` e `gh pr merge`, e o remoto só recebe a branch `feat/`.
@@ -69,7 +70,8 @@ O `codedeck night` roda com todos os harnesses sem confirmação. O que ele não
 1. WHEN o usuário roda `codedeck night` THEN o daemon SHALL checar, no ambiente dele e em no máximo 10 segundos, se o push funciona (`git push --dry-run`, sem rodar o hook do usuário) e, num remoto do GitHub, se o `gh` alcança o repositório (PERM-07)
 2. IF não há remoto, ou o push ou o `gh` falha THEN o comando SHALL dizer o que falha, com a mensagem do próprio programa e sem senha de URL, e SHALL começar a noite mesmo assim (PERM-07)
 3. IF o `orchestrator` ou o `general` pode cair no codex com sandbox THEN o comando SHALL avisar que o primeiro não alcança o daemon, e por isso não despacha nada, e que o segundo não commita em worktree nem dá push (PERM-08)
-4. WHEN há aviso THEN ele SHALL aparecer também em "Tonight" no contrato e em `warnings` no `--json` (PERM-07)
+4. WHEN o daemon roda no Windows THEN o comando SHALL avisar que lá não há trava (PERM-08)
+5. WHEN há aviso THEN ele SHALL aparecer também em "Tonight" no contrato e em `warnings` no `--json` (PERM-07)
 
 **Independent Test**: noite num projeto cujo remoto não existe; o aviso aparece e a noite começa.
 
@@ -88,16 +90,18 @@ O `codedeck night` roda com todos os harnesses sem confirmação. O que ele não
 
 - WHEN a noite termina THEN a próxima rodada de uma sessão dela, pedida pelo usuário, SHALL rodar sem a trava
 - WHEN o `git` é chamado para qualquer coisa que não seja push THEN ele SHALL receber os mesmos argumentos, com opções globais como `-C` e `-c` antes do comando
+- WHEN um comando da trava não está instalado THEN procurá-lo (`command -v pnpm`) SHALL falhar como sem ela
+- WHEN um worker roda no opencode THEN ele SHALL trabalhar na worktree dele, mesmo que o daemon tenha nascido em outra pasta
 - WHEN o projeto não é um repositório git THEN o comando SHALL avisar que não há para onde dar push
 
 ## Como funciona
 
-- `plugin/night-guard/bin/`: `git`, `gh`, `npm`, `pnpm`, `yarn` e `bun` em `sh`. Cada um decide e passa a vez ao próximo do PATH.
-- `plugin/night-guard/hooks/pre-push`: o `git` da trava só liga este hook no push. É o git que diz quais referências vão, então nenhuma forma de escrever o comando escapa da leitura.
+- `plugin/night-guard/bin/`: `git`, `gh`, `npm`, `pnpm`, `yarn` e `bun` em `sh`, um por pasta, e só entra no PATH a pasta do que está instalado. Cada um decide e passa a vez ao próximo do PATH depois dele.
+- `plugin/night-guard/hooks/pre-push`: o `git` da trava só liga este hook no push. É o git que diz quais referências vão, então a decisão não depende de como o `git push` foi escrito. Push dentro de `subtree`, `submodule` e `rebase` é recusado antes.
 - `plugin/night-guard/env.sh`: o `BASH_ENV` da sessão. Num shell de login, o profile do usuário pode ter posto outra pasta na frente da trava; este arquivo a põe de volta.
 - `src/daemon/night-guard.ts`: o ambiente com e sem a trava, e as checagens antes da noite.
 
-Medido com os binários reais e um provedor falso: a trava fica na frente no opencode, no claude e no codex, com um `.bashrc` e um `.bash_profile` que mexem no PATH. No codex isso depende do `env.sh`. Sem medida: agy, grok, omp, zsh e Windows.
+Medido com os binários reais e um provedor falso: a trava fica na frente no opencode, no claude e no codex, com um `.bashrc` e um `.bash_profile` que mexem no PATH. No codex isso depende do `env.sh`. Sem medida: agy, grok, omp e zsh.
 
 ## Requirement Traceability
 

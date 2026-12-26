@@ -1,0 +1,39 @@
+#!/bin/sh
+# Also run as pnpm, yarn and bun.
+. "${0%/*}/../../guard.sh"
+tool=${0##*/}
+find_real "$tool"
+
+# Only the command counts: `npm test publish` runs the tests of that name. A
+# word right after an option may be its value, `npm --loglevel silent publish`,
+# so it ends the search only when it is a command for sure.
+skip= after=
+for arg in "$@"; do
+  if [ -n "$skip" ]; then
+    skip= after=
+    continue
+  fi
+  case $tool:$arg in
+    # Their value is a name, which may be that of a command.
+    *:--prefix | *:--filter | *:-F | *:-C | *:--dir | *:--cwd | *:--workspace | *:--tag | npm:-w | yarn:workspace) skip=1 ;;
+    *:--) break ;;
+    *:-*=*) after= ;;
+    *:-*) after=1 ;;
+    *:publish | *:unpublish | *:deprecate | *:dist-tag | *:dist-tags | npm:pub* | npm:unpub*)
+      case " $* " in *" --dry-run "* | *" dist-tag ls "* | *" dist-tag list "*) break ;; esac
+      refuse "\`$tool $arg\`. The night publishes nothing."
+      ;;
+    pnpm:recursive | yarn:npm) after= ;;
+    # `yarn workspaces foreach -A npm publish`, `yarn npm tag add`
+    yarn:workspaces | yarn:tag)
+      case " $* " in *" npm publish "* | *" tag add "* | *" tag remove "*) refuse "\`yarn $*\`. The night publishes nothing." ;; esac
+      break
+      ;;
+    *:test | *:t | *:run | *:run-script | *:exec | *:x | *:dlx | *:install | *:i | *:add | *:ci | *:remove | *:uninstall | \
+      *:update | *:up | *:view | *:info | *:show | *:why | *:list | *:ls | *:search | *:help | *:init | *:create | *:pack) break ;;
+    *) [ -n "$after" ] || break
+      after=
+      ;;
+  esac
+done
+exec "$real" "$@"

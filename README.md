@@ -212,10 +212,13 @@ repository for bugs, missing tests and the like, with a card for each finding.
 - It may push branches named `feat/`, `fix/`, `refactor/`, `perf/`, `test/`, `docs/` or
   `chore/`, open draft pull requests, and install what the lockfile pins. For the sessions
   of the night, `git push` refuses any other branch, tags, deletions and rewritten history,
-  `gh` refuses every write but a draft, and `npm`, `pnpm`, `yarn` and `bun` do not publish.
+  `gh` only reads, opens drafts and edits pull requests, and `npm`, `pnpm`, `yarn` and
+  `bun` do not publish.
 - That guard sits in front of the `PATH` and stops a mistake, not an agent set on getting
-  around it: the workers run without permission prompts. Protect the default branch on
-  GitHub. Adding a dependency, deploying and the like are forbidden by the prompt only.
+  around it: the workers run without permission prompts. A git alias or hook of yours that
+  pushes skips it, and so may codex under zsh, the default on macOS. There is no guard on
+  Windows. So protect the default branch on GitHub too. Adding a dependency, deploying and
+  the like are forbidden by the prompt only.
 - At the start it checks that a push and `gh` work from the daemon, and warns you if not.
 - Workers that write do it in worktrees of their own, never in your checkout.
 - The only brake is the time. When it comes, the orchestrator gets one last turn for the

@@ -1,5 +1,4 @@
 import { execFileSync } from "node:child_process";
-import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Daemon } from "../src/daemon/daemon.js";
 import type { AgentEvent } from "../src/core/events.js";
@@ -9,6 +8,9 @@ import type { NightView } from "../src/daemon/protocol.js";
 import type { Night, NightStore } from "../src/store/nights.js";
 import type { BoardStore } from "../src/store/board.js";
 import type { NightRunner } from "../src/daemon/night.js";
+import { dropNightGuard, nightGuardEnv } from "../src/daemon/night-guard.js";
+import { resolvePluginDir } from "../src/core/roles.js";
+import { onWindows } from "./helpers/platform.js";
 import { fakeSocket, seam, seed } from "./helpers/daemon-seam.js";
 import { completedEvent, makeFakeDriver, registerDrivers, tierEnvironment, usageLimitEvent, waitFor } from "./helpers/tier-daemon.js";
 
@@ -633,9 +635,8 @@ describe("when the time comes", () => {
     expect(night(id).outcome).toBe("deadline");
   });
 
-  it("keeps its limits on every session of the night, and only while it lasts (PERM-01, PERM-02)", async () => {
-    const guarded = (env: NodeJS.ProcessEnv | undefined) => Object.entries(env ?? {})
-      .some(([name, value]) => name.toUpperCase() === "PATH" && /night-guard[\\/]bin/.test(value!.split(path.delimiter)[0]!));
+  it.skipIf(onWindows)("keeps its limits on every session of the night, and only while it lasts (PERM-01, PERM-02)", async () => {
+    const guarded = (env: NodeJS.ProcessEnv | undefined) => /^[^:]*\/night-guard\/bin\/git:/.test(env?.PATH ?? "");
     begin();
     const agy = makeFakeDriver("antigravity", { eventsForStart: (s) => [completedEvent(s.sessionId, `log:9${s.sessionId.length}00:0`)] });
     const oc = orchestrator();
@@ -674,7 +675,19 @@ describe("when the time comes", () => {
     expect(oc.starts.at(-1)!.env).toBeUndefined();
   });
 
-  it("keeps its limits on the next tier (PERM-01)", async () => {
+  it.skipIf(onWindows)("does not pass its limits on to a daemon that one of its sessions starts (PERM-02)", () => {
+    const own = { PATH: process.env.PATH, BASH_ENV: process.env.BASH_ENV };
+    Object.assign(process.env, nightGuardEnv(resolvePluginDir()));
+    try {
+      expect(process.env.PATH).not.toBe(own.PATH);
+      begin();
+      expect({ PATH: process.env.PATH, BASH_ENV: process.env.BASH_ENV }).toEqual(own);
+    } finally {
+      dropNightGuard(process.env);
+    }
+  });
+
+  it.skipIf(onWindows)("keeps its limits on the next tier (PERM-01)", async () => {
     begin();
     const agy = makeFakeDriver("antigravity", { eventsForStart: (s) => [completedEvent(s.sessionId, "log:9900:0")] });
     registerDrivers(makeFakeDriver("opencode", { eventsForStart: (s) => [usageLimitEvent(s.sessionId, "log:100:0")] }), agy);
@@ -689,8 +702,17 @@ describe("when the time comes", () => {
     const oc = orchestrator();
     const { night: { sessionId: id }, warnings } = await startNight();
     await settled(id);
-    expect(warnings).toEqual([expect.stringContaining("nothing can be pushed"), expect.stringContaining("Workers may run on codex")]);
+    expect(warnings).toEqual([expect.stringContaining("nothing can be pushed"), ...(onWindows ? [expect.stringContaining("On Windows")] : []), expect.stringContaining("Workers may run on codex")]);
     for (const warning of warnings!) expect(oc.starts[0].prompt).toContain(`- Checked at the start: ${warning}`);
+  });
+
+  it("does not warn about a codex that is out of the sandbox (PERM-08)", async () => {
+    begin({ orchestrator: ORCHESTRATOR, general: { harness: "codex", model: "gpt" } });
+    env.writeConfig({ agents: { orchestrator: ORCHESTRATOR, general: { harness: "codex", model: "gpt" } }, defaultSandbox: "danger-full-access" });
+    orchestrator();
+    const { night: { sessionId: id }, warnings } = await startNight();
+    await settled(id);
+    expect(warnings!.join()).not.toContain("codex");
   });
 
   it("shows the last night: workers, cards that moved and the report (NIGHT-13)", async () => {
