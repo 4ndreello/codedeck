@@ -46,9 +46,10 @@ describe("the night contract", () => {
     expect(flat).toContain("`codedeck run --role general --worktree --card <id> --bg --json");
     expect(flat).toContain("every worker that changes files gets `--worktree`");
     expect(flat).toContain("New work: fetch, and create the branch from the remote default branch.");
-    expect(flat).toContain("Work that already has a branch, the human's or an earlier worker's: start from that branch");
+    expect(flat).toContain("Work that already has a branch, the human's or an earlier worker's: create the new branch from that one");
     expect(flat).toContain("What the human left uncommitted is not in the worktree.");
-    expect(flat).toContain('goes back to the worker that wrote it, with `codedeck send <id> "<message>"`');
+    expect(flat).toContain('goes back to the worker of tonight that wrote it, with `codedeck send <id> "<message>"`');
+    expect(flat).toContain("Never send to a session from before tonight");
     expect(flat).toContain("--role reviewer --no-worktree --cwd <the worker's worktree>");
   });
 

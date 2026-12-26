@@ -101,7 +101,7 @@ Quem quer deixar o CodeDeck trabalhando de madrugada hoje abre uma sessão, digi
 2. The contract SHALL dar a ordem das tarefas: objetivo, board, vasculhar; e SHALL exigir um card antes de qualquer achado virar trabalho, sem repetir card ou PR que já existe (NIGHT-14)
 3. The contract SHALL permitir push da branch do próprio trabalho e PR em rascunho só do que passou em teste e revisão, com branch `feat/`, `fix/`, `refactor/`...; miudezas num PR só; otimização só com medida antes e depois (NIGHT-15)
 4. The contract SHALL proibir merge, push na branch padrão, force-push, apagar dado ou branch, release, deploy, migração em banco compartilhado e dependência nova (NIGHT-15)
-5. The contract SHALL mandar despachar com `--bg` e encerrar a rodada, sem `wait` nem espera ativa, SHALL dar `--worktree` a todo worker que escreve, e SHALL mandar partir da branch que já existe quando o trabalho continua uma (NIGHT-04, NIGHT-15)
+5. The contract SHALL mandar despachar com `--bg` e encerrar a rodada, sem `wait` nem espera ativa, SHALL dar `--worktree` a todo worker que escreve, e SHALL mandar partir da branch que já existe quando o trabalho continua uma, sem `send` para sessão de antes desta noite (NIGHT-04, NIGHT-15)
 6. WHEN o orquestrador muda de tier THEN o novo SHALL receber o contrato e o objetivo, sem as mensagens com que o daemon o acordou (NIGHT-07)
 
 **Independent Test**: `npx vitest run tests/night-prompt.test.ts`.
