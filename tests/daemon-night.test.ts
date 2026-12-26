@@ -27,6 +27,7 @@ interface Internals {
   limitRetry: { stop(): void };
   retryAfterLimit(id: string): Promise<void>;
   endLimitedTurn(session: Session): Promise<boolean>;
+  autoResumeInterruptedSessions(maxAgeHours: number): Promise<void>;
 }
 const internals = (d: Daemon = daemon) => d as unknown as Internals;
 
@@ -277,6 +278,25 @@ describe("while the night goes on", () => {
     expect(notes(cardId).at(-1)).toMatch(/The last turn of the orchestrator failed: opencode exploded$/);
   });
 
+  it("counts a worker whose process is gone as over (edge)", async () => {
+    const { id, oc } = await going();
+    await settled(id);
+    child("worker-1", id, "working", { pid: 2 ** 22 - 3 });
+    await look(id);
+    expect(oc.sends[0]!.message).toMatch(/Workers running: none\.\nFinished since your last turn began: \S+ dead/);
+  });
+
+  it("leaves the session alone while something else is being done to it", async () => {
+    const { id, oc } = await going();
+    await settled(id);
+    seam(daemon).sessionLocks.add(id);
+    await look(id);
+    expect(oc.sends).toEqual([]);
+    seam(daemon).sessionLocks.delete(id);
+    await look(id);
+    expect(oc.sends).toHaveLength(1);
+  });
+
   it("is not held back by whatever now has the PID of a harness that left (edge)", async () => {
     const { id, oc } = await going();
     await settled(id);
@@ -292,7 +312,7 @@ describe("while the night goes on", () => {
     Object.assign(handle, { done: false, drained: false });
     await look(id);
     expect([oc.stops.length, oc.sends.length]).toEqual([0, 0]);
-    age(id, 1);
+    age(id, 11 / 60);
     await look(id);
     expect([oc.stops.length, oc.sends.length]).toEqual([1, 1]);
   });
@@ -464,6 +484,9 @@ describe("when the time comes", () => {
     vi.spyOn(internals().board, "note").mockImplementationOnce(busy);
     await look(id);
     expect(night(id).endedAt).toBeUndefined();
+    vi.spyOn(internals().board, "move").mockImplementationOnce(busy);
+    await look(id);
+    expect(night(id).endedAt).toBeUndefined();
     vi.spyOn(internals().nights, "finish").mockImplementationOnce(busy);
     await look(id);
     expect(night(id)).toMatchObject({ turns: 2, outcome: "deadline" });
@@ -471,14 +494,58 @@ describe("when the time comes", () => {
     expect(notes(cardId)).toHaveLength(1);
   });
 
+  /** An orchestrator whose wait for quota has just come to its end. */
+  async function quotaIsBack() {
+    begin({ orchestrator: { harness: "opencode", model: "p/m" } });
+    const oc = orchestrator({ eventsForStart: (s) => {
+      const event = usageLimitEvent(s.sessionId) as Extract<AgentEvent, { type: "session.failed" }>;
+      return [{ ...event, failure: { ...event.failure!, resetsAt: iso(200) } }];
+    } });
+    const { night: { sessionId: id } } = await startNight();
+    await settled(id, "idle");
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    seam(daemon).sessions.update(id, { retryAt: iso(-1) });
+    return { id, oc };
+  }
+
+  it("still goes on by itself when the quota is back before the time (NIGHT-07)", async () => {
+    const { id, oc } = await quotaIsBack();
+    await internals().retryAfterLimit(id);
+    expect(oc.sends).toHaveLength(1);
+    await settled(id);
+  });
+
   it("cuts a turn that does not end within half an hour (NIGHT-10)", async () => {
     const { id, oc, end } = await overdue(31, { eventsForStart: async function* () { await new Promise(() => {}); } });
     await waitFor(() => row(id).status === "working", "the turn");
     end();
+    vi.spyOn(internals().board, "note").mockImplementationOnce(() => {
+      throw Object.assign(new Error("database is locked"), { code: "ERR_SQLITE_ERROR", errcode: 5 });
+    });
     await look(id);
     expect(oc.stops).toHaveLength(1);
     expect(row(id).status).toBe("stopped");
+    // Taken again, the end still knows that it was the time.
+    await look(id);
     expect(night(id).outcome).toBe("deadline");
+  });
+
+  it("also ends a harness that reported its last turn and never left (NIGHT-10)", async () => {
+    const { id, oc, end } = await overdue(31);
+    await settled(id);
+    end();
+    Object.assign(oc.handles.get(id)!, { done: false, drained: false });
+    await look(id);
+    expect(oc.stops).toHaveLength(1);
+  });
+
+  it("is not resumed by autoResume once its time has come (NIGHT-10)", async () => {
+    const { id, oc, end } = await overdue(120);
+    await settled(id);
+    seam(daemon).sessions.setStatus(id, "interrupted", { failure: { code: "SHUTDOWN", blame: "infra", retryable: true } });
+    end();
+    await internals().autoResumeInterruptedSessions(24);
+    expect(oc.sends).toEqual([]);
   });
 
   it("ends without a turn when the machine comes back long after (NIGHT-10)", async () => {
@@ -491,14 +558,10 @@ describe("when the time comes", () => {
   });
 
   it("ends the wait for quota with the night (NIGHT-10)", async () => {
-    begin({ orchestrator: { harness: "opencode", model: "p/m" } });
-    orchestrator({ eventsForStart: (s) => [usageLimitEvent(s.sessionId)] });
-    const { night: { sessionId: id } } = await startNight();
-    await settled(id, "idle");
+    const { id, oc } = await quotaIsBack();
     patchNight(id, "until", iso(-1000));
-    // Its quota is back at the same moment, and must not open one more turn.
-    seam(daemon).sessions.update(id, { retryAt: iso(-1) });
     await internals().retryAfterLimit(id);
+    expect(oc.sends).toEqual([]);
     expect(row(id).status).toBe("idle");
     await look(id);
     expect(row(id).status).toBe("stopped");
@@ -538,6 +601,9 @@ describe("when the time comes", () => {
     expect(Date.parse(stopped.until)).toBeLessThanOrEqual(Date.now());
     await look(id);
     expect(night(id).closingAt).toBeDefined();
+    // Asked again, it does not give the workers another half hour.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect((await rpc("night.stop", { project: project() })).night.until).toBe(stopped.until);
     await settled(id);
     await look(id);
     await expect(rpc("night.stop", { project: project() })).rejects.toThrow("NIGHT_NOT_FOUND");

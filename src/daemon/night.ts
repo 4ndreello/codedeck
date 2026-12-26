@@ -51,7 +51,8 @@ function backoff(idleTurns: number): number {
 export function planNight({ nowMs, night, session, workers }: NightSnapshot): NightAction {
   const untilMs = Date.parse(night.until);
   const running = workers.some(isRunning);
-  if (session.status === "stopped") return { action: "finish", outcome: "stopped" };
+  // Past the time it may be the end itself that stopped it, in a step that is taken again.
+  if (session.status === "stopped") return { action: "finish", outcome: nowMs >= untilMs ? "deadline" : "stopped" };
   if (nowMs >= untilMs + NIGHT_GRACE_MS) return { action: "finish", outcome: "deadline" };
   const busy = isActiveStatus(session.status);
   if (nowMs >= untilMs) {

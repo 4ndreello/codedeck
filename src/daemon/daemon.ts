@@ -609,7 +609,8 @@ class Daemon {
     for (const { id } of ids) {
       if (this.shuttingDown) break;
       const session = this.sessions.getExact(id);
-      if (!session) continue;
+      // A night opens its own turns, and none once its time has come.
+      if (!session || this.nights.isRunning(id)) continue;
       let driver: AgentDriver;
       try {
         driver = this.registry.get(session.agent);
