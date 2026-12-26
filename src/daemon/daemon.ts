@@ -273,6 +273,7 @@ class Daemon {
   // wrote: what recovery reads from that log happened then, not now.
   private deadLogEnds = new Map<string, Date>();
   // Usage limit retries between taking the session lock and letting go of it.
+  // `cancelled` calls off one whose harness has not started yet.
   private limitRetries = new Map<string, { cancelled: boolean; settled: Promise<void> }>();
   // Sessions currently switching harness tiers on USAGE_LIMIT. Tracked
   // separately from sessionLocks so session.stop can cancel an in-flight switch.
@@ -1625,7 +1626,12 @@ class Daemon {
         const found = this.sessions.get(p.id);
         // A usage limit retry about to start gives way to the stop, instead of
         // answering SESSION_BUSY and then resuming what the user asked to end.
-        if (found) await this.cancelLimitRetry(found.id);
+        // Only then: any await here lets a tier switch get ahead of the stop.
+        const retry = found && this.limitRetries.get(found.id);
+        if (retry) {
+          retry.cancelled = true;
+          await retry.settled;
+        }
         const s = found && this.sessions.getExact(found.id);
         if (!s) { sendSessionNotFound(p.id); return; }
         if (this.shuttingDown) {
@@ -2380,14 +2386,6 @@ class Daemon {
     const left = readSessionProcessMetadata(sessionId);
     if (!left || recordedIdentity(left) !== "match") return undefined;
     return { pid: left.pid, pidStartTime: left.pidStartTime };
-  }
-
-  /** Calls off a retry that has not started its harness, and waits for one that has. */
-  private async cancelLimitRetry(sessionId: string): Promise<void> {
-    const retry = this.limitRetries.get(sessionId);
-    if (!retry) return;
-    retry.cancelled = true;
-    await retry.settled;
   }
 
   /** The wait of a session is over: go on, on whichever tier has quota. */

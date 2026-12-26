@@ -18,7 +18,7 @@ Quem usa isto roda sobretudo antigravity e opencode, então a solução fica no 
 
 | Feature | Reason |
 | ------- | ------ |
-| Modo noturno (`codedeck night`), orquestrador headless, relatório da manhã | Próxima etapa; depende desta |
+| Modo noturno (`codedeck night`), orquestrador headless, relatório da manhã | Próxima etapa; depende desta. Requisito já pedido: um modo "torra token", em que o daemon acorda o orquestrador sempre que ele para, para achar a próxima tarefa e delegar. Falta decidir de onde vêm as tarefas e o que freia o gasto |
 | Política de permissões antes de dormir | Etapa própria |
 | Sessões `codedeck open` | O harness roda no pty do usuário; o daemon não é dono do processo |
 | Detectar limite em grok e omp | Não há amostra real; padrão inventado gera falso positivo (regra da `harness-tiers`) |
