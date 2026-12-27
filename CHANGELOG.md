@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.1](https://github.com/4ndreello/codedeck/compare/v0.11.0...v0.11.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **daemon:** Accept Windows paths for the web child entry ([#214](https://github.com/4ndreello/codedeck/issues/214)) ([5fd174e](https://github.com/4ndreello/codedeck/commit/5fd174ed5ce61ba9d75164b78975868a8460b33d))
+
 ## [0.11.0](https://github.com/4ndreello/codedeck/compare/v0.10.0...v0.11.0) (2026-12-26)
 
 
