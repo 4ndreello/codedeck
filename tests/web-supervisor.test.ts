@@ -169,6 +169,60 @@ describe("WebSupervisor.ensure", () => {
     expect(spawns).toEqual([]);
   });
 
+  it("accepts the native path of an existing web child", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "codedeck-web-entry-"));
+    try {
+      const entry = path.join(root, "dist", "web", "child.js");
+      fs.mkdirSync(path.dirname(entry), { recursive: true });
+      fs.writeFileSync(entry, "");
+      const { supervisor, children, spawns } = harness({ entryExists: undefined });
+
+      const pending = supervisor.ensure({ entry });
+      children[0]?.handshake(ok());
+      await pending;
+
+      expect(spawns[0].entry).toBe(entry);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  // `platform` picks the path rules, so these run the same on a POSIX runner.
+  it.each([
+    ["backslashes", "C:\\Users\\me\\npm\\node_modules\\codedeck\\dist\\web\\child.js"],
+    ["forward slashes", "C:/Users/me/npm/node_modules/codedeck/dist/web/child.js"],
+  ])("accepts a Windows entry with %s and spawns it unchanged", async (_label, entry) => {
+    const { supervisor, children, spawns } = harness({ platform: "win32" });
+
+    const pending = supervisor.ensure({ entry });
+    children[0]?.handshake(ok());
+    await pending;
+
+    expect(spawns[0].entry).toBe(entry);
+  });
+
+  it.each([
+    ["a relative entry", "dist\\web\\child.js", true],
+    ["a drive-relative entry", "C:dist\\web\\child.js", true],
+    ["an entry that is not the web child", "C:\\codedeck\\dist\\daemon\\daemon.js", true],
+    ["a directory that only ends in web", "C:\\codedeck\\dist\\notweb\\child.js", true],
+    ["a file that only ends in child.js", "C:\\codedeck\\dist\\web\\notchild.js", true],
+    ["a trailing separator", "C:\\codedeck\\dist\\web\\child.js\\", true],
+    ["a missing entry", "C:\\gone\\dist\\web\\child.js", false],
+  ])("rejects %s on Windows with WEB_BAD_ENTRY and spawns nothing", async (_label, entry, exists) => {
+    const { supervisor, spawns } = harness({ platform: "win32", entryExists: () => exists });
+
+    await expect(supervisor.ensure({ entry })).rejects.toMatchObject({ code: "WEB_BAD_ENTRY" });
+    expect(spawns).toEqual([]);
+  });
+
+  it("does not take a backslash for a separator on POSIX", async () => {
+    const { supervisor, spawns } = harness({ platform: "linux" });
+
+    await expect(supervisor.ensure({ entry: "/opt/codedeck\\web\\child.js" })).rejects.toMatchObject({ code: "WEB_BAD_ENTRY" });
+    expect(spawns).toEqual([]);
+  });
+
   it("replaces the child when the same build comes from another entry", async () => {
     const other = "/home/me/codedeck/dist/web/child.js";
     const { supervisor, children, spawns } = harness();

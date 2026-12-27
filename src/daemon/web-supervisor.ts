@@ -42,6 +42,7 @@ export interface WebSupervisorOptions {
   spawnChild?: (entry: string, args: string[]) => WebChildProcess;
   defaultEntry?: string;
   entryExists?: (entry: string) => boolean;
+  platform?: NodeJS.Platform;
   startTimeoutMs?: number;
   stopTimeoutMs?: number;
 }
@@ -98,6 +99,7 @@ export class WebSupervisor {
   private readonly spawnChild: (entry: string, args: string[]) => WebChildProcess;
   private readonly defaultEntry: string;
   private readonly entryExists: (entry: string) => boolean;
+  private readonly platform: NodeJS.Platform;
   private readonly startTimeoutMs: number;
   private readonly stopTimeoutMs: number;
 
@@ -105,6 +107,7 @@ export class WebSupervisor {
     this.spawnChild = options.spawnChild ?? ((entry, args) => spawnWebChild(entry, args));
     this.defaultEntry = options.defaultEntry ?? fileURLToPath(new URL("../web/child.js", import.meta.url));
     this.entryExists = options.entryExists ?? ((entry) => fs.existsSync(entry));
+    this.platform = options.platform ?? process.platform;
     this.startTimeoutMs = options.startTimeoutMs ?? WEB_START_TIMEOUT_MS;
     this.stopTimeoutMs = options.stopTimeoutMs ?? WEB_STOP_TIMEOUT_MS;
   }
@@ -146,7 +149,11 @@ export class WebSupervisor {
   }
 
   private isValidEntry(entry: string): boolean {
-    return path.isAbsolute(entry) && entry.endsWith("/web/child.js") && this.entryExists(entry);
+    const windows = this.platform === "win32";
+    if (!(windows ? path.win32 : path.posix).isAbsolute(entry)) return false;
+    // Windows separates with "\" and takes "/" too; on POSIX a "\" is part of a file name.
+    const slashed = windows ? entry.replaceAll("\\", "/") : entry;
+    return slashed.endsWith("/web/child.js") && this.entryExists(entry);
   }
 
   private requestedHost(running: RunningChild | undefined, params: WebEnsureParams): { host: string; hostFor: HostFor } {
