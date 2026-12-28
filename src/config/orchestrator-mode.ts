@@ -91,3 +91,39 @@ export function orchestratorModeLabel(mode: OrchestratorMode): OrchestratorModeL
   if (matchesPreset(mode, EXPLORER_PRESET)) return "explorer";
   return "custom";
 }
+
+const INVESTIGATE_GUIDANCE: Record<InvestigateMode, string> = {
+  none: "investigate=none: do not read or grep repo files directly; dispatch a general worker (--no-worktree for live state) to investigate.",
+  read: "investigate=read: may read repo files directly to plan and scope slices.",
+  free: "investigate=free: may investigate repo files freely before dispatching.",
+};
+
+const SELF_WORK_GUIDANCE: Record<SelfWorkMode, string> = {
+  none: "selfWork=none: do not edit repo files directly; delegate all implementation slices to workers.",
+  trivial: "selfWork=trivial: only trivial direct edits allowed; dispatch substantive work to workers.",
+  small: "selfWork=small: small self-contained edits allowed; dispatch multi-file or larger slices.",
+};
+
+const TOOLS_GUIDANCE: Record<OrchestratorTools, string> = {
+  dispatch: "tools=dispatch: avoid running repo shell commands (git/grep/tests/builds) directly; run codedeck/jq and delegate repo work.",
+  read: "tools=read: read-only inspection allowed; delegate edits and test/build execution.",
+  edit: "tools=edit: direct file tools allowed within selfWork allowance.",
+};
+
+/**
+ * Always-non-empty guidance for host agents (such as `/use-codedeck`
+ * Orchestrator Mode), explaining all four axes of the active policy.
+ */
+export function composeOrchestratorGuidance(mode: OrchestratorMode): string {
+  const label = orchestratorModeLabel(mode);
+  const parallelismLine = mode.parallelism !== undefined
+    ? `parallelism=${mode.parallelism}: run at most ${mode.parallelism} active workers concurrently.`
+    : "parallelism=unlimited: no concurrency cap configured.";
+  return [
+    `Mode: ${label}`,
+    INVESTIGATE_GUIDANCE[mode.investigate],
+    SELF_WORK_GUIDANCE[mode.selfWork],
+    TOOLS_GUIDANCE[mode.tools],
+    parallelismLine,
+  ].join("\n");
+}

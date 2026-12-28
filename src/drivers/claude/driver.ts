@@ -13,7 +13,10 @@ import { createRuntimeHooks, SessionDriver } from "../session-driver.js";
 // Pure so the flag spellings are testable without spawning claude.
 export function buildClaudeArgs(options: StartOptions, config: CodedeckConfig = {}): string[] {
   const args: string[] = ["-p", "--output-format", "stream-json", "--verbose"];
-  args.push("--disable-slash-commands");
+  // Load only project and local settings so user skills, plugins, and hooks stay
+  // isolated without stripping the Skill tool or repo skills/hooks (which
+  // --disable-slash-commands does).
+  args.push("--setting-sources", "project,local");
   const autocompact = options.autocompact ?? (config.autocompact === undefined ? false : undefined);
   // Bypass permissions for automation (as spec allows).
   args.push("--dangerously-skip-permissions");

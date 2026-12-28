@@ -19,6 +19,9 @@ import {
 import { ROLES, type Role } from "../../core/roles.js";
 import type { AgentId } from "../../core/session.js";
 import { cooldownLabel, type HarnessCooldown } from "../../store/cooldowns.js";
+import { orchestratorModeLabel, resolveOrchestratorMode } from "../../config/orchestrator-mode.js";
+import type { ReasoningEffort } from "../../core/driver.js";
+import { detectSkillStatuses, renderDoctorSkillsSection, SKILL_NAME } from "./skill.js";
 
 export interface PowerReadiness {
   serviceInstalled: boolean;
@@ -57,6 +60,7 @@ export interface RoleReadiness {
   role: Role;
   harness?: AgentId;
   model?: string;
+  effort?: ReasoningEffort;
   /** Where `codedeck run --role <role>` actually lands when nobody bound it. */
   fallback: AgentId;
   tiers?: RoleTier[];
@@ -80,23 +84,26 @@ export function resolveRoleReadiness(config: CodedeckConfig): RoleReadiness[] {
 }
 
 /**
- * An unbound role is a failure, not a blank. `run` degrades it to the default
- * harness in silence, which is how an auditor bound to opencode ran on claude
- * and nobody could see why: the bindings lived in a JSON file no command
- * printed. Reading them costs nothing, so `doctor` reads them.
+ * An unbound worker role is a failure, not a blank. `run` degrades it to the
+ * default harness in silence, which is how an auditor bound to opencode ran on
+ * claude and nobody could see why. `orchestrator` is optional because host
+ * apps (Claude Desktop, Antigravity) orchestrate via `/use-codedeck` instead
+ * of a configured model binding.
  */
 export function renderRolesSection(
   rows: RoleReadiness[],
   installedAgents?: ReadonlySet<string>,
 ): string {
   const lines = ["Roles"];
-  for (const { role, harness, model, fallback, tiers, droppedTiers } of rows) {
+  for (const { role, harness, model, effort, fallback, tiers, droppedTiers } of rows) {
     const detail = harness
       ? tiers && tiers.length > 1
-        ? tiers.map((tier) => `${tier.harness} / ${tier.model}`).join(" → ")
-        : `${harness} / ${model}`
+        ? tiers.map((tier) => `${tier.harness} / ${tier.model}${tier.effort ? ` (${tier.effort})` : ""}`).join(" → ")
+        : `${harness} / ${model}${effort ? ` (${effort})` : ""}`
       : `unbound, runs on ${fallback}`;
-    lines.push(`  ${check(role, harness !== undefined, detail)}`);
+    lines.push(!harness && role === "orchestrator"
+      ? `  ${role.padEnd(20)} - optional headless role, runs on ${fallback}`
+      : `  ${check(role, harness !== undefined, detail)}`);
     if (installedAgents && tiers && tiers.length > 1) {
       for (const tier of tiers.slice(1)) {
         if (!installedAgents.has(tier.harness)) {
@@ -169,10 +176,21 @@ export function registerDoctorCommand(program: Command): void {
       const roles = resolveRoleReadiness(loaded);
       const configProblems = resolveConfigProblems(loaded);
       const cooldowns: HarnessCooldown[] = Array.isArray(result.cooldowns) ? result.cooldowns : [];
+      const skills = detectSkillStatuses();
+      const orchestratorMode = resolveOrchestratorMode(loaded);
+      const orchestrator = {
+        label: orchestratorModeLabel(orchestratorMode),
+        investigate: orchestratorMode.investigate,
+        selfWork: orchestratorMode.selfWork,
+        tools: orchestratorMode.tools,
+        parallelism: orchestratorMode.parallelism ?? null,
+      };
 
       if (opts.json) {
         console.log(JSON.stringify({
           ...result,
+          defaultAgent: loaded.defaultAgent ?? "claude",
+          orchestrator,
           power: resolvePowerInfo(result),
           roles,
           config: {
@@ -182,6 +200,7 @@ export function registerDoctorCommand(program: Command): void {
             ...(configProblems.length > 0 ? { problems: configProblems } : {}),
           },
           ...(cooldowns.length > 0 ? { cooldowns } : {}),
+          skills: { [SKILL_NAME]: skills },
         }, null, 2));
         return;
       }
@@ -248,6 +267,8 @@ export function registerDoctorCommand(program: Command): void {
         console.log(renderCooldownsSection(cooldowns));
         console.log("");
       }
+      console.log(renderDoctorSkillsSection(skills));
+      console.log("");
 
       const paths = getPaths();
       console.log("Paths");

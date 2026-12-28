@@ -116,7 +116,18 @@ const CATALOG: BatchModelsResult = {
       available: true,
       providers: [{ provider: "openai", models: [{ id: "gpt-known", name: "GPT Known", provider: "openai" }] }],
     },
-    { agent: "opencode", available: true, providers: [{ provider: "x", models: [{ id: "qwen", name: "Qwen", provider: "x" }] }] },
+    {
+      agent: "opencode",
+      available: true,
+      providers: [{
+        provider: "x",
+        models: [
+          { id: "qwen", name: "Qwen", provider: "x" },
+          { id: "deepseek-fast", name: "DeepSeek Fast", provider: "x", reasoningEfforts: ["low", "high", "max"] },
+          { id: "big-pickle", name: "Big Pickle", provider: "x", reasoningEfforts: [] },
+        ],
+      }],
+    },
     { agent: "omp", available: false, error: "not installed", providers: [] },
   ],
   status: "fresh",
@@ -191,7 +202,11 @@ describe("setup page markup", () => {
     const order = SETUP_ROLE_ORDER.map((role) => SETUP_PAGE.indexOf(`id="role-row-${role}"`));
     expect(order.every((index) => index > 0)).toBe(true);
     expect(order).toEqual([...order].sort((a, b) => a - b));
-    expect(SETUP_ROLE_ORDER[0]).toBe("orchestrator");
+    expect(SETUP_ROLE_ORDER).toEqual(["general", "reviewer", "auditor", "orchestrator"]);
+    expect(SETUP_PAGE).toContain('<details id="headless-orchestrator" class="headless-role">');
+    expect(SETUP_PAGE.indexOf('id="headless-orchestrator"')).toBeLessThan(
+      SETUP_PAGE.indexOf('id="role-row-orchestrator"'),
+    );
     for (const role of ROLES) {
       expect(SETUP_PAGE).toContain(`id="binding-${role}" class="model-trigger"`);
       for (const effort of REASONING_EFFORTS) expect(SETUP_PAGE).toContain(`id="effort-${role}-${effort}"`);
@@ -256,6 +271,10 @@ describe("setup page controller", () => {
     expect(el("effort-orchestrator").className).not.toContain("none");
     expect(el("effort-note-orchestrator").textContent).toBe("");
     for (const effort of REASONING_EFFORTS) expect(el(`effort-orchestrator-${effort}`).disabled).toBe(false);
+    expect(el("effort-orchestrator").className).toBe("meter lvl-0");
+    expect(el("effort-label-orchestrator").textContent).toBe("default");
+    expect(el("effort-note-orchestrator").textContent).toBe("");
+    expect(el("effort-orchestrator-high").disabled).toBe(false);
     expect(el("effort-general").className).toContain("unbound");
     expect(el("effort-reviewer-xhigh").disabled).toBe(true);
     expect(el("effort-reviewer-medium").disabled).toBe(false);
@@ -328,7 +347,7 @@ describe("setup page controller", () => {
   });
 
   it("clamps the carried effort to what the new model supports and restores the saved effort", async () => {
-    const { controller } = makeController({}, () => undefined, {
+    const { controller, el } = makeController({}, () => undefined, {
       ...STATE,
       bindings: { ...STATE.bindings, general: { harness: "claude", model: "claude-opus-5-5", effort: "max" } },
       efforts: { ...STATE.efforts, general: "max" },
@@ -340,6 +359,22 @@ describe("setup page controller", () => {
     controller.selectBinding("general", "claude", "claude-opus-5-5");
     expect(controller.draft.agents.general?.effort).toBe("max");
     expect(controller.changeNames()).toEqual([]);
+
+    controller.selectBinding("orchestrator", "opencode", "deepseek-fast");
+    expect(el("effort-orchestrator-low").disabled).toBe(false);
+    expect(el("effort-orchestrator-medium").disabled).toBe(true);
+    expect(el("effort-orchestrator-high").disabled).toBe(false);
+    expect(el("effort-orchestrator-xhigh").disabled).toBe(true);
+    expect(el("effort-orchestrator-max").disabled).toBe(false);
+
+    controller.setEffort("orchestrator", "high");
+    expect(controller.draft.agents.orchestrator?.effort).toBe("high");
+
+    controller.selectBinding("orchestrator", "opencode", "big-pickle");
+    expect(controller.draft.agents.orchestrator?.effort).toBe("");
+    expect(el("effort-orchestrator").className).toContain("none");
+    expect(el("effort-note-orchestrator").textContent).toBe("This model takes no effort");
+    expect(el("effort-orchestrator-high").disabled).toBe(true);
   });
 
   it("maps presets, custom picks, and parallelism to the orchestrator selection", async () => {

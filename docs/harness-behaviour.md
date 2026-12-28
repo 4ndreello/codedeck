@@ -13,11 +13,18 @@ request bodies.
 
 The run flags suppress different skill sources. Measured on 2026-09-24,
 headless Claude Haiku reported `skills=80` without
-`--disable-slash-commands` and `skills=0` with it. That flag hides every skill,
-including the target repo's own `.claude/skills`. Codex keeps project skills:
-on codex-cli 0.156.1, `--disable plugins` changed the prompt count from 122 to
-40 skills, and a `skills.config` override with 64 host `SKILL.md` paths reduced
-host skills to 0.
+`--disable-slash-commands` and `skills=0` with it. Re-measured on 2026-12-17 in
+a repo with 10 project `.claude/skills`: `--disable-slash-commands` removed the
+`Skill` tool completely and dropped `skills` to `0` (including the repo's own
+`.claude/skills`), while still loading user plugins and hooks. That deadlocks
+when a repo's `PreToolUse` hook requires a repo skill via `Skill`. Switching to
+`--setting-sources project,local` keeps the `Skill` tool, project `.claude/skills`,
+project hooks, and project `.mcp.json` (29 skills: 10 project + 19 built-in),
+while dropping user skills (`~/.claude/skills`, `~/.agents/skills`), user plugins
+(down to the 6 built-ins), user hooks, and user-level MCP servers. Codex keeps
+project skills too: on codex-cli 0.156.1, `--disable plugins` changed the
+prompt count from 122 to 40 skills, and a `skills.config` override with 64 host
+`SKILL.md` paths reduced host skills to 0.
 
 ## `--agent` layers on top, it does not replace
 
