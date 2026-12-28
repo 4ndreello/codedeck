@@ -80,14 +80,28 @@ describe("OpencodeDriver", () => {
 
   it("enriches models with reasoningEfforts from opencode api model.list", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "codedeck-opencode-variants-"));
-    const binary = path.join(dir, "opencode");
+    const binary = path.join(dir, onWindows ? "opencode.cmd" : "opencode");
+    const api = JSON.stringify({
+      data: [
+        {
+          id: "deepseek-v4.1-flash-fast",
+          providerID: "opencode-go",
+          name: "DeepSeek V4.1 Flash Fast",
+          limit: { context: 1000000, output: 384000 },
+          cost: [{ input: 0.3, output: 1.2 }],
+          variants: [{ id: "low" }, { id: "high" }, { id: "max" }],
+        },
+        { id: "big-pickle", providerID: "opencode", name: "Big Pickle", variants: [] },
+      ],
+    });
+    fs.writeFileSync(path.join(dir, "api.json"), api);
     fs.writeFileSync(
       binary,
-      `#!/bin/sh
+      onWindows
+        ? `@echo off\r\nif "%~1"=="api" if "%~2"=="model.list" (type "${path.join(dir, "api.json")}" & exit /b 0)\r\necho opencode-go/deepseek-v4.1-flash-fast\r\necho opencode/big-pickle\r\n`
+        : `#!/bin/sh
 if [ "$1" = "api" ] && [ "$2" = "model.list" ]; then
-  cat <<'EOF'
-{"data":[{"id":"deepseek-v4.1-flash-fast","providerID":"opencode-go","name":"DeepSeek V4.1 Flash Fast","limit":{"context":1000000,"output":384000},"cost":[{"input":0.3,"output":1.2}],"variants":[{"id":"low"},{"id":"high"},{"id":"max"}]},{"id":"big-pickle","providerID":"opencode","name":"Big Pickle","variants":[]}]}
-EOF
+  cat "${path.join(dir, "api.json")}"
   exit 0
 fi
 printf "opencode-go/deepseek-v4.1-flash-fast\\nopencode/big-pickle\\n"
