@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { getRegistry } from "../src/drivers/registry.js";
 
 describe("capabilities", () => {
@@ -15,6 +15,9 @@ describe("capabilities", () => {
 
   it("detectAll returns every registered harness", async () => {
     const reg = getRegistry();
+    // Only the aggregation is under test. The real detect runs each installed
+    // harness's --version, which can take longer than the test timeout.
+    for (const d of reg.list()) vi.spyOn(d, "detect").mockResolvedValue({ installed: false });
     const all = await reg.detectAll();
     expect(Object.keys(all)).toContain("claude");
     expect(Object.keys(all)).toContain("codex");

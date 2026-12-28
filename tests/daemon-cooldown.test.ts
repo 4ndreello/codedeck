@@ -3,6 +3,7 @@ import { Daemon } from "../src/daemon/daemon.js";
 import type { AgentEvent, SessionFallbackEvent } from "../src/core/events.js";
 import type { FailureInfo } from "../src/core/errors.js";
 import type { AgentId } from "../src/core/session.js";
+import { getRegistry } from "../src/drivers/registry.js";
 import {
   fakeSocket,
   seam,
@@ -71,6 +72,10 @@ function cooldownCompletedDriver(id: AgentId) {
 beforeEach(() => {
   env = tierEnvironment("daemon-cooldown");
   workDir = env.workDir;
+  // Only the cooldowns in the doctor result are under test. The real detectAll
+  // runs every installed harness's --version, which under a loaded full run
+  // took longer than the test timeout.
+  vi.spyOn(getRegistry(), "detectAll").mockResolvedValue({} as never);
 });
 
 afterEach(() => {
