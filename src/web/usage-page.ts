@@ -1,6 +1,6 @@
 import type { UsageMetricBucket, UsageQueryResult } from "../daemon/protocol.js";
 import type { WebPageLink } from "./brand.js";
-import { poll } from "./console-client.js";
+import { createFoldStore, poll, type FoldStore } from "./console-client.js";
 import { icon } from "./icons.js";
 import { renderHarnessSprite } from "./setup-icons.js";
 import { renderShell } from "./shell.js";
@@ -47,6 +47,8 @@ export interface UsagePageEnvironment {
   replaceUrl?: (search: string) => void;
   copyToClipboard?: (text: string) => void;
   window?: { addEventListener(type: string, listener: () => void): void };
+  /** Where folded sections are remembered; left out, nothing folds across visits. */
+  folds?: FoldStore;
   setTimeout?: (callback: () => void, milliseconds: number) => unknown;
   clearTimeout?: (handle: unknown) => void;
 }
@@ -152,6 +154,17 @@ export function topRows(rows: UsageMetricBucket[], limit = 6): UsageMetricBucket
     costUsd: sum.costUsd + row.costUsd, costComplete: sum.costComplete && row.costComplete, trend: [],
   }), { key: "other", label: "Other", sessionCount: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0, totalTokens: 0, costUsd: 0, costComplete: true, trend: [] });
   return [...top, other];
+}
+
+/** The chevron of a folding heading, the same mark Now and Runs use. */
+export const USAGE_CHEVRON = icon("chevron", 14);
+
+/**
+ * A section heading that folds the section under it, in the markup the
+ * console's other pages build. The section is left out while it is folded.
+ */
+export function renderUsageFoldHead(key: string, label: string, folded: boolean): string {
+  return `<h3 class="fold-head"><button class="fold" type="button" aria-expanded="${folded ? "false" : "true"}" data-fold="${escapeHtml(key)}"><span class="fold-label">${escapeHtml(label)}</span><span class="icon">${USAGE_CHEVRON}</span></button></h3>`;
 }
 
 /** Icon markup per breakdown, written into the page script as a literal so the render functions stay self-contained. */
@@ -390,6 +403,7 @@ export function startUsagePage(options: UsagePageOptions, environment: UsagePage
   const initialBy = requestedBy ?? options.by;
   const tableView = { sortKey: "costUsd", direction: -1, expanded: false, search: "" };
   const chartView = createUsageChartView();
+  const folds = environment.folds ?? createFoldStore({});
   let resizeTimer: unknown;
   let rendered = "";
   const controller = createUsagePageController({
@@ -407,7 +421,7 @@ export function startUsagePage(options: UsagePageOptions, environment: UsagePage
       const key = JSON.stringify([{ ...state, result: stable(state.result), previous: stable(state.previous) }, hour.getTime()]);
       if (key === rendered) return;
       rendered = key;
-      renderUsageDashboard(root, state, environment.document, controller, tableView, chartView);
+      renderUsageDashboard(root, state, environment.document, controller, tableView, chartView, folds);
     },
   });
   environment.window?.addEventListener("resize", () => {
@@ -480,10 +494,16 @@ export function startUsagePage(options: UsagePageOptions, environment: UsagePage
     anchor.click();
   });
   environment.document.addEventListener("keydown", (event) => {
-    if (event.key === "/" && !["INPUT", "TEXTAREA"].includes(environment.document.activeElement?.tagName ?? "")) {
-      event.preventDefault?.();
-      root.querySelector("[data-search]")?.focus();
+    if (event.key !== "/" || ["INPUT", "TEXTAREA"].includes(environment.document.activeElement?.tagName ?? "")) return;
+    // The search sits in All rows; a folded All rows opens to show it.
+    if (folds.isFolded("usage:rows") && controller.getState().result) {
+      folds.setFolded("usage:rows", false);
+      renderUsageDashboard(root, controller.getState(), environment.document, controller, tableView, chartView, folds);
     }
+    const search = root.querySelector("[data-dashboard]")?.querySelector("[data-search]");
+    if (!search) return;
+    event.preventDefault?.();
+    search.focus();
   });
   void controller.start();
   return controller;
@@ -530,6 +550,7 @@ function renderUsageDashboard(
   controller: UsagePageController,
   tableView: { sortKey: string; direction: number; expanded: boolean; search: string },
   chartView: ReturnType<typeof createUsageChartView>,
+  folds: FoldStore,
 ): void {
   const loading = root.querySelector("[data-loading]");
   if (loading) { loading.textContent = state.loading ? "Loading usage…" : ""; loading.hidden = !state.loading; }
@@ -574,12 +595,15 @@ function renderUsageDashboard(
     ["Cache hit", `${cache.toFixed(1)}%`, `${cache.toFixed(2)}%`, [previous && ["3d", "7d", "30d"].includes(periodLabel) ? `${cache - cacheShare(previous) >= 0 ? "+" : "−"}${Math.abs(cache - cacheShare(previous)).toFixed(1)} pts vs previous ${escapeHtml(periodLabel)}` : "", "of input + cached tokens"]],
   ] as const;
   const figureHtml = figures.map(([label, value, raw, subs]) => `<div class="figure-cell"><span class="label">${label}</span><strong class="value" title="${raw}">${value}</strong>${subs.filter(Boolean).map((sub) => `<span class="sub">${sub}</span>`).join("")}</div>`).join("");
-  const sections = [
-    ["By model", renderUsageLines(topRows(data.byModel), totals.costUsd, "model", totals.sessionCount)],
-    ["By repository", renderUsageLines(topRows(data.byRepository), totals.costUsd, "repo", totals.sessionCount)],
-    ["By harness", renderUsageLines([...data.byAgent].sort((a, b) => b.costUsd - a.costUsd), totals.costUsd, "agent", totals.sessionCount)],
-    ["By origin", renderUsageLines([...data.byOrigin].sort((a, b) => b.costUsd - a.costUsd), totals.costUsd, "origin", totals.sessionCount)],
-  ].map(([title, body]) => `<div class="breakdown"><div class="section-head"><h3>${title}</h3></div>${body}</div>`).join("");
+  // Every section folds under its heading, and the choice is kept for the
+  // next visit with the folds of Now and Runs.
+  const folded = (key: string) => folds.isFolded(`usage:${key}`);
+  const sections = ([
+    ["model", "By model", () => renderUsageLines(topRows(data.byModel), totals.costUsd, "model", totals.sessionCount)],
+    ["repo", "By repository", () => renderUsageLines(topRows(data.byRepository), totals.costUsd, "repo", totals.sessionCount)],
+    ["agent", "By harness", () => renderUsageLines([...data.byAgent].sort((a, b) => b.costUsd - a.costUsd), totals.costUsd, "agent", totals.sessionCount)],
+    ["origin", "By origin", () => renderUsageLines([...data.byOrigin].sort((a, b) => b.costUsd - a.costUsd), totals.costUsd, "origin", totals.sessionCount)],
+  ] as const).map(([key, title, body]) => `<div class="breakdown"><div class="section-head">${renderUsageFoldHead(`usage:${key}`, title, folded(key))}</div>${folded(key) ? "" : body()}</div>`).join("");
   const sourceRows = selectedRows(data, state.selectedBreakdown);
   const tableSpend = sourceRows.reduce((sum, row) => sum + row.costUsd, 0);
   const allRows = filterAndSortUsageRows(sourceRows, tableView.search, tableView.sortKey, tableView.direction);
@@ -587,13 +611,15 @@ function renderUsageDashboard(
   const table = allRows.length ? `<div class="table-scroll"><table><thead><tr>${sortHead("key", "Name")}${sortHead("sessionCount", "Sessions")}${sortHead("costUsd", "Spend")}${sortHead("totalTokens", "Tokens")}${sortHead("share", "Share of spend")}</tr></thead><tbody>${renderUsageTableRows(allRows, tableSpend, tableView.expanded)}</tbody></table></div>` : '<p class="empty">No usage in this range</p>';
   const seriesSwitch = (["costUsd", "totalTokens", "sessionCount"] as const).map((series) => `<button data-series="${series}" aria-pressed="${chartView.getSeries() === series}">${series === "costUsd" ? "Spend" : series === "totalTokens" ? "Tokens" : "Sessions"}</button>`).join("");
   const tabs = state.breakdowns.map((name) => `<button data-breakdown="${name}" aria-pressed="${name === state.selectedBreakdown}">${name === "repo" ? "Repository" : name === "agent" ? "Harness" : name[0].toUpperCase() + name.slice(1)}</button>`).join("");
+  const chartFolded = folded("chart");
+  const rowsFolded = folded("rows");
   content.innerHTML = `<section class="figures" aria-label="Totals">${figureHtml}</section>`
-    + `<div class="section-head"><h3>Over time</h3><div class="segmented series-switch" role="group" aria-label="Chart series">${seriesSwitch}</div></div>`
-    + `<div class="chart-wrap"><div data-chart-svg>${renderLineChartSvg(rows, chartView.getSeries(), 880)}</div><div class="chart-tooltip" data-chart-tooltip hidden></div></div>`
+    + `<div class="section-head">${renderUsageFoldHead("usage:chart", "Over time", chartFolded)}${chartFolded ? "" : `<div class="segmented series-switch" role="group" aria-label="Chart series">${seriesSwitch}</div>`}</div>`
+    + (chartFolded ? "" : `<div class="chart-wrap"><div data-chart-svg>${renderLineChartSvg(rows, chartView.getSeries(), 880)}</div><div class="chart-tooltip" data-chart-tooltip hidden></div></div>`)
     + `<div class="breakdowns">${sections}</div>`
-    + `<div class="section-head"><h3>All rows</h3><input data-search type="search" placeholder="Search rows" aria-label="Search rows" value="${escapeHtml(tableView.search)}"></div>`
-    + `<nav class="segmented tabs" aria-label="Usage breakdowns">${tabs}</nav>${table}`
-    + (allRows.length > 10 ? `<button class="btn show-all" data-show-all>${tableView.expanded ? "Show top 10" : `Show all ${allRows.length}`}</button>` : "");
+    + `<div class="section-head">${renderUsageFoldHead("usage:rows", "All rows", rowsFolded)}${rowsFolded ? "" : `<input data-search type="search" placeholder="Search rows" aria-label="Search rows" value="${escapeHtml(tableView.search)}">`}</div>`
+    + (rowsFolded ? "" : `<nav class="segmented tabs" aria-label="Usage breakdowns">${tabs}</nav>${table}`
+      + (allRows.length > 10 ? `<button class="btn show-all" data-show-all>${tableView.expanded ? "Show top 10" : `Show all ${allRows.length}`}</button>` : ""));
   restoreUsageSearchFocus(content.querySelector("[data-search]"), focus);
   renderActiveUsageChart(root, state, chartView);
   content.querySelectorAll("[data-breakdown]").forEach((button) => button.addEventListener("click", () => controller.setBreakdown(button.dataset.breakdown as UsageBreakdown)));
@@ -605,18 +631,25 @@ function renderUsageDashboard(
   const search = content.querySelector("[data-search]");
   search?.addEventListener("input", () => {
     tableView.search = search.value ?? "";
-    renderUsageDashboard(root, state, document, controller, tableView, chartView);
+    renderUsageDashboard(root, state, document, controller, tableView, chartView, folds);
   });
   content.querySelectorAll("[data-sort]").forEach((button) => button.addEventListener("click", () => {
     const key = button.dataset.sort ?? "costUsd";
     tableView.direction = tableView.sortKey === key ? tableView.direction * -1 : -1;
     tableView.sortKey = key;
-    renderUsageDashboard(root, state, document, controller, tableView, chartView);
+    renderUsageDashboard(root, state, document, controller, tableView, chartView, folds);
   }));
   content.querySelector("[data-show-all]")?.addEventListener("click", () => {
     tableView.expanded = !tableView.expanded;
-    renderUsageDashboard(root, state, document, controller, tableView, chartView);
+    renderUsageDashboard(root, state, document, controller, tableView, chartView, folds);
   });
+  content.querySelectorAll("[data-fold]").forEach((button) => button.addEventListener("click", () => {
+    const key = button.dataset.fold ?? "";
+    folds.setFolded(key, !folds.isFolded(key));
+    renderUsageDashboard(root, state, document, controller, tableView, chartView, folds);
+    // The repaint replaced the heading; give the keyboard focus back to it.
+    content.querySelector(`[data-fold="${key}"]`)?.focus();
+  }));
 }
 function renderActiveUsageChart(root: UsagePageElement, state: UsagePageState, chartView: ReturnType<typeof createUsageChartView>): void {
   const wrapper = root.querySelector(".chart-wrap");
@@ -637,7 +670,7 @@ function escapeHtml(value: string): string { return value.replace(/[&<>"']/g, (c
 export function renderUsagePage(options: UsagePageOptions = {}): string {
   const pageOptions = { by: options.by ?? "day", interval: options.interval ?? USAGE_DEFAULT_INTERVAL_SECONDS, filters: options.filters ?? {} };
   const serializedOptions = JSON.stringify(pageOptions).replaceAll("<", "\\u003c");
-  const behaviorSource = [normalizeUsageInterval, buildUsageApiUrl, buildUsagePageSearch, formatCompact, formatUsd, formatAxisTick, formatShare, formatCost, previousWindow, computeDelta, topRows, renderUsageLines, renderLineChartSvg, chartRows, createUsageChartView, formatChartTooltip, attachChartInteractions, toUsagePageData, poll, createUsagePageController, startUsagePage, filterAndSortUsageRows, captureUsageSearchFocus, restoreUsageSearchFocus, csvQuote, renderUsageFilterOptions, renderUsageTableRows, renderUsageDashboard, renderActiveUsageChart, selectedRows, escapeHtml]
+  const behaviorSource = [normalizeUsageInterval, buildUsageApiUrl, buildUsagePageSearch, formatCompact, formatUsd, formatAxisTick, formatShare, formatCost, previousWindow, computeDelta, topRows, renderUsageLines, renderLineChartSvg, chartRows, createUsageChartView, formatChartTooltip, attachChartInteractions, toUsagePageData, poll, createFoldStore, renderUsageFoldHead, createUsagePageController, startUsagePage, filterAndSortUsageRows, captureUsageSearchFocus, restoreUsageSearchFocus, csvQuote, renderUsageFilterOptions, renderUsageTableRows, renderUsageDashboard, renderActiveUsageChart, selectedRows, escapeHtml]
     .map((behavior) => Function.prototype.toString.call(behavior)).join("\n\n");
   const ranges = [["today", "Today"], ["3d", "Last 3 days"], ["7d", "Last 7 days"], ["30d", "Last 30 days"], ["all", "All time"], ["", "Custom"]]
     .map(([value, label]) => `<option value="${value}">${label}</option>`).join("");
@@ -650,10 +683,11 @@ export function renderUsagePage(options: UsagePageOptions = {}): string {
     + `<div data-loading role="status" hidden></div><div data-error class="error" role="alert" hidden><span></span><button class="btn" data-dismiss-error>Dismiss</button></div><div data-dashboard class="dashboard"></div></div>`;
   const script = `
 const USAGE_ICONS=${JSON.stringify(USAGE_ICONS)};
+const USAGE_CHEVRON=${JSON.stringify(USAGE_CHEVRON)};
 const USAGE_DEFAULT_INTERVAL_SECONDS=${USAGE_DEFAULT_INTERVAL_SECONDS};
 ${behaviorSource}
 const usageScript=document.currentScript;
-const usageEnvironment={fetch:(...args)=>globalThis.fetch(...args),poll:(run,ms)=>poll(run,ms,globalThis,true),setTimeout:(...args)=>globalThis.setTimeout(...args),clearTimeout:(...args)=>globalThis.clearTimeout(...args),document:globalThis.document,location:globalThis.location,window:globalThis,replaceUrl:(search)=>globalThis.history.replaceState(null,"",globalThis.location.pathname+search),copyToClipboard:(text)=>globalThis.navigator.clipboard.writeText(text)};
+const usageEnvironment={fetch:(...args)=>globalThis.fetch(...args),poll:(run,ms)=>poll(run,ms,globalThis,true),setTimeout:(...args)=>globalThis.setTimeout(...args),clearTimeout:(...args)=>globalThis.clearTimeout(...args),document:globalThis.document,location:globalThis.location,window:globalThis,replaceUrl:(search)=>globalThis.history.replaceState(null,"",globalThis.location.pathname+search),copyToClipboard:(text)=>globalThis.navigator.clipboard.writeText(text),folds:createFoldStore(globalThis)};
 startUsagePage(${serializedOptions},usageEnvironment);
 `;
   return renderShell({ active: "/usage", title: "Usage", detail, css: USAGE_CSS, script });
@@ -724,6 +758,10 @@ export const USAGE_CSS = `
 .usage-lines .dim { flex: none; width: 104px; color: var(--text-dim); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .usage-lines .num { flex: none; width: 88px; font-family: var(--font-mono); font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .section-head input[type="search"] { width: 200px; padding: 0 10px; }
+/* A folding heading keeps its focus ring, which the clipped h3 would cut, and
+   its chevron brightens on hover since the label is already full text colour. */
+.section-head .fold-head { overflow: visible; }
+.section-head .fold:hover .icon { color: var(--text); }
 /* Model, repository, harness and origin sit two by two when there is room. */
 .breakdowns { display: grid; grid-template-columns: minmax(0, 1fr); }
 @media (min-width: 1440px) {
