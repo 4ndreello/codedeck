@@ -78,6 +78,96 @@ describe("OpencodeDriver", () => {
     }
   });
 
+  it("enriches models with reasoningEfforts from opencode api model.list", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "codedeck-opencode-variants-"));
+    const binary = path.join(dir, "opencode");
+    fs.writeFileSync(
+      binary,
+      `#!/bin/sh
+if [ "$1" = "api" ] && [ "$2" = "model.list" ]; then
+  cat <<'EOF'
+{"data":[{"id":"deepseek-v4.1-flash-fast","providerID":"opencode-go","name":"DeepSeek V4.1 Flash Fast","limit":{"context":1000000,"output":384000},"cost":[{"input":0.3,"output":1.2}],"variants":[{"id":"low"},{"id":"high"},{"id":"max"}]},{"id":"big-pickle","providerID":"opencode","name":"Big Pickle","variants":[]}]}
+EOF
+  exit 0
+fi
+printf "opencode-go/deepseek-v4.1-flash-fast\\nopencode/big-pickle\\n"
+`,
+      { mode: 0o755 },
+    );
+    mockedDetect.mockResolvedValue({ installed: true, path: binary, version: "opencode v2.5.1" });
+
+    try {
+      const providers = await new OpencodeDriver().listModels();
+
+      expect(providers).toEqual([
+        {
+          provider: "opencode-go",
+          displayName: "Opencode-go",
+          models: [
+            {
+              id: "opencode-go/deepseek-v4.1-flash-fast",
+              name: "DeepSeek V4.1 Flash Fast",
+              provider: "opencode-go",
+              contextWindow: 1000000,
+              maxOutputTokens: 384000,
+              reasoningEfforts: ["low", "high", "max"],
+              supportsThinking: true,
+              cost: { input: 0.3, output: 1.2 },
+            },
+          ],
+        },
+        {
+          provider: "opencode",
+          displayName: "Opencode",
+          models: [
+            {
+              id: "opencode/big-pickle",
+              name: "Big Pickle",
+              provider: "opencode",
+              reasoningEfforts: [],
+              supportsThinking: false,
+            },
+          ],
+        },
+      ]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("appends #effort to --model in buildArgs without duplicating an explicit variant", () => {
+    const driver = new OpencodeDriver();
+    expect((driver as any).buildArgs({
+      sessionId: "s1",
+      prompt: "hi",
+      cwd: "/tmp",
+      model: "opencode-go/deepseek-v4.1-flash-fast",
+      effort: "high",
+    })).toEqual([
+      "run",
+      "--format",
+      "json",
+      "--model",
+      "opencode-go/deepseek-v4.1-flash-fast#high",
+      "hi",
+    ]);
+
+    expect((driver as any).buildArgs({
+      sessionId: "s2",
+      prompt: "hi",
+      cwd: "/tmp",
+      model: "opencode-go/deepseek-v4.1-flash-fast#max",
+      effort: "high",
+    })).toEqual([
+      "run",
+      "--format",
+      "json",
+      "--model",
+      "opencode-go/deepseek-v4.1-flash-fast#max",
+      "hi",
+    ]);
+  });
+
   it("detects and launches the managed OpenCode v2 binary when PATH is stale", async () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "codedeck-opencode-"));
     const binary = path.join(home, ".opencode", "bin", onWindows ? "opencode.exe" : "opencode");

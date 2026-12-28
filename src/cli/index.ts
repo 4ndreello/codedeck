@@ -19,6 +19,8 @@ import { registerStopCommand } from "./commands/stop.js";
 import { registerDoneCommand } from "./commands/done.js";
 import { registerDiffCommand } from "./commands/diff.js";
 import { registerDoctorCommand } from "./commands/doctor.js";
+import { registerContextCommand } from "./commands/context.js";
+import { registerSkillCommand } from "./commands/skill.js";
 import { registerServiceCommand } from "./commands/service.js";
 import { registerModelsCommand } from "./commands/models.js";
 import { registerOpenCommand } from "./definitions/open.js";
@@ -112,6 +114,8 @@ Docs: https://github.com/4ndreello/codedeck
   registerDoneCommand(program);
   registerDiffCommand(program);
   registerDoctorCommand(program);
+  registerContextCommand(program);
+  registerSkillCommand(program);
   registerServiceCommand(program);
   registerModelsCommand(program);
   registerOpenCommand(program);

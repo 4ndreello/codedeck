@@ -559,29 +559,55 @@ describe("runModelSetupWizard", () => {
     expect(save).toHaveBeenCalledWith(result);
   });
 
-  it("asks no effort for an opencode-bound role", async () => {
+  it("asks filtered effort for an opencode model and skips models with empty reasoningEfforts", async () => {
     const { input, output, seen } = io();
     const save = vi.fn();
-    drive(input, output, ["\r", "\x07", "\x07", "\x07", "\r", "\x07", "\x07", "\r"]);
+    const harnesses: HarnessModels[] = [
+      ...discoveredHarnesses(),
+      {
+        agent: "opencode",
+        available: true,
+        providers: [
+          {
+            provider: "opencode-go",
+            models: [
+              { id: "opencode-go/deepseek-fast", name: "DeepSeek Fast", provider: "opencode-go", reasoningEfforts: ["low", "high", "max"] },
+              { id: "opencode-go/no-think", name: "No Think", provider: "opencode-go", reasoningEfforts: [] },
+            ],
+          },
+        ],
+      },
+    ];
+    // general: pick opencode-go/deepseek-fast -> pick 2nd effort ("high")
+    // orchestrator: skip
+    // reviewer: pick opencode-go/no-think (no effort screen)
+    // auditor: skip; orchestrator policy/sandbox/autocompact: skip
+    drive(input, output, [
+      ...[..."deepseek-fast"], "\r", "\x1b[B", "\r",
+      "\x07",
+      ...[..."no-think"], "\r",
+      "\x07", "\x07", "\x07", "\x07",
+    ]);
 
     const result = await runModelSetupWizard({
       ...base(),
-      config: {
-        ...base().config,
-        agents: {
-          general: { harness: "claude" as const, model: "claude-opus" },
-          reviewer: { harness: "opencode" as const, model: "prov/m" },
-          auditor: { harness: "claude" as const, model: "claude-opus" },
-        },
-      },
+      discoverModels: async () => harnesses,
+      config: { ...base().config },
       input,
       output,
       save,
     });
 
-    expect(result.agents?.reviewer).toEqual({ harness: "opencode", model: "prov/m" });
+    expect(result.agents?.general).toEqual({
+      harness: "opencode",
+      model: "opencode-go/deepseek-fast",
+      effort: "high",
+    });
+    expect(result.agents?.reviewer).toEqual({
+      harness: "opencode",
+      model: "opencode-go/no-think",
+    });
     expect(seen.join("")).toContain("general effort");
-    expect(seen.join("")).toContain("auditor effort");
     expect(seen.join("")).not.toContain("reviewer effort");
     expect(save).toHaveBeenCalledWith(result);
   });

@@ -219,6 +219,18 @@ describe("buildInlineConfig", () => {
     ).toBe(buildInlineConfig(pluginDir, "reviewer"));
   });
 
+  it("embeds the model with #effort when provided in options", () => {
+    const parsed = JSON.parse(
+      buildInlineConfig(pluginDir, "reviewer", DISPATCHER_PRESET, {
+        model: "opencode-go/deepseek-v4.1-flash-fast",
+        effort: "high",
+      }),
+    ) as any;
+
+    expect(parsed.agent["codedeck-reviewer"].model).toBe("opencode-go/deepseek-v4.1-flash-fast#high");
+    expect(Object.keys(parsed).sort()).toEqual(["agent", "command", "instructions"]);
+  });
+
   it("writes nothing to disk", () => {
     const writes = [
       vi.spyOn(fs, "writeFileSync"),
@@ -283,8 +295,17 @@ describe("buildArgs", () => {
     expect(() => buildArgs("general", { model }, [])).toThrow(/must be provider\/model/);
   });
 
+  it("appends #effort to --model when effort is set", () => {
+    expect(buildArgs("general", { model: "prov/m", effort: "high", bypass: false }, [])).toEqual([
+      "--agent",
+      "codedeck-general",
+      "--model",
+      "prov/m#high",
+    ]);
+  });
+
   it("accepts provider models with nested model paths", () => {
-    for (const model of ["openrouter/meta/muse-spark-1.3-contributor", "a/b/c/d"]) {
+    for (const model of ["openrouter/meta/muse-spark-1.3-contributor", "a/b/c/d", "prov/m#high"]) {
       expect(() => buildArgs("general", { model }, [])).not.toThrow();
     }
   });

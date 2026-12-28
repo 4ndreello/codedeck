@@ -45,12 +45,13 @@ A blocking `codedeck run --json` prints every event as NDJSON on stdout, one eve
 - **Antigravity** (`agy -p --output-format stream-json`)
 - **Grok** (`grok -p --output-format streaming-messages-json`)
 
-The `codedeck` CLI gives all of them one interface:
+The `codedeck` CLI gives all of them one interface — plus `codedeck context` and the `/use-codedeck` skill so host apps (Claude Desktop, Antigravity, Claude Code, Codex, OpenCode) can orchestrate workers without wrapping TUIs:
 
 ```bash
+npx codedeck context --json
 npx codedeck run "implement authentication" --agent claude --effort medium
 npx codedeck run "fix the tests" --agent codex --effort medium
-npx codedeck run "investigate this bug" --agent opencode
+npx codedeck run "investigate this bug" --agent opencode --effort high
 npx codedeck run "refactor this module" --agent omp --effort medium
 npx codedeck run "summarize this module" --agent grok --effort high
 
@@ -62,6 +63,10 @@ npx codedeck stop a83f
 npx codedeck diff a83f
 npx codedeck doctor
 ```
+
+### Using `/use-codedeck` across host apps
+
+Run `codedeck skill install` (interactive multi-select TUI, or `--target claude,antigravity,codex,opencode` / `--all`) to symlink `skills/use-codedeck` into your host skills directories (`~/.claude/skills/`, `~/.agents/skills/`, `~/.codex/skills/`, `~/.config/opencode/skills/`). When asked to orchestrate, `/use-codedeck` runs `codedeck context --json` to read your configured `setup` policy (`dispatcher`, `balanced`, `explorer`, `custom`, and `parallelism`) and coordinates headless workers via `codedeck run --role ... --bg --json`.
 
 ## Installation
 
@@ -433,7 +438,9 @@ Auto-resume is off by default. Set this at `~/.config/codedeck/config.json` and 
 }
 ```
 
-## Open
+## Open (Deprecated)
+
+> **Deprecated:** Prefer orchestrating directly from your host app (Claude Desktop, Antigravity, Claude Code) via `/use-codedeck` + `codedeck context` and dispatching workers with `codedeck run --role <role>`. `codedeck open` remains available temporarily during migration.
 
 `open` is for a person working in a terminal, not for a calling agent: it starts an interactive harness session with a role contract loaded. Runs that another agent drives go through `codedeck run`.
 

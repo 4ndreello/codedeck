@@ -1,11 +1,18 @@
 ---
 name: use-codedeck
-description: Use when an agent needs to start, monitor, wait for, stop, or inspect CodeDeck sessions, especially background runs, dispatching workers by role, parallel work, or session status automation.
+description: Use when an agent needs to orchestrate work with CodeDeck or start, monitor, wait for, stop, or inspect CodeDeck worker sessions, especially background runs, dispatching workers by role, parallel work, or session status automation.
 ---
 
 # Use CodeDeck
 
-CodeDeck runs coding-agent sessions and persists their state. The session ID is the durable handle. `run --bg` confirms a session started, `wait` confirms it finished. Dispatch a worker with `--role`, never a bare prompt.
+CodeDeck runs coding-agent worker sessions and persists their state. The session ID is the durable handle. `run --bg` confirms a session started, `wait` confirms it finished. Dispatch workers with `--role`, never a bare prompt.
+
+## Modes: Worker Dispatch vs. Orchestrator Mode
+
+- **Worker Dispatch Mode (default):** When the user asks to run, wait for, inspect, or review a specific worker task, use the commands below directly without restricting your own file/shell tools.
+- **Orchestrator Mode:** When the user invokes `/use-codedeck` asking you to **orchestrate, coordinate, or deliver a task end-to-end** with CodeDeck (e.g., `/use-codedeck quero que você orquestre...`):
+  1. Run `codedeck context --json` immediately to load the configured `orchestrator` policy (`investigate`, `selfWork`, `tools`, `parallelism`, `guidance`) and worker `roles`.
+  2. Read `references/orchestrator.md` (alongside this skill) and bind your behavior to every axis of that policy throughout the run.
 
 ## Custom CLI name
 
@@ -13,18 +20,18 @@ Examples here use `codedeck`. If the checkout runs under another name (for examp
 
 ## Dispatch: always `--role`
 
-`codedeck run --role <role> "<briefing>"` is the shape. The role picks the harness and model the human bound in `codedeck setup`, and it prepends that role's contract to the worker prompt for every harness, codex and opencode included. Without `--role`, run falls back to the default harness and sends a loose prompt, so you pay for a pricier worker and give it less direction. That is the cost lever. Choose the role, and its binding chooses the model.
+`codedeck run --role <role> "<briefing>"` is the shape. The role picks the harness, model, and effort the human bound in `codedeck setup`, and it prepends that role's contract to the worker prompt for every harness, codex and opencode included. Without `--role`, run falls back to the default harness and sends a loose prompt, so you pay for a pricier worker and give it less direction. That is the cost lever. Choose the role, and its binding chooses the model.
 
 | Role | Writes files? | Dispatches? | For |
 |------|------|------|------|
 | `general` | yes | yes | ordinary work, done in place |
-| `orchestrator` | no | yes | spreading work across workers, proving it with `codedeck diff` |
-| `auditor` | no | yes | reviewing a scope too large for one pass, sliced by dimension |
 | `reviewer` | no | no | one review pass, no fan-out |
+| `auditor` | no | yes | reviewing a scope too large for one pass, sliced by dimension |
+| `orchestrator` | no | yes | optional headless sub-orchestrator (`run --role orchestrator`) |
 
 Three-letter prefixes work (`--role gen`). The role owns the harness and the model: `--agent` and `--model` are ignored for a role that carries a binding (run warns and keeps the binding), so a worker cannot move itself onto another harness. Change the pairing in `codedeck setup`, not on the dispatch line.
-An unbound role warns and falls back to the default harness, same as no `--role`. `codedeck doctor` shows every binding under Roles; that is the only binding check. Never probe `dist/`, `~/.config`, `daemon.sock`, or `setup --help` to discover it.
-Workers always go through `run --role ... --bg --json`. `open <role>` is an interactive human TUI, never a dispatch path.
+An unbound worker role warns and falls back to the default harness, same as no `--role`. Run `codedeck context --json` (fast, daemon-free) to check bindings and orchestrator policy, or `codedeck doctor` for full environment/daemon health. Never probe `dist/`, `~/.config`, `daemon.sock`, or `setup --help` to discover them.
+Workers always go through `run --role ... --bg --json`. (`codedeck open` is deprecated; orchestrate from your host app via `/use-codedeck`.)
 
 ## Worktree is a choice, not a default
 
@@ -101,6 +108,7 @@ A success message is a claim, the diff is the fact. `codedeck diff <id> --stat` 
 
 | Command | Use |
 |------|------|
+| `codedeck context --json` | fast read of bindings, effort, and orchestrator policy |
 | `codedeck run --role <r> "<brief>" --bg --json` | start a worker, capture `.id` |
 | `codedeck wait <id> --json` | block until terminal, then read `.status` |
 | `codedeck ps` | one snapshot of every session |
@@ -124,6 +132,7 @@ A success message is a claim, the diff is the fact. `codedeck diff <id> --stat` 
 
 ## Red flags
 
+- Entering Orchestrator Mode without running `codedeck context --json` and loading `references/orchestrator.md`.
 - Dispatching a worker with no `--role`, paying more for less direction.
 - `--worktree` on a task that needs uncommitted edits or a different repo.
 - Waiting in the foreground when other workers or orchestration work can make progress, or polling `ps` or `show` in a `while` loop.
@@ -132,7 +141,7 @@ A success message is a claim, the diff is the fact. `codedeck diff <id> --stat` 
 - Reading terminal state from the exit code instead of `.status`.
 - Forgetting `interrupted`, or letting a worker parked on `needs_input` hang the waiter.
 - Believing a worker's success message without reading `codedeck diff --stat`.
-- Probing `dist/`, `~/.config`, `daemon.sock`, or `setup --help` to discover bindings instead of reading `codedeck doctor`.
+- Probing `dist/`, `~/.config`, `daemon.sock`, or `setup --help` to discover bindings instead of reading `codedeck context --json`.
 - Dispatching via `open <role>` instead of `run --role ... --bg --json`.
 - `--worktree` on a briefing that names gitignored/untracked files.
 - `--no-worktree` for a spec that lives on a card, or pasting a spec into a briefing instead of naming the card.

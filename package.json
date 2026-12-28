@@ -8,6 +8,7 @@
   },
   "files": [
     "dist",
+    "skills",
     "!dist/**/*.map",
     "README.md",
     "NOTICE"
