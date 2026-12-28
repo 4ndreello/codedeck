@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/4ndreello/codedeck/compare/v0.11.1...v0.12.0) (2026-12-28)
+
+
+### Features
+
+* **skills:** Add skill-first orchestration and /use-codedeck install ([#216](https://github.com/4ndreello/codedeck/issues/216)) ([1247a67](https://github.com/4ndreello/codedeck/commit/1247a67f61a11940254bf35c8667150ded253fed))
+
 ## [0.11.1](https://github.com/4ndreello/codedeck/compare/v0.11.0...v0.11.1) (2026-12-27)
 
 
