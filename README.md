@@ -371,14 +371,15 @@ Three things differ from Linux and macOS:
 
 The console supervises what the runtime is doing: it shows runs started by any caller, agent or person, and lets you answer or stop them. It adds nothing a caller needs; everything on it goes through the same daemon protocol the CLI uses.
 
-`codedeck ui` opens on **Now**, the list of what needs you: a worker that ended on a question, a run that finished with changes to review, a session that failed or was interrupted. Each item is handled on the page:
+`codedeck ui` opens on **Runs**, every run with what its workers are doing. A run that needs you, because a worker ended on a question, failed or was interrupted, comes first under **Needs you**. Workers already finished fold under one row that says how many have changes to review. Each worker is handled on the page:
 
 - **Reply** answers a worker's question; the answer goes to the session as its next turn (`session.send`).
 - **Retry** sends a failed or interrupted session a message to continue from where it stopped.
-- **Stop** stops a running worker. Sessions started with `codedeck open` are shown but not controlled from the page.
-- **Dismiss** takes an item off the list without touching the session.
+- **Review changes** opens the diff of a worker that finished with changes.
+- **Stop** stops a running worker, and **Stop run** all of them. Sessions started with `codedeck open` are shown but not controlled from the page.
+- **Dismiss** clears the notice without touching the session.
 
-**Runs** lists every run with its tree of workers, what each one is doing and its last events; a run or a worker has its own link (`/runs?run=<id>&session=<id>`). **Review**, **Usage** and **Setup** sit in the same sidebar. The pages poll the daemon every two seconds and load nothing from another origin; the Inter and JetBrains Mono fonts ship in the package.
+A run or a worker has its own link (`/runs?run=<id>&session=<id>`). **Review**, **Usage** and **Setup** sit in the same sidebar. The pages poll the daemon every two seconds and load nothing from another origin; the Inter and JetBrains Mono fonts ship in the package.
 
 The console listens on `127.0.0.1` by default. Set `web.host` in `config.json` to an IPv4 or IPv6 address to bind another interface, such as a Tailscale address:
 
