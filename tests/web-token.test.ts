@@ -14,7 +14,7 @@ function tempDir(): string {
   return dir;
 }
 
-const tokenFile = (dir: string) => path.join(dir, "web-token");
+const tokenFile = (dir: string) => path.join(dir, "console-token");
 // Windows has no mode bits; the user profile's ACL is what guards the file.
 const expectPrivate = (file: string) => {
   if (process.platform !== "win32") expect(fs.statSync(file).mode & 0o777).toBe(0o600);
@@ -36,6 +36,16 @@ describe("resolveWebToken", () => {
     expect(fs.readFileSync(tokenFile(dir), "utf8")).toBe(content);
   });
 
+  it("leaves the token of the 127.0.0.1 console behind and starts a new one", () => {
+    const dir = tempDir();
+    fs.writeFileSync(path.join(dir, "web-token"), `${TOKEN_A}\n`, { mode: 0o600 });
+
+    const token = resolveWebToken({ dir });
+
+    expect(token).not.toBe(TOKEN_A);
+    expect(fs.readFileSync(path.join(dir, "web-token"), "utf8")).toBe(`${TOKEN_A}\n`);
+  });
+
   it("creates a 64-character hex token with mode 0600 when the file is missing, leaving no temp file", () => {
     const dir = tempDir();
 
@@ -44,7 +54,7 @@ describe("resolveWebToken", () => {
     expect(token).toMatch(/^[0-9a-f]{64}$/);
     expect(fs.readFileSync(tokenFile(dir), "utf8").trim()).toBe(token);
     expectPrivate(tokenFile(dir));
-    expect(fs.readdirSync(dir)).toEqual(["web-token"]);
+    expect(fs.readdirSync(dir)).toEqual(["console-token"]);
     expect(resolveWebToken({ dir })).toBe(token);
   });
 
@@ -62,7 +72,7 @@ describe("resolveWebToken", () => {
     expect(token).toMatch(/^[0-9a-f]{64}$/);
     expect(fs.readFileSync(tokenFile(dir), "utf8").trim()).toBe(token);
     expectPrivate(tokenFile(dir));
-    expect(fs.readdirSync(dir)).toEqual(["web-token"]);
+    expect(fs.readdirSync(dir)).toEqual(["console-token"]);
   });
 
   it("serves the token another process published between its temp write and its link", () => {
@@ -76,7 +86,7 @@ describe("resolveWebToken", () => {
 
     expect(token).toBe(TOKEN_B);
     expect(fs.readFileSync(tokenFile(dir), "utf8").trim()).toBe(TOKEN_B);
-    expect(fs.readdirSync(dir)).toEqual(["web-token"]);
+    expect(fs.readdirSync(dir)).toEqual(["console-token"]);
   });
 
   it("tightens a group- or world-readable token file to 0600 and keeps the token", () => {

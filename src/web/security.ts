@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import os from "node:os";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { DEFAULT_WEB_HOST, webBaseUrl } from "../config/web-host.js";
+import { DEFAULT_WEB_HOST, WEB_LOOPBACK_NAME, webBaseUrl } from "../config/web-host.js";
 
 export interface WebSecurity {
   port: number;
@@ -47,7 +47,7 @@ export function createWebSecurity(
 export function isAllowedWebHost(host: string | undefined, port: number, security?: WebSecurity): boolean {
   if (!host) return false;
   const normalized = host.toLowerCase();
-  if (normalized === `127.0.0.1:${port}` || normalized === `localhost:${port}`) return true;
+  if (normalized === `127.0.0.1:${port}` || normalized === `localhost:${port}` || normalized === `${WEB_LOOPBACK_NAME}:${port}`) return true;
   if (!security || security.host === DEFAULT_WEB_HOST) return false;
 
   const name = hostHeaderName(host, port);
@@ -199,22 +199,29 @@ function sessionCookie(security: WebSecurity): string {
   return `${security.cookieName}=${security.token}; Path=/; Max-Age=${WEB_COOKIE_MAX_AGE_SECONDS}; HttpOnly; SameSite=Strict`;
 }
 
-// A cookie set for 127.0.0.1 is never sent to localhost (RFC 6265 5.1.3), so
-// pages live on 127.0.0.1 only and a localhost bookmark is sent there.
+// Pages live on codedeck.localhost only, so the session cookie is set for a
+// name no other local server answers to. A 127.0.0.1, [::1] or localhost bookmark,
+// token link included, is sent there, and the cookie an older console set
+// for that host is expired on the way, so the browser stops sending it to
+// the other servers on the machine.
 function redirectToCanonicalHost(
   request: IncomingMessage,
   response: ServerResponse,
   security: WebSecurity,
 ): boolean {
-  if (webBaseUrl(security.host, security.port) !== `http://${DEFAULT_WEB_HOST}:${security.port}`) return false;
-  if (request.headers.host?.toLowerCase() !== `localhost:${security.port}`) return false;
+  const canonical = `${WEB_LOOPBACK_NAME}:${security.port}`;
+  if (webBaseUrl(security.host, security.port) !== `http://${canonical}`) return false;
+  const host = request.headers.host?.toLowerCase();
+  const old = [`localhost:${security.port}`, `${DEFAULT_WEB_HOST}:${security.port}`, `[::1]:${security.port}`];
+  if (!host || !old.includes(host)) return false;
   let url: URL;
   try {
-    url = new URL(request.url || "/", `http://127.0.0.1:${security.port}`);
+    url = new URL(request.url || "/", `http://${canonical}`);
   } catch {
     return false;
   }
-  response.writeHead(302, { Location: `http://127.0.0.1:${security.port}${url.pathname}${url.search}` });
+  response.setHeader("Set-Cookie", `${security.cookieName}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict`);
+  response.writeHead(302, { Location: `http://${canonical}${url.pathname}${url.search}` });
   response.end();
   return true;
 }

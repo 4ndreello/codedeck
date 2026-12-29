@@ -71,7 +71,7 @@ describe("startWebServer", () => {
 
     expect(handle.address.address).toBe("127.0.0.1");
     expect(handle.port).toBe(handle.address.port);
-    expect(handle.baseUrl).toBe(`http://127.0.0.1:${handle.address.port}`);
+    expect(handle.baseUrl).toBe(`http://codedeck.localhost:${handle.address.port}`);
     expect(handle.initialUrl).toBe(`${handle.baseUrl}/?t=${handle.security.token}`);
 
     const home = await sessionFetch(handle)(`${handle.baseUrl}/`);
@@ -233,8 +233,8 @@ describe("listenWebServer", () => {
   }
 
   it.each([
-    ["0.0.0.0", "127.0.0.1"],
-    ["::", "127.0.0.1"],
+    ["0.0.0.0", "codedeck.localhost"],
+    ["::", "codedeck.localhost"],
     ["127.0.0.2", "127.0.0.2"],
     ["::1", "[::1]"],
   ])("binds to %s and advertises %s", async (host, urlHost) => {
@@ -260,7 +260,7 @@ describe("listenWebServer", () => {
     handles.push(handle);
 
     expect(handle.address.address).toBe("0.0.0.0");
-    expect(handle.baseUrl).toBe(`http://127.0.0.1:${handle.port}`);
+    expect(handle.baseUrl).toBe(`http://codedeck.localhost:${handle.port}`);
     expect(handle.security.host).toBe("0.0.0.0");
   });
 
@@ -273,7 +273,7 @@ describe("listenWebServer", () => {
 
     expect(process.listenerCount("SIGINT")).toBe(sigint);
     expect(process.listenerCount("SIGTERM")).toBe(sigterm);
-    expect(listening.baseUrl).toBe(`http://127.0.0.1:${listening.port}`);
+    expect(listening.baseUrl).toBe(`http://codedeck.localhost:${listening.port}`);
     expect(listening.security.port).toBe(listening.port);
     const response = await fetch(`${listening.baseUrl}/api/test`, {
       headers: { cookie: `codedeck_ui_token_${listening.port}=${listening.security.token}` },

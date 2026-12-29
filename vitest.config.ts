@@ -14,7 +14,8 @@ export default defineConfig({
   },
   test: {
     include: ["tests/**/*.test.ts"],
-    setupFiles: ["tests/helpers/windows-env.ts"],
+    // resolve-localhost resolves *.localhost to loopback as browsers do; see the file.
+    setupFiles: ["tests/helpers/windows-env.ts", "tests/helpers/resolve-localhost.ts"],
     environment: "node",
     // Starting a process costs several times more on Windows, and many tests do.
     testTimeout: process.platform === "win32" ? 20_000 : 5_000,

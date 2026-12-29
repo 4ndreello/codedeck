@@ -6,11 +6,18 @@ import { getPaths } from "../config/paths.js";
 const TOKEN_PATTERN = /^[0-9a-f]{64}\n?$/;
 
 export interface ResolveWebTokenOptions {
-  /** Directory holding `web-token`; defaults to the codedeck base directory. */
+  /** Directory holding the token file; defaults to the codedeck base directory. */
   dir?: string;
   /** Seam for the publishing `link`, so a test can lose the creation race on purpose. */
   link?: (existing: string, target: string) => void;
 }
+
+/**
+ * File of the console token. It was `web-token` while the console lived on
+ * 127.0.0.1, where the browser sent its cookie to every local server; the new
+ * name retires that token once, so a stale 127.0.0.1 cookie carries a dead one.
+ */
+export const WEB_TOKEN_FILE = "console-token";
 
 /**
  * The console token every web server on this machine shares, so a browser
@@ -18,7 +25,7 @@ export interface ResolveWebTokenOptions {
  * temp file and published with `link`, which never exposes a partial file.
  */
 export function resolveWebToken(options: ResolveWebTokenOptions = {}): string {
-  const file = path.join(options.dir ?? getPaths().base, "web-token");
+  const file = path.join(options.dir ?? getPaths().base, WEB_TOKEN_FILE);
   const stored = readToken(file);
   if (stored) return stored;
 
