@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.0](https://github.com/4ndreello/codedeck/compare/v0.13.0...v0.14.0) (2026-12-29)
+
+
+### Features
+
+* **web:** Search runs on the Runs page ([#200](https://github.com/4ndreello/codedeck/issues/200)) ([445c2f1](https://github.com/4ndreello/codedeck/commit/445c2f1861c3bce0b849cc0d9143c941b4127c1c))
+
 ## [0.13.0](https://github.com/4ndreello/codedeck/compare/v0.12.0...v0.13.0) (2026-12-29)
 
 
