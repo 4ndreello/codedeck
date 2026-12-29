@@ -5,6 +5,7 @@ import {
   MAX_ROLE_TIERS,
   resolveCooldownMinutes,
   resolveDroppedRoleTiers,
+  resolveLimitRetry,
   resolveRoleTiers,
   type CodedeckConfig,
 } from "../src/config/config.js";
@@ -224,5 +225,30 @@ describe("resolveCooldownMinutes", () => {
     expect(
       resolveCooldownMinutes({ tiers: { cooldownMinutes: "30" as unknown as number } }),
     ).toBe(60);
+  });
+});
+
+describe("resolveLimitRetry", () => {
+  const HOUR = 3_600_000;
+
+  it("is on for 12 hours unless told otherwise", () => {
+    expect(resolveLimitRetry()).toEqual({ enabled: true, maxWaitMs: 12 * HOUR });
+    expect(resolveLimitRetry({ limitRetry: {} })).toEqual({ enabled: true, maxWaitMs: 12 * HOUR });
+    expect(resolveLimitRetry({ limitRetry: { maxWaitHours: 1.5 } })).toEqual({ enabled: true, maxWaitMs: 1.5 * HOUR });
+  });
+
+  it("turns off only on an explicit false", () => {
+    expect(resolveLimitRetry({ limitRetry: { enabled: false } }).enabled).toBe(false);
+    expect(resolveLimitRetry({ limitRetry: { enabled: "no" } } as unknown as CodedeckConfig).enabled).toBe(true);
+  });
+
+  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY, "24", null])("reads maxWaitHours %s as the default", (value) => {
+    const config = { limitRetry: { maxWaitHours: value } } as unknown as CodedeckConfig;
+    expect(resolveLimitRetry(config).maxWaitMs).toBe(12 * HOUR);
+  });
+
+  it.each([true, "on", null, [1]])("reads limitRetry %s as the default", (value) => {
+    expect(resolveLimitRetry({ limitRetry: value } as unknown as CodedeckConfig))
+      .toEqual({ enabled: true, maxWaitMs: 12 * HOUR });
   });
 });

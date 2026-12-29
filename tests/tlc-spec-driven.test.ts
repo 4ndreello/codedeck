@@ -74,7 +74,9 @@ describe("tlc-spec-driven orchestrator default", () => {
 });
 
 describe("tlc-spec-driven script boundaries", () => {
-  it("rejects artifact paths outside the project root", () => {
+  // On Windows `python3` is often a stub that only opens the Store.
+  const hasPython = spawnSync("python3", ["-c", ""]).status === 0;
+  it.skipIf(!hasPython)("rejects artifact paths outside the project root", () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "codedeck-tlc-"));
     const projectRoot = path.join(tempRoot, "project");
     const outsideRoot = path.join(tempRoot, "outside");

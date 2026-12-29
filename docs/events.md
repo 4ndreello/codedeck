@@ -18,7 +18,7 @@ These changes stay inside v1, so consumers must ignore event types, failure code
 - a new failure `code`
 - a new optional field on an event or on the failure object
 
-- a new value for `message.role`, `file.changed.change` or `session.fallback.reason`: consumers must treat a value they do not know as unknown, not as an error
+- a new value for `message.role`, `file.changed.change` or `session.fallback.reason`, `session.waiting.reason`: consumers must treat a value they do not know as unknown, not as an error
 
 These are breaking and raise the version to 2:
 
@@ -49,9 +49,12 @@ Every event has `type`, `sessionId` (CodeDeck's session ID) and `timestamp` (ISO
 | `session.completed` | | `reason`, `exitCode` |
 | `session.failed` | `error` | `failure`, `exitCode` |
 | `session.fallback` | `from { harness, model }`, `to { harness, model }`, `reason` (`USAGE_LIMIT`, `COOLDOWN`), `tier` | |
+| `session.waiting` | `reason` (`USAGE_LIMIT`), `until`, `attempt`, `since` (ISO 8601 instants, `attempt` from 1) | |
 | `error` | `error` | |
 
-A session's log can hold more than one terminal event (`session.completed` or `session.failed`): a tier that hits `USAGE_LIMIT` writes its `session.failed` before the next tier takes over, and `send` starts a new turn on a finished session under the same ID. The last terminal event is the outcome, and the session's `status` and `failure` (`codedeck show <id> --json`) are authoritative. A harness that dies without a terminal event gets a synthesized `session.failed`; it is never reported as `session.completed`.
+A session's log can hold more than one terminal event (`session.completed` or `session.failed`): a tier that hits `USAGE_LIMIT` writes its `session.failed` before the next tier takes over, a session that waits out a usage limit writes its `session.failed` right before each `session.waiting`, and `send` starts a new turn on a finished session under the same ID. The last terminal event is the outcome, and the session's `status` and `failure` (`codedeck show <id> --json`) are authoritative. A harness that dies without a terminal event gets a synthesized `session.failed`; it is never reported as `session.completed`.
+
+`session.waiting` means the account is out of quota and no other tier is left. The session is still active (`status: idle`, with `retryAt` equal to `until`), it continues by itself at `until`, and `run` and `wait` keep blocking. Live followers get only the `session.waiting`, never the `session.failed` before it. `attempt` counts the waits since the session last ran a tool or got a new message, and `since` is when the first of them began.
 
 `usage.updated` with `incremental: true` is a delta for one step; without it, the usage is the session's running total.
 
@@ -81,7 +84,7 @@ A session's log can hold more than one terminal event (`session.completed` or `s
 | `USAGE_LIMIT` | `infra` | true | the harness account hit its usage limit; may carry `resetsAt` |
 | `UNKNOWN` | `harness` | true | an error with no known signature: a harness-reported error none of the patterns match, a driver exception, or a start failure with no system error code |
 
-`USAGE_LIMIT` is detected for codex, antigravity and opencode, the harnesses with captured samples.
+`USAGE_LIMIT` is detected for claude, codex, antigravity and opencode, the harnesses with captured samples.
 
 ## Exit codes
 
@@ -92,4 +95,4 @@ A session's log can hold more than one terminal event (`session.completed` or `s
 | 0 | completed or stopped, or interrupted without an infra failure |
 | 1 | `blame: task`, or a failed or orphaned session with no `failure`: change the task |
 | 2 | `blame: harness` (failed or orphaned): the harness crashed; resume with `send` or retry when `retryable` |
-| 3 | `blame: infra`: no tier left after `USAGE_LIMIT`, daemon, worktree, spawn, or an `interrupted` session after shutdown. Also CLI usage errors before a session starts (no effort bound, invalid model or effort, unknown card) and a session `wait` cannot look up |
+| 3 | `blame: infra`: no tier left after `USAGE_LIMIT` and no wait for the reset, daemon, worktree, spawn, or an `interrupted` session after shutdown. Also CLI usage errors before a session starts (no effort bound, invalid model or effort, unknown card) and a session `wait` cannot look up |

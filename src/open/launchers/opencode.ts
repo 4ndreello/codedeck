@@ -84,7 +84,7 @@ export function buildInlineConfig(
   pluginDir: string,
   role: Role,
   mode: OrchestratorMode = DISPATCHER_PRESET,
-  options?: { config?: CodedeckConfig; explicit?: AutocompactExplicit },
+  options?: { config?: CodedeckConfig; explicit?: AutocompactExplicit; model?: string; effort?: string },
 ): string {
   const { agentBody, ultra } = resolveRoleContract(pluginDir, role, mode);
   const orchestratorProse = role === "orchestrator" ? composeOrchestratorProse(mode) : "";
@@ -99,6 +99,7 @@ export function buildInlineConfig(
         : cfg.enabled === false
           ? false
           : true;
+  const agentModel = options?.model ? withOpencodeVariant(options.model, options.effort).model : undefined;
 
   // OpenCode owns the overflow trigger, so Claude's token, cap, and percent
   // settings have no equivalent here and stay unmapped.
@@ -108,6 +109,7 @@ export function buildInlineConfig(
       [agentName(role)]: {
         mode: "primary",
         description: `CodeDeck ${role}`,
+        ...(agentModel !== undefined ? { model: agentModel } : {}),
         prompt: orchestratorProse ? `${agentBody}\n\n${orchestratorProse}` : agentBody,
         permission: rolePermission(role, mode),
       },
@@ -119,7 +121,7 @@ export function buildInlineConfig(
   });
 }
 
-const MODEL_SHAPE = /^[^/\s]+\/[^/\s]+(?:\/[^/\s]+)*$/;
+const MODEL_SHAPE = /^[^/#\s]+\/[^/#\s]+(?:\/[^/#\s]+)*(?:#[^\s#]+)?$/;
 
 export function buildArgs(
   role: Role,

@@ -8,7 +8,6 @@ import { createNowLoader, createNowRoutes, type NowDependencies } from "../../we
 import { createShellRoutes, type ShellRoutesOptions } from "../../web/shell-routes.js";
 import { createSessionActionRoutes } from "../../web/session-actions-routes.js";
 import { createFontRoutes } from "../../web/font-routes.js";
-import { renderNowPage } from "../../web/now-page.js";
 import { renderRunsPage } from "../../web/runs-page.js";
 import type { launchWebPage } from "../web-launch.js";
 
@@ -45,6 +44,18 @@ function page(path: string, render: () => string): WebRoute {
   };
 }
 
+/** Runs is the home of the console; the old Sessions address leads there too. */
+function toRuns(path: string): WebRoute {
+  return {
+    path,
+    kind: "page",
+    handler: (_request, response) => {
+      response.writeHead(303, { Location: "/runs" });
+      response.end();
+    },
+  };
+}
+
 export function createUiRoutes(dependencies: UiRoutesDependencies = {}): WebRoute[] {
   // One loader for /api/now, /api/shell and /api/sessions, so the three share
   // the per-session cache of last messages and diffs.
@@ -54,18 +65,10 @@ export function createUiRoutes(dependencies: UiRoutesDependencies = {}): WebRout
     now: dependencies.sessions?.now,
     ...dependencies.now,
   });
-  const sessionsRedirect: WebRoute = {
-    path: "/sessions",
-    kind: "page",
-    handler: (_request, response) => {
-      response.writeHead(303, { Location: "/runs" });
-      response.end();
-    },
-  };
   return [
-    page("/", renderNowPage),
+    toRuns("/"),
     page("/runs", renderRunsPage),
-    sessionsRedirect,
+    toRuns("/sessions"),
     ...createSessionsRoutes({ ...dependencies.sessions, loadNow }).filter((route) => route.path !== "/sessions"),
     ...createNowRoutes(loadNow),
     ...createShellRoutes({ ...dependencies.shell, loadNow }),

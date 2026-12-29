@@ -581,6 +581,9 @@ export { registerOpenCommand } from "../definitions/open.js";
 
 /** The body of `open`, loaded only when the command runs (see src/cli/definitions/open.ts). */
 export async function runOpenCommand(roleArg: string | undefined, opts: OpenFlags, command: Command): Promise<void> {
+  console.error(
+    `Warning: \`${getCliName()} open\` is deprecated. Orchestrate via /use-codedeck in your host app and dispatch workers with \`${getCliName()} run --role <role>\`.`,
+  );
   const invocation = getInvocation(command, roleArg);
   const autocompact = parseAutocompact(opts.autocompact);
   // Launching does not open the wizard. `codedeck setup` is where users
@@ -743,7 +746,7 @@ export async function runOpenCommand(roleArg: string | undefined, opts: OpenFlag
               pluginDir,
               role,
               orchestratorMode,
-              { config, explicit: autocompact },
+              { config, explicit: autocompact, model, effort: openEffort },
             ),
             ...(tuiDir !== undefined ? { OPENCODE_CONFIG_DIR: tuiDir } : {}),
           },

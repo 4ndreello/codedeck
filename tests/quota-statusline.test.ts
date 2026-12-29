@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { BASH } from "./helpers/platform.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const statusline = path.join(root, "plugin", "statusline.sh");
@@ -39,7 +40,7 @@ async function runStatusline(payload: Record<string, unknown>, codedeckDir: stri
   const env: NodeJS.ProcessEnv = { ...process.env, CODEDECK_DIR: codedeckDir };
   delete env.CODEDECK_RUN_ID;
   return new Promise((resolve, reject) => {
-    const child = spawn("bash", [statusline], {
+    const child = spawn(BASH, [statusline], {
       cwd: root,
       env,
       stdio: ["pipe", "pipe", "pipe"],

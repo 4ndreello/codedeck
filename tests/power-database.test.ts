@@ -86,10 +86,12 @@ describe("power sqlite wal handling", () => {
     try {
       const row = reopened
         .getHandle()
-        .prepare("SELECT harness, until, reason, updated_at FROM harness_cooldowns WHERE harness = ?")
+        .prepare("SELECT harness, provider, until, reason, updated_at FROM provider_cooldowns WHERE harness = ?")
         .get("codex") as Record<string, unknown>;
+      // Opening moves the row to its successor, as a whole-harness cooldown.
       expect(row).toEqual({
         harness: "codex",
+        provider: "",
         until: "2026-12-20T00:00:00.000Z",
         reason: "USAGE_LIMIT",
         updated_at: "2026-12-19T23:00:00.000Z",

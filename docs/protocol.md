@@ -32,9 +32,10 @@ stream para aguardar sem polling no consumidor.
 `session.failed` pode incluir `failure` com `code`, `blame` (`harness`, `task`
 ou `infra`) e `retryable`; agentes não precisam interpretar texto de erro.
 Para limite de conta, `failure.code` é `USAGE_LIMIT` (`blame: "infra"`,
-`retryable: true`, exit code `3` quando não há fallback restante) e pode trazer
-`resetsAt` em ISO 8601 quando o harness informa o tempo de reset. A detecção de
-`USAGE_LIMIT` cobre apenas `codex`, `antigravity` e `opencode`.
+`retryable: true`, exit code `3` quando não há fallback restante nem espera pelo
+reset) e pode trazer `resetsAt` em ISO 8601 quando o harness informa o tempo de
+reset. A detecção de `USAGE_LIMIT` cobre `claude`, `codex`, `antigravity` e
+`opencode`.
 
 Os eventos seguem o schema v1 ([events.md](events.md)): todo evento persistido
 ou enviado pelo socket traz `schemaVersion: 1`, inclusive os gravados antes do
@@ -61,8 +62,63 @@ para o cooldown quando a falha não informa `resetsAt`.
 - `session.list`: inclui `originAgent` (harness do primeiro `from`) nas sessões
   que tiveram `session.fallback`. Aceita `limit` (inteiro de 1 a 1000, padrão
   100): quantas sessões devolver, das mais recentes para as mais antigas.
-- `doctor`: inclui `cooldowns` (lista de `{ harness, until, reason?, updatedAt }`)
-  com os cooldowns ativos no SQLite (`harness_cooldowns`).
+- `doctor`: inclui `cooldowns` (lista de
+  `{ harness, provider?, until, reason?, updatedAt }`) com os cooldowns ativos no
+  SQLite (`provider_cooldowns`). `provider` só aparece no opencode, onde o limite
+  vale para o provider do modelo e não para o harness inteiro.
+
+## Espera do limite de uso
+
+Sem próximo tier, uma sessão que bate em `USAGE_LIMIT` espera o reset em vez de
+falhar. `limitRetry` no `config.json` controla isso: `enabled` (padrão `true`) e
+`maxWaitHours` (padrão `12`, contado da primeira espera sem progresso).
+
+- A linha fica `idle` com `retryAt` (ISO 8601), sem `pid` e sem `failure`.
+  `idle` com `retryAt` quer dizer "volta sozinha", não "parada".
+- `session.waiting`: evento não terminal com `reason` (`"USAGE_LIMIT"`), `until`
+  (igual a `retryAt`), `attempt` e `since`. O `session.failed` do limite fica
+  gravado logo antes dele, mas só o `session.waiting` vai para os assinantes.
+- No horário, o daemon manda um novo turno para a mesma conversa nativa. O
+  `turn.started` que ele abre sozinho traz `raw.continuation: true`. Se o tier
+  atual segue sem cota e outro abriu, a sessão muda para ele com um
+  `session.fallback`.
+- `session.send` numa sessão em espera responde `queued: true` e sai depois do
+  turno retomado. `session.stop` cancela a espera. Se o harness antigo ainda pode
+  estar vivo e a plataforma não prova de quem é o PID (Windows, macOS), a sessão
+  fica `stopped` do mesmo jeito e a resposta é o erro `STOP_UNSAFE` com o PID.
+- A espera é só a linha no banco: sobrevive ao restart do daemon, e uma sessão
+  que venceu com ele parado retoma no boot.
+
+## Noite (`night.*`)
+
+`codedeck night` é uma sessão `orchestrator` que o daemon acorda sempre que ela para,
+até `until`. O contrato dela é `plugin/night.md`.
+
+| Método | Params | Resposta |
+|--------|--------|----------|
+| `night.start` | `{ project, cwd, until, goal? }` (`until` em ISO 8601, nas próximas 24 horas) | `NightView` |
+| `night.get` | `{ project }` | `NightView` da noite em andamento, ou da última |
+| `night.stop` | `{ project }` | `NightView`; o horário passa a ser agora e a rodada de fechamento ainda acontece |
+
+- `NightView`: `{ night, session, workers, cards, notes }`. `notes` são as notas do card
+  da noite, ou seja, o relatório.
+- `night.start` devolve também `warnings`, o que não vai funcionar nesta noite: push, `gh`
+  ou um papel no codex com sandbox. A noite começa do mesmo jeito.
+- As sessões da noite em andamento rodam com `plugin/night-guard` na frente do PATH,
+  menos no Windows.
+- Cada rodada aberta pelo daemon é um `turn.started` com `raw.continuation: true`.
+- Com worker rodando, a próxima rodada vem quando um termina, ou em 30 minutos.
+- Uma rodada que falha, que não deixa worker rodando ou cujos workers falharam todos não
+  rendeu. A primeira ganha outra na hora; as seguidas esperam 1, 2, 4... até 30 minutos
+  (`night.idleTurns` conta). Da terceira seguida em diante, um orquestrador que falhou
+  recomeça do contrato numa conversa nova.
+- Depois da rodada de fechamento, os workers têm até 30 minutos depois de `until`. Vale
+  também sem ela, quando o orquestrador espera o limite de uso no fim da noite. Aí o
+  daemon para o orquestrador e todas as sessões abaixo dele.
+- `session.stop` no orquestrador encerra a noite também entre duas rodadas.
+- `night.endedAt` e `night.outcome` (`deadline` ou `stopped`) marcam o fim.
+- Erros: `ROLE_NOT_BOUND` (papel `orchestrator` sem harness), `NIGHT_ACTIVE` (uma noite
+  por projeto), `NIGHT_NOT_FOUND`, `INVALID_REQUEST`.
 
 Processos de harness são destacados e escrevem em `~/.codedeck/logs/`; se o
 daemon reiniciar, ele reatacha pelo PID + identidade de início persistidos e
@@ -203,7 +259,7 @@ Erros:
 | --- | --- | --- |
 | `WEB_LISTEN_FAILED` | a porta pedida está ocupada (o CLI imprime `Failed to listen on <host>:<port>: ...`, com IPv6 entre colchetes, e sai com 1) | `{ "port": n }` |
 | `WEB_START_FAILED` | o filho morreu antes do handshake, não respondeu em 5 s ou mandou um handshake inválido | |
-| `WEB_BAD_ENTRY` | `entry` não é absoluto, não termina em `/web/child.js` ou não existe | |
+| `WEB_BAD_ENTRY` | `entry` não é absoluto, não termina em `/web/child.js` (no Windows, também com `\`) ou não existe | |
 | `WEB_BAD_HOST` | `host` ou `preferredHost` não é um endereço IP aceito por `net.isIP`; o supervisor retorna o erro antes de parar o filho atual | |
 
 Ciclo de vida do filho:

@@ -34,9 +34,13 @@ const EMPTY_CELL = "-";
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
 
 // Status buckets, matching the web canvas. working and starting are "working";
-// needs_input is "waiting for you"; everything else is finished.
+// needs_input is "waiting for you"; idle is waiting for quota; everything else
+// is finished.
 const LIVE = new Set(["working", "starting"]);
 const WAIT = new Set(["needs_input"]);
+// Still going, so neither history nor a stopped clock. An idle row has run out
+// of quota and resumes by itself.
+const ACTIVE = new Set([...LIVE, ...WAIT, "idle"]);
 
 // Vocabulary for the drawing. Unknown statuses and harnesses fall back to the
 // raw value or a generic glyph, never to undefined. These maps are keyed by
@@ -51,6 +55,7 @@ const STATUS_WORD = vocab({
   working: "Working",
   starting: "Starting",
   needs_input: "Waiting for you",
+  idle: "Usage limit",
   completed: "Completed",
   stopped: "Paused",
   failed: "Failed",
@@ -268,7 +273,7 @@ function cardElapsed(row: Partial<PaneRow>, now: number): string {
   const createdAt = Date.parse(row.createdAt);
   if (!Number.isFinite(createdAt)) return "";
 
-  const live = LIVE.has(row.status ?? "") || WAIT.has(row.status ?? "");
+  const live = ACTIVE.has(row.status ?? "");
   const endAt = live
     ? now
     : typeof row.updatedAt === "string"
@@ -341,13 +346,14 @@ function draw(snapshot: PaneSnapshot, columns: number, limit: number | undefined
   if (rows.length === 0 && orchestrator === undefined) return [];
 
   const workerTotal = rows.length + hidden;
-  const isLive = (row: Partial<PaneRow>) => LIVE.has(row.status ?? "") || WAIT.has(row.status ?? "");
+  const isLive = (row: Partial<PaneRow>) => ACTIVE.has(row.status ?? "");
   const working = rows.filter((row) => LIVE.has(row.status ?? "")).length;
   const waiting = rows.filter((row) => WAIT.has(row.status ?? "")).length;
+  const live = rows.filter(isLive).length;
   // The overflow is reported by count only, its statuses are not in the
   // snapshot, so it is folded into "finished": the most recently touched
   // sessions are the live ones and stay inside the budget.
-  const finished = Math.max(0, workerTotal - working - waiting);
+  const finished = Math.max(0, workerTotal - live);
 
   const W = Math.trunc(columns);
   const IN = W - 2;

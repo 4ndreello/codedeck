@@ -69,6 +69,8 @@ export interface StartOptions {
   // Incremented on each USAGE_LIMIT fallback so rotated logs do not collide
   // with prior tier source keys in the event store.
   logGeneration?: number;
+  // Added to the harness's environment, over the daemon's own.
+  env?: NodeJS.ProcessEnv;
 }
 
 export interface DriverSession {
@@ -88,6 +90,8 @@ export interface DriverSession {
   fast?: boolean;
   sandbox?: CodexSandbox;
   dangerouslyBypassApprovalsAndSandbox?: boolean;
+  // Environment of the next turn (see StartOptions.env).
+  env?: NodeJS.ProcessEnv;
   // opaque handle for driver to store process etc
   handle?: unknown;
 }
@@ -138,6 +142,11 @@ export interface ReattachRequest {
   logOffset?: number;
   stderrOffset?: number;
   logGeneration?: number;
+  // The process ended with the daemon, unseen: a Windows logoff or shutdown,
+  // or a reboot. Its PID may be a stranger's by now and must not be watched
+  // or signaled, and a log without a terminal frame means interrupted, not
+  // crashed.
+  lostToShutdown?: boolean;
 }
 
 export interface DriverRegistry {

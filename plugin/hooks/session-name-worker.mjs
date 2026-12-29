@@ -68,6 +68,8 @@ function runHaiku(prompt) {
       child = spawn(bin, ["-p", buildHaikuPrompt(prompt), "--model", "haiku"], {
         env: { ...childEnvironment(), MISE_QUIET: "1" },
         stdio: ["ignore", "pipe", "ignore"],
+        // Detached means no console, so Windows would open a window for claude.
+        windowsHide: true,
       });
     } catch {
       finish(undefined);

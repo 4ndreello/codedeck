@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Daemon } from "../src/daemon/daemon.js";
 import type { AgentEvent } from "../src/core/events.js";
 import type { FailureInfo } from "../src/core/errors.js";
-import { processStartTime } from "../src/utils/process.js";
+import { processStartTime, startTimeSupported } from "../src/utils/process.js";
 import { makeTempDir, removeTempDir, seam, seed } from "./helpers/daemon-seam.js";
 
 // The df94 incident: the event loop died on "database is locked" and marked
@@ -80,7 +80,7 @@ function seedLockedFailure(id: string, pid: number, pidStartTime: string | undef
 }
 
 function deadPid(): number {
-  return spawnSync("true").pid!;
+  return spawnSync(process.execPath, ["-e", ""]).pid!;
 }
 
 describe("healing sessions failed by a locked store", { timeout: 15000 }, () => {
@@ -109,10 +109,11 @@ describe("healing sessions failed by a locked store", { timeout: 15000 }, () => 
     for (const event of healed) expect(event.timestamp).toBe(endedAt.toISOString());
   });
 
-  it("reattaches a live harness and keeps it working", async () => {
+  // Needs a readable start time to tell the live process from a stranger.
+  it.skipIf(!startTimeSupported())("reattaches a live harness and keeps it working", async () => {
     daemon = new Daemon();
     writeLog("s-live", ndjson([...firstTurn, secondTurn[0]!]));
-    child = spawn("sleep", ["30"], { stdio: "ignore" });
+    child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30_000)"], { stdio: "ignore" });
     const pid = child.pid!;
     await vi.waitFor(() => expect(processStartTime(pid)).toBeDefined());
     seedLockedFailure("s-live", pid, processStartTime(pid));

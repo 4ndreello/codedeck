@@ -581,8 +581,10 @@ describe("setup config persistence", () => {
     const file = getPaths().configFile;
     expect(first.code).toBe(0);
     expect(fs.existsSync(file)).toBe(true);
-    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
-    expect(fs.statSync(path.dirname(file)).mode & 0o777).toBe(0o700);
+    if (process.platform !== "win32") {
+      expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+      expect(fs.statSync(path.dirname(file)).mode & 0o777).toBe(0o700);
+    }
     const firstBytes = fs.readFileSync(file, "utf8");
     const firstMtime = fs.statSync(file).mtimeMs;
 
@@ -610,7 +612,8 @@ describe("setup config persistence", () => {
     const fsync = vi.spyOn(fs, "fsyncSync");
     try {
       expect(saveConfig({ defaultModel: "fsync" })).toBe(true);
-      expect(fsync).toHaveBeenCalledTimes(2);
+      // Windows refuses to fsync a directory.
+      expect(fsync).toHaveBeenCalledTimes(process.platform === "win32" ? 1 : 2);
     } finally {
       fsync.mockRestore();
     }
@@ -653,7 +656,8 @@ describe("setup config persistence", () => {
     expect(discover).not.toHaveBeenCalled();
   });
 
-  it("does not follow a symlink at the canonical target", async () => {
+  // Creating a file symlink takes a privilege on Windows.
+  it.skipIf(process.platform === "win32")("does not follow a symlink at the canonical target", async () => {
     const file = getPaths().configFile;
     const outside = path.join(path.dirname(file), "outside.json");
     fs.writeFileSync(outside, serializeConfig({ defaultModel: "outside" }), "utf8");

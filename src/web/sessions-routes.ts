@@ -1,6 +1,6 @@
 import type { ServerResponse } from "node:http";
 import type { AgentEvent } from "../core/events.js";
-import { isActiveStatus, type Session, type SessionStatus } from "../core/session.js";
+import { formatRetryAt, isActiveStatus, isWaitingOnLimit, type Session, type SessionStatus } from "../core/session.js";
 import { IpcClient } from "../daemon/ipc.js";
 import type { WebPageLink } from "./brand.js";
 import type { NeedKind, NowSnapshot } from "./now-routes.js";
@@ -40,10 +40,15 @@ export interface SessionNode {
   activity: string;
   /** Why this session waits for the user, when it does. */
   need: NeedKind | null;
+  /** The question or the failure behind `need`, in words. */
+  needDetail?: string | null;
+  /** Commit the session started from; its changes are read against it. */
+  baseCommit?: string | null;
   children: SessionNode[];
 }
 
 export interface SessionRun {
+  /** The run id, or `dir:<directory>` for a directory group. The same on every listing. */
   runId: string;
   /** Set when the run groups unlinked sessions by working directory. */
   directory: string | null;
@@ -123,7 +128,7 @@ export function toolArgument(input: unknown): string {
 }
 
 /** What a session is doing, read from its latest events (oldest first). */
-export function describeActivity(session: Pick<SessionLike, "status" | "lastEvent" | "failure">, events: readonly AgentEvent[]): string {
+export function describeActivity(session: Pick<SessionLike, "status" | "lastEvent" | "failure" | "retryAt">, events: readonly AgentEvent[]): string {
   const status = session.status as SessionStatus;
   if (!isActiveStatus(status)) {
     if (session.failure?.code === "USAGE_LIMIT") {
@@ -135,6 +140,7 @@ export function describeActivity(session: Pick<SessionLike, "status" | "lastEven
     return clip(session.lastEvent ?? status);
   }
   if (status === "needs_input") return "waiting for input";
+  if (isWaitingOnLimit(session)) return `usage limit, retrying at ${formatRetryAt(session.retryAt)}`;
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
     switch (event.type) {
@@ -188,6 +194,7 @@ export function describeEvent(event: AgentEvent): EventLine | null {
     case "session.completed": return line("completed", event.reason ?? "");
     case "session.failed": return line("failed", event.failure?.code ? `${event.failure.code}: ${event.error}` : event.error);
     case "session.fallback": return line("fallback", `${event.from.harness}/${event.from.model} -> ${event.to.harness}/${event.to.model} (${event.reason})`);
+    case "session.waiting": return line("usage limit", `retrying at ${formatRetryAt(event.until, new Date(event.timestamp))} (attempt ${event.attempt})`);
     case "error": return line("error", event.error);
     default: return null;
   }
@@ -227,6 +234,7 @@ function toNode(session: SessionLike, activity: string): SessionNode {
       : null,
     path: session.worktree || session.cwd || null,
     branch: session.branch ?? null,
+    baseCommit: session.baseCommit ?? null,
     createdAt: iso(session.createdAt),
     updatedAt: iso(session.updatedAt),
     completedAt: session.completedAt ? iso(session.completedAt) : null,
@@ -289,7 +297,9 @@ export function buildSessionTree(sessions: readonly SessionLike[], activities: R
   const result: SessionRun[] = [];
   for (const [key, roots] of runs) {
     const directory = key.startsWith("dir:") ? key.slice(4) : null;
-    const runId = directory === null ? key.slice(4) : roots[0].runId;
+    // The first root changes whenever a worker starts or ends, so a directory
+    // group is identified by its directory: a selected run stays selected.
+    const runId = directory === null ? key.slice(4) : key;
     sortTree(roots);
     const all = flatten(roots);
     result.push({
@@ -439,7 +449,7 @@ export function createSessionsRoutes(options: SessionsRoutesOptions = {}): WebRo
             nowSnapshot(options.loadNow),
             all || !options.loadNow ? listSessions(all, limit + 1) : undefined,
           ]);
-          const needs = new Map((current?.needsYou ?? []).map((item) => [item.id, item.kind]));
+          const needs = new Map((current?.needsYou ?? []).map((item) => [item.id, item]));
           // The Now snapshot was built from the same default listing: answer
           // from its tree instead of listing and reading events again. With
           // all=1 only the sessions it did not cover are read.
@@ -453,7 +463,11 @@ export function createSessionsRoutes(options: SessionsRoutesOptions = {}): WebRo
             const sessions = more ? page.slice(0, limit) : page;
             snapshot = { ...await snapshotFromSessions(sessions, recentEvents, now, shared ? activeActivities(shared) : undefined), more, limit };
           }
-          for (const node of snapshot.runs.flatMap((run) => flatten(run.roots))) node.need = needs.get(node.id) ?? null;
+          for (const node of snapshot.runs.flatMap((run) => flatten(run.roots))) {
+            const need = needs.get(node.id);
+            node.need = need?.kind ?? null;
+            node.needDetail = need?.detail ?? null;
+          }
           writeJson(response, 200, snapshot);
         } catch (error) {
           writeJson(response, 500, { error: error instanceof Error ? error.message : String(error) });

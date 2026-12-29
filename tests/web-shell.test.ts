@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { SHELL_CSS, SHELL_SCRIPT, renderShell } from "../src/web/shell.js";
 import { FakeElement, jsonResponse, runPageScript, type FakeFetch } from "./helpers/page-script.js";
 
-const SELECTORS = ['[data-count="needsYou"]', '[data-count="runningRuns"]', "[data-daemon]"];
+const SELECTORS = ['[data-count="runningRuns"]', "[data-daemon]"];
 
 function sidebar(html: string): string {
   return html.slice(html.indexOf("<aside"), html.indexOf("</aside>"));
@@ -86,32 +86,32 @@ describe("sidebar script", () => {
     } });
     await page.settle();
     expect(seen).toEqual(["Daemon running"]);
-    expect(page.elements.get('[data-count="needsYou"]')!.textContent).toBe("2");
+    expect(page.elements.get('[data-count="runningRuns"]')!.textContent).toBe("1");
     expect(page.elements.get("[data-daemon]")!.textContent).toBe("Daemon running \u00b7 5/6 harnesses");
   });
 });
 
 describe("renderShell", () => {
-  it("lists Now, Runs, Review, Usage and Setup in that order", () => {
-    const links = [...sidebar(renderShell({ active: "/", title: "Now", detail: "" })).matchAll(/<nav[^>]*>(.*)<\/nav>/gs)][0][1];
+  it("lists Runs, Review, Usage and Setup in that order", () => {
+    const links = [...sidebar(renderShell({ active: "/runs", title: "Runs", detail: "" })).matchAll(/<nav[^>]*>(.*)<\/nav>/gs)][0][1];
     expect([...links.matchAll(/<a href="([^"]+)"[^>]*>.*?<span>([^<]+)<\/span>/g)].map((match) => [match[2], match[1]])).toEqual([
-      ["Now", "/"], ["Runs", "/runs"], ["Review", "/review"], ["Usage", "/usage"], ["Setup", "/setup"],
+      ["Runs", "/runs"], ["Review", "/review"], ["Usage", "/usage"], ["Setup", "/setup"],
     ]);
   });
 
-  it.each(["/", "/runs", "/review", "/usage", "/setup"] as const)("marks only %s as the current page", (active) => {
+  it.each(["/runs", "/review", "/usage", "/setup"] as const)("marks only %s as the current page", (active) => {
     const html = sidebar(renderShell({ active, title: "x", detail: "" }));
     expect([...html.matchAll(/<a href="([^"]+)" aria-current="page"/g)].map((match) => match[1])).toEqual([active]);
   });
 
   it("shows the logo and a disabled New run control", () => {
-    const html = sidebar(renderShell({ active: "/", title: "Now", detail: "" }));
+    const html = sidebar(renderShell({ active: "/runs", title: "Runs", detail: "" }));
     expect(html).toContain('aria-label="CodeDeck home"');
     expect(html).toMatch(/aria-disabled="true"[^>]*>.*New run/s);
   });
 
   it("places an empty quota widget above the daemon line and carries the harness logos", () => {
-    const html = sidebar(renderShell({ active: "/", title: "Now", detail: "" }));
+    const html = sidebar(renderShell({ active: "/runs", title: "Runs", detail: "" }));
     const quota = html.indexOf('<div class="quota" data-quota></div>');
     const daemon = html.indexOf('<p class="daemon" data-daemon></p>');
     expect(quota).toBeGreaterThan(-1);
@@ -121,14 +121,14 @@ describe("renderShell", () => {
   });
 
   it("mounts a hidden fixed quota card outside the shell columns", () => {
-    const html = renderShell({ active: "/", title: "Now", detail: "" });
+    const html = renderShell({ active: "/runs", title: "Runs", detail: "" });
     expect(html).toContain('</main></div>\n<div id="quota-popover" class="quota-pop" role="region" aria-labelledby="quota-title" hidden></div>');
     expect(sidebar(html)).not.toContain('id="quota-popover"');
     expect(SHELL_CSS).toMatch(/\.quota-pop \{ position: fixed;/);
   });
 
   it("renders the list column only when a list is given", () => {
-    const withList = renderShell({ active: "/", title: "Now", list: "<p>LIST</p>", detail: "<p>DETAIL</p>" });
+    const withList = renderShell({ active: "/runs", title: "Runs", list: "<p>LIST</p>", detail: "<p>DETAIL</p>" });
     expect(withList).toContain('<section class="list-col" aria-label="List"><p>LIST</p></section>');
     expect(withList).toContain('<main class="detail-col"><p>DETAIL</p></main>');
     const without = renderShell({ active: "/usage", title: "Usage", detail: "<p>DETAIL</p>" });
@@ -138,8 +138,8 @@ describe("renderShell", () => {
 
   it("does not duplicate the harness sprite when the page already carries one", () => {
     const page = renderShell({
-      active: "/",
-      title: "Now",
+      active: "/runs",
+      title: "Runs",
       list: '<svg class="sprite"><symbol id="hi-claude"></symbol></svg>',
       detail: "",
     });
@@ -157,11 +157,11 @@ describe("renderShell", () => {
   });
 
   it("references no other origin", () => {
-    expect(renderShell({ active: "/", title: "Now", list: "", detail: "" })).not.toMatch(/https?:\/\//);
+    expect(renderShell({ active: "/runs", title: "Runs", list: "", detail: "" })).not.toMatch(/https?:\/\//);
   });
 
   it("escapes the title", () => {
-    expect(renderShell({ active: "/", title: "<b>", detail: "" })).toContain("<title>&lt;b&gt; · CodeDeck</title>");
+    expect(renderShell({ active: "/runs", title: "<b>", detail: "" })).toContain("<title>&lt;b&gt; · CodeDeck</title>");
   });
 });
 
@@ -177,7 +177,6 @@ describe("shell script", () => {
     });
     await page.settle();
     expect(urls).toEqual(["/api/shell"]);
-    expect(page.elements.get('[data-count="needsYou"]')?.textContent).toBe("3");
     expect(page.elements.get('[data-count="runningRuns"]')?.textContent).toBe("2");
     expect(page.elements.get("[data-daemon]")?.textContent).toBe("Daemon running · 4/6 harnesses");
   });
@@ -213,6 +212,7 @@ describe("shell script", () => {
           cooldown: {
             until: new Date(now + ((1 * 3600 + 12 * 60 + 5) * 1000)).toISOString(),
             reason: "USAGE_LIMIT",
+            provider: "opencode-go",
           },
         },
         {
@@ -345,13 +345,13 @@ describe("shell script", () => {
     let calls = 0;
     const page = runPageScript(SHELL_SCRIPT, {
       selectors: SELECTORS,
-      fetch: async () => { calls++; return jsonResponse({ needsYou: calls, runningRuns: 0, harnesses: { detected: 1, total: 6 } }); },
+      fetch: async () => { calls++; return jsonResponse({ needsYou: 0, runningRuns: calls, harnesses: { detected: 1, total: 6 } }); },
     });
     await page.settle();
     expect(page.timers.map((timer) => timer.ms)).toEqual([10000]);
     page.timers[0].fn();
     await page.settle();
-    expect(page.elements.get('[data-count="needsYou"]')?.textContent).toBe("2");
+    expect(page.elements.get('[data-count="runningRuns"]')?.textContent).toBe("2");
   });
 
   it.each([

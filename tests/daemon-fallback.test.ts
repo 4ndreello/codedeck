@@ -14,7 +14,7 @@ import type { AgentEvent, SessionFallbackEvent } from "../src/core/events.js";
 import type { FailureInfo } from "../src/core/errors.js";
 import * as roles from "../src/core/roles.js";
 import { resolvePluginDir, resolveRolePrompt } from "../src/core/roles.js";
-import { processStartTime } from "../src/utils/process.js";
+import { processStartTime, startTimeSupported } from "../src/utils/process.js";
 import type { AgentId } from "../src/core/session.js";
 import {
   fakeSocket,
@@ -866,7 +866,8 @@ describe("Daemon harness tier fallback (TIER-07..TIER-13)", { timeout: 15000 }, 
   // TIER-13 / dedupe: after a restart, a session on tier 2 or 3 reattaches
   // with its rotation namespace. Without it the tier's own log replays as
   // generation 0 and collides with tier 1's keys in the event store.
-  it.each([1, 2])("reattaches a session at log generation %i", async (generation) => {
+  // Reattaching needs a readable start time to know the process is the same.
+  it.skipIf(!startTimeSupported()).each([1, 2])("reattaches a session at log generation %i", async (generation) => {
     daemon = new Daemon();
 
     const attached: unknown[] = [];

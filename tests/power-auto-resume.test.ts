@@ -10,7 +10,7 @@ import {
   isAutoResumeEligible,
 } from "../src/daemon/auto-resume.js";
 import { Daemon } from "../src/daemon/daemon.js";
-import { processStartTime } from "../src/utils/process.js";
+import { processStartTime, startTimeSupported } from "../src/utils/process.js";
 import {
   makeDaemonTestContext,
   makeTempDir,
@@ -176,6 +176,7 @@ describe("auto-resume on daemon boot", () => {
     for (const { session, prompt } of calls) {
       expect(prompt).toBe(AUTO_RESUME_PROMPT);
       expect(session.nativeSessionId).toBe(`native-${session.id}`);
+      expect(seam(daemon).events.listByType(session.id, "turn.started").at(-1)?.raw).toEqual({ continuation: true });
     }
   });
 
@@ -209,6 +210,8 @@ describe("auto-resume on daemon boot", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]?.prompt.startsWith(AUTO_RESUME_PROMPT)).toBe(true);
     expect(calls[0]?.prompt).toContain("queued user message");
+    // Only the user's words count as theirs if the session changes tier later.
+    expect(seam(daemon).events.listByType("pending", "turn.started").at(-1)?.raw).toEqual({ rawPrompt: "queued user message" });
     const pending = seam(daemon).db.getHandle().prepare(
       "SELECT pending_message, pending_at FROM sessions WHERE id = ?",
     ).get("pending") as { pending_message: string | null; pending_at: string | null };
@@ -271,7 +274,8 @@ describe("auto-resume on daemon boot", () => {
     expect(seam(daemon).sessions.get("unsupported")?.status).toBe("interrupted");
   });
 
-  it("PRS-09 skips a session whose recorded process identity is still live", async () => {
+  // Needs a readable start time to tell the live process from a stranger.
+  it.skipIf(!startTimeSupported())("PRS-09 skips a session whose recorded process identity is still live", async () => {
     configureAutoResume(true);
     const calls: ResumeCall[] = [];
     daemon = new Daemon();

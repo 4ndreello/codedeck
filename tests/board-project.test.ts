@@ -46,8 +46,8 @@ describe("resolveProject", () => {
     git(repo, "worktree", "add", "-q", "--detach", worktree, "HEAD");
     const repoSymlink = path.join(root, "repo-link");
     const worktreeSymlink = path.join(root, "worktree-link");
-    fs.symlinkSync(repo, repoSymlink);
-    fs.symlinkSync(worktree, worktreeSymlink);
+    fs.symlinkSync(repo, repoSymlink, "junction");
+    fs.symlinkSync(worktree, worktreeSymlink, "junction");
 
     const expected = fs.realpathSync(repo);
     expect(await resolveProject(repo)).toBe(expected);
@@ -75,7 +75,7 @@ describe("resolveProject", () => {
     const plain = path.join(root, "plain");
     fs.mkdirSync(plain);
     const link = path.join(root, "plain-link");
-    fs.symlinkSync(plain, link);
+    fs.symlinkSync(plain, link, "junction");
 
     expect(await resolveProject(plain)).toBe(fs.realpathSync(plain));
     expect(await resolveProject(link)).toBe(fs.realpathSync(plain));

@@ -197,14 +197,17 @@ export const SETUP_POLICY_AXES: readonly SetupPolicyAxis[] = [
   },
 ];
 
-// The orchestrator leads the roster because it is the role the others work for.
+export const PRIMARY_WORKER_ROLES: readonly Role[] = ["general", "reviewer", "auditor"];
+
+// Worker roles lead the roster; orchestrator stays optional for headless
+// sub-orchestrator runs (`codedeck run --role orchestrator`).
 export const SETUP_ROLE_ORDER: readonly Role[] = [
+  ...PRIMARY_WORKER_ROLES,
   "orchestrator",
-  ...ROLES.filter((role) => role !== "orchestrator"),
 ];
 
 const ROLE_COPY: Record<Role, string> = {
-  orchestrator: "Coordinates workers and tracks their state.",
+  orchestrator: "Optional headless sub-orchestrator for codedeck run --role orchestrator.",
   general: "Does the work directly in the workspace.",
   reviewer: "Inspects changes with evidence. Edits nothing.",
   auditor: "Fans out over large scopes, then proves findings.",
@@ -1952,19 +1955,25 @@ export function renderSetupPage(_options: SetupPageOptions = {}): string {
     <p id="setup-error" class="load-error" role="alert" hidden></p>
 
     <section class="sec" aria-labelledby="roles-title">
-      <div class="sec-head"><h2 id="roles-title">Roles</h2><p>Click a model to change it. Nothing is written until you save.</p></div>
+      <div class="sec-head"><h2 id="roles-title">Worker roles</h2><p>Click a model to change it. Nothing is written until you save.</p></div>
       <div class="roster" role="table" aria-labelledby="roles-title">
         <div class="r-row r-head" role="row"><span role="columnheader">Role</span><span role="columnheader">Harness and model</span><span role="columnheader">Reasoning effort</span><span role="columnheader"><span class="sr-only">State</span></span></div>
-        ${SETUP_ROLE_ORDER.map((role) => renderRoleRow(role)).join("")}
+        ${PRIMARY_WORKER_ROLES.map((role) => renderRoleRow(role)).join("")}
       </div>
+      <details id="headless-orchestrator" class="headless-role">
+        <summary>Headless sub-orchestrator <span class="tag">Optional</span><span class="headless-note">Only used by <code class="mono">codedeck run --role orchestrator</code> — Claude Desktop and Antigravity use their own model selector.</span></summary>
+        <div class="roster" role="table" aria-label="Headless sub-orchestrator role">
+          ${renderRoleRow("orchestrator")}
+        </div>
+      </details>
     </section>
 
     <div class="bottom">
       <section id="policy-section" class="sec" aria-labelledby="policy-title">
-        <div class="sec-head"><h2 id="policy-title"><span class="sec-dot" aria-hidden="true"></span>Orchestrator policy</h2><p>How much the orchestrator does itself before it hands work off.</p></div>
+        <div class="sec-head"><h2 id="policy-title"><span class="sec-dot" aria-hidden="true"></span>Orchestrator policy</h2><p>Governs <code class="mono">/use-codedeck</code> orchestration before handing work to workers.</p></div>
         ${renderPolicyTable()}
         <p id="policy-caption" class="policy-caption">Loading policy</p>
-        <div class="pf"><label for="orchestrator-parallelism"><span class="pf-label">Parallel workers</span><span class="pf-copy">The most workers it runs at once. It goes into the orchestrator's prompt as guidance. Leave blank for no limit.</span></label><input id="orchestrator-parallelism" class="num" type="number" min="1" step="1" inputmode="numeric" placeholder="No limit" disabled></div>
+        <div class="pf"><label for="orchestrator-parallelism"><span class="pf-label">Parallel workers</span><span class="pf-copy">The most workers it runs at once via <code class="mono">/use-codedeck</code>. Leave blank for no limit.</span></label><input id="orchestrator-parallelism" class="num" type="number" min="1" step="1" inputmode="numeric" placeholder="No limit" disabled></div>
       </section>
 
       <section class="sec" aria-labelledby="runtime-title">
@@ -2076,6 +2085,13 @@ h1,h2,h3,p{margin:0}h1,h2{text-wrap:balance}
 .hmark{display:inline-grid;place-items:center;flex:none;width:22px;height:22px;border-radius:6px;background:var(--surface-raised)}
 .hmark svg{display:block;width:14px;height:14px}.hchip[data-h="omp"] .hmark svg{width:17px;height:13px}.hchip[data-h="opencode"] .hmark svg{color:var(--text)}
 .roster{border-top:1px solid var(--border)}
+.headless-role{margin-top:12px}
+.headless-role>summary{display:flex;align-items:center;gap:8px;flex-wrap:wrap;cursor:pointer;color:var(--text-muted);font-size:12px;padding:6px 2px;list-style:none}
+.headless-role>summary::-webkit-details-marker{display:none}
+.headless-role>summary::before{content:"▸";font-size:11px;color:var(--text-faint);transition:transform .18s var(--ease)}
+.headless-role[open]>summary::before{transform:rotate(90deg)}
+.headless-note{color:var(--text-faint);font-size:11.5px}
+.headless-role .roster{margin-top:6px}
 .r-row{display:grid;grid-template-columns:minmax(190px,1fr) minmax(0,1.35fr) 236px 170px;align-items:center;gap:20px;padding:13px 12px;border-bottom:1px solid var(--border);transition:background-color .25s ease}
 .r-head{padding-block:8px;color:var(--text-faint);font-size:11.5px}
 .r-row.changed{background:var(--blue-soft)}

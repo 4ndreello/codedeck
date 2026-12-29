@@ -73,7 +73,8 @@ describe("loadConfig location", () => {
     expect(readConfigForLoad().source).toBe("none");
   });
 
-  it("follows a symlinked config file when only reading", () => {
+  // Creating a file symlink takes a privilege on Windows.
+  it.skipIf(process.platform === "win32")("follows a symlinked config file when only reading", () => {
     const target = path.join(home, "dotfiles", "codedeck.json");
     writeJson(target, JSON.stringify({ defaultAgent: "opencode" }));
     fs.mkdirSync(path.dirname(canonicalFile()), { recursive: true });

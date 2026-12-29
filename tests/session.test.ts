@@ -7,7 +7,7 @@ vi.mock("node:crypto", async (importOriginal) => {
 });
 
 // Test session logic without DB dependency: test pure helpers
-import { generateSessionId, isTerminalStatus, isActiveStatus, generateBranchName } from "../src/core/session.js";
+import { generateSessionId, isTerminalStatus, isActiveStatus, generateBranchName, isWaitingOnLimit, formatRetryAt } from "../src/core/session.js";
 import { createEvent } from "../src/core/events.js";
 
 describe("session helpers", () => {
@@ -54,5 +54,23 @@ describe("event raw preservation", () => {
   it("keeps raw field", () => {
     const ev = createEvent({ type: "tool.started", sessionId: "s1", timestamp: new Date().toISOString(), tool: { name: "bash" }, raw: { foo: 1 } } as any);
     expect((ev as any).raw.foo).toBe(1);
+  });
+});
+
+describe("usage limit wait helpers", () => {
+  it("waits only while idle with a retry time", () => {
+    const retryAt = "2026-12-20T04:00:01.000Z";
+    expect(isWaitingOnLimit({ status: "idle", retryAt })).toBe(true);
+    expect(isWaitingOnLimit({ status: "idle" })).toBe(false);
+    expect(isWaitingOnLimit({ status: "idle", retryAt: null })).toBe(false);
+    expect(isWaitingOnLimit({ status: "working", retryAt })).toBe(false);
+  });
+
+  it("prints the local time, with the date only when it is a day or more away", () => {
+    const now = new Date(2026, 11, 26, 23, 30);
+    expect(formatRetryAt(new Date(2026, 11, 26, 23, 59).toISOString(), now)).toBe("23:59");
+    expect(formatRetryAt(new Date(2026, 11, 27, 4, 5).toISOString(), now)).toBe("04:05");
+    expect(formatRetryAt(new Date(2026, 11, 27, 23, 30).toISOString(), now)).toBe("Dec 27 23:30");
+    expect(formatRetryAt("garbage", now)).toBe("garbage");
   });
 });

@@ -4,6 +4,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getPaths } from "../src/config/paths.js";
 import { IpcClient } from "../src/daemon/ipc.js";
 
 const { spawn } = vi.hoisted(() => ({ spawn: vi.fn(() => ({ unref: vi.fn() })) }));
@@ -72,6 +73,9 @@ describe("IpcClient.ensureDaemonStarted", () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(createConnection).toHaveBeenCalledTimes(1);
       expect(spawn).toHaveBeenCalledTimes(1);
+      // Never the caller's cwd: on Windows that folder could not be deleted
+      // for as long as the daemon ran.
+      expect(spawn).toHaveBeenCalledWith(process.execPath, expect.any(Array), expect.objectContaining({ cwd: tempDir }));
       ready = true;
       readinessAt = Date.now();
       await vi.advanceTimersByTimeAsync(50);
@@ -101,7 +105,7 @@ describe("IpcClient.ensureDaemonStarted", () => {
   });
 
   it("does not spawn when the daemon already accepts on the socket", async () => {
-    const socketPath = path.join(tempDir, "daemon.sock");
+    const socketPath = getPaths().daemonSock;
     server = net.createServer();
     await new Promise<void>((resolve, reject) => {
       server!.once("error", reject);

@@ -178,8 +178,10 @@ export function tierEnvironment(prefix: string) {
   };
 }
 
+// The tier suites check how a run ends once its tiers are spent, so waiting for
+// the reset is off here. tests/daemon-limit-retry.test.ts covers the wait.
 export function roleConfig(general: RoleTier & { fallbacks?: RoleTier[] }) {
-  return { agents: { general } };
+  return { agents: { general }, limitRetry: { enabled: false } };
 }
 
 export function sessionParams<T extends Record<string, unknown>>(cwd: string, params: T) {

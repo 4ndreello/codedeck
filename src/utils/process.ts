@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 export interface SpawnOptions {
@@ -160,6 +161,28 @@ export function processStartTime(pid: number): string | undefined {
 /** Whether processStartTime can answer here. It reads /proc, so Linux only. */
 export function startTimeSupported(platform: NodeJS.Platform = process.platform): boolean {
   return platform === "linux";
+}
+
+/**
+ * Whether the OS asks the daemon to stop before ending it. Windows does not:
+ * logoff, shutdown and Task Manager terminate a process without a console or
+ * a window outright, so the drain that marks sessions `interrupted` never runs.
+ */
+export function shutdownIsSignaled(platform: NodeJS.Platform = process.platform): boolean {
+  return platform !== "win32";
+}
+
+// Date.now() and the uptime are read apart and the clock gets small
+// corrections, so the computed boot time wobbles.
+const BOOT_TIME_SLACK_MS = 2000;
+
+/**
+ * Whether the machine booted after `seenAt`. Nothing recorded before a boot is
+ * still running, so its PID names another process now. Windows "fast startup"
+ * does not reset the uptime; that boot is missed, never invented.
+ */
+export function predatesBoot(seenAt: Date, now: number = Date.now(), uptimeSeconds: number = os.uptime()): boolean {
+  return seenAt.getTime() < now - uptimeSeconds * 1000 - BOOT_TIME_SLACK_MS;
 }
 
 /**

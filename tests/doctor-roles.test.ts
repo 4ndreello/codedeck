@@ -96,20 +96,24 @@ describe("doctor roles section", () => {
   // The whole point of the section is that an unbound role is visibly a
   // problem: it is what let an auditor bound to opencode run on claude with
   // nothing on screen to say so.
-  it("names where an unbound role actually lands", () => {
+  it("names where an unbound worker role lands and keeps unbound orchestrator informational", () => {
     const lines = strip(
       renderRolesSection(
         resolveRoleReadiness({
           defaultAgent: "claude",
-          agents: { orchestrator: { harness: "claude", model: "claude-opus-4-8" } },
+          agents: { general: { harness: "opencode", model: "prov/m", effort: "high" } },
         }),
       ),
     ).split("\n");
 
     expect(lines[0]).toBe("Roles");
-    expect(lines.find((line) => line.includes("orchestrator"))).toContain(
-      "✓ claude / claude-opus-4-8",
+    expect(lines.find((line) => line.includes("general"))).toContain(
+      "✓ opencode / prov/m (high)",
     );
+    expect(lines.find((line) => line.includes("orchestrator"))).toContain(
+      "optional headless role, runs on claude",
+    );
+    expect(lines.find((line) => line.includes("orchestrator"))).not.toContain("✗");
     expect(lines.find((line) => line.includes("auditor"))).toContain("✗ unbound, runs on claude");
   });
 
@@ -134,6 +138,15 @@ describe("doctor roles section", () => {
       harness: "codex",
       model: "top-level",
     });
+    expect(payload.defaultAgent).toBe("claude");
+    expect(payload.orchestrator).toEqual({
+      label: "dispatcher",
+      investigate: "none",
+      selfWork: "none",
+      tools: "dispatch",
+      parallelism: null,
+    });
+    expect(Array.isArray(payload.skills["use-codedeck"])).toBe(true);
     expect(payload).not.toHaveProperty(pointerKey);
     expect(payload).not.toHaveProperty(errorKey);
 
@@ -143,6 +156,7 @@ describe("doctor roles section", () => {
     const text = output.mock.calls.map((call) => String(call[0])).join("\n");
 
     expect(text).toContain("Roles");
+    expect(text).toContain("Skills (/use-codedeck)");
     expect(text).not.toContain("Profile");
   });
 
@@ -304,6 +318,7 @@ describe("doctor roles section", () => {
     const cooldowns = [
       { harness: "codex", until: "2026-12-20T01:00:00.000Z", reason: "USAGE_LIMIT", updatedAt: "2026-12-20T00:00:00.000Z" },
       { harness: "antigravity", until: "2026-12-20T02:30:00.000Z", updatedAt: "2026-12-20T00:00:00.000Z" },
+      { harness: "opencode", provider: "opencode-go", until: "2026-12-20T03:00:00.000Z", updatedAt: "2026-12-20T00:00:00.000Z" },
     ];
     const rendered = strip(renderCooldownsSection(cooldowns));
     expect(rendered).toContain("Cooldowns");
@@ -311,6 +326,7 @@ describe("doctor roles section", () => {
     expect(rendered).toContain("2026-12-20T01:00:00.000Z");
     expect(rendered).toContain("antigravity");
     expect(rendered).toContain("2026-12-20T02:30:00.000Z");
+    expect(rendered).toMatch(/opencode \(opencode-go\).*2026-12-20T03:00:00\.000Z/);
 
     const baseDoctor = {
       node: { version: "v24" },

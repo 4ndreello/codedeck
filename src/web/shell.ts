@@ -3,7 +3,6 @@ import { icon, type IconName } from "./icons.js";
 import { renderHarnessSprite } from "./setup-icons.js";
 
 export const SHELL_DESTINATIONS = [
-  { label: "Now", path: "/", icon: "inbox", count: "needsYou" },
   { label: "Runs", path: "/runs", icon: "layers", count: "runningRuns" },
   { label: "Review", path: "/review", icon: "review", count: null },
   { label: "Usage", path: "/usage", icon: "chart", count: null },
@@ -294,7 +293,7 @@ export const SHELL_SCRIPT = `
     if (item.cooldown) {
       var until = Date.parse(item.cooldown.until);
       var back = isFinite(until) ? compactDuration((until - now) / 1000) : "";
-      cooldown = '<div class="quota-cooldown">Usage limit' + (back ? ' \\u00b7 back in ' + esc(back) : '') + (item.cooldown.reason ? ' \\u00b7 ' + esc(item.cooldown.reason) : '') + '</div>';
+      cooldown = '<div class="quota-cooldown">Usage limit' + (item.cooldown.provider ? ' on ' + esc(item.cooldown.provider) : '') + (back ? ' \\u00b7 back in ' + esc(back) : '') + (item.cooldown.reason ? ' \\u00b7 ' + esc(item.cooldown.reason) : '') + '</div>';
     }
     var updated = item.capturedAt ? age(item.capturedAt, now) : "";
     var foot = updated ? '<div class="quota-foot">updated ' + esc(updated) + ' ago</div>' : "";
@@ -433,7 +432,6 @@ export const SHELL_SCRIPT = `
         return response.json();
       })
       .then(function (state) {
-        set('[data-count="needsYou"]', String(state.needsYou));
         set('[data-count="runningRuns"]', String(state.runningRuns));
         if (quotaEl && quotaPop) updateQuota(state.quota);
         // The harness count comes a few seconds after the first answer.

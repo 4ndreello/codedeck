@@ -15,7 +15,10 @@ function tempDir(): string {
 }
 
 const tokenFile = (dir: string) => path.join(dir, "web-token");
-const modeOf = (file: string) => fs.statSync(file).mode & 0o777;
+// Windows has no mode bits; the user profile's ACL is what guards the file.
+const expectPrivate = (file: string) => {
+  if (process.platform !== "win32") expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+};
 
 afterEach(() => {
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
@@ -40,7 +43,7 @@ describe("resolveWebToken", () => {
 
     expect(token).toMatch(/^[0-9a-f]{64}$/);
     expect(fs.readFileSync(tokenFile(dir), "utf8").trim()).toBe(token);
-    expect(modeOf(tokenFile(dir))).toBe(0o600);
+    expectPrivate(tokenFile(dir));
     expect(fs.readdirSync(dir)).toEqual(["web-token"]);
     expect(resolveWebToken({ dir })).toBe(token);
   });
@@ -58,7 +61,7 @@ describe("resolveWebToken", () => {
 
     expect(token).toMatch(/^[0-9a-f]{64}$/);
     expect(fs.readFileSync(tokenFile(dir), "utf8").trim()).toBe(token);
-    expect(modeOf(tokenFile(dir))).toBe(0o600);
+    expectPrivate(tokenFile(dir));
     expect(fs.readdirSync(dir)).toEqual(["web-token"]);
   });
 
@@ -82,6 +85,6 @@ describe("resolveWebToken", () => {
     fs.chmodSync(tokenFile(dir), 0o644);
 
     expect(resolveWebToken({ dir })).toBe(TOKEN_A);
-    expect(modeOf(tokenFile(dir))).toBe(0o600);
+    expectPrivate(tokenFile(dir));
   });
 });

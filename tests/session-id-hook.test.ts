@@ -3,13 +3,14 @@ import { spawn } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { BASH, onWindows } from "./helpers/platform.js";
 
 const root = path.resolve(import.meta.dirname, "..");
 const hook = path.join(root, "plugin", "hooks", "session-id.sh");
 
 async function runHook(input: string, env: NodeJS.ProcessEnv): Promise<{ exitCode: number | null; elapsedMs: number }> {
   const startedAt = performance.now();
-  const child = spawn("bash", [hook], { cwd: root, env, stdio: ["pipe", "ignore", "pipe"] });
+  const child = spawn(BASH, [hook], { cwd: root, env, stdio: ["pipe", "ignore", "pipe"] });
   let stderr = "";
   child.stderr.on("data", (chunk: Buffer | string) => { stderr += chunk.toString(); });
 
@@ -50,7 +51,8 @@ describe("session id hook", () => {
         const result = await runHook(JSON.stringify({ session_id: id }), env);
 
         expect(result.exitCode).toBe(0);
-        expect(result.elapsedMs).toBeLessThan(500);
+        // Git Bash alone takes a few hundred ms to start.
+        expect(result.elapsedMs).toBeLessThan(onWindows ? 2000 : 500);
       }
 
       expect(readFileSync(sessionFile, "utf8")).toBe(`${ids.join("\n")}\n`);

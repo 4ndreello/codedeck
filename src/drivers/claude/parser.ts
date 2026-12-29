@@ -1,7 +1,48 @@
 import type { AgentEvent } from "../../core/events.js";
-import { classifyFailure } from "../../core/errors.js";
+import { classifyFailure, type FailureInfo } from "../../core/errors.js";
+
+// The reset instant (Unix seconds) of the last rejected rate_limit_event, per
+// session. Claude reports it on its own line, before the result that fails.
+type RejectedResets = Map<string, number>;
 
 export function parseClaudeLine(line: string, sessionId: string): AgentEvent[] {
+  return parseLine(line, sessionId);
+}
+
+/**
+ * Parser for one driver instance. It carries the reset time from the
+ * rate_limit_event line to the result line, which does not repeat it.
+ */
+export function createClaudeParser(): (line: string, sessionId: string) => AgentEvent[] {
+  const rejectedResets: RejectedResets = new Map();
+  return (line, sessionId) => parseLine(line, sessionId, rejectedResets);
+}
+
+// A 429 that is not the account limit ("temporarily limiting requests") also
+// sends a rejected event, but with no resetsAt and no usage_limit_reached.
+function rejectedReset(info: any): number | undefined {
+  if (info?.status !== "rejected" || info.isUsingOverage === true) return undefined;
+  return typeof info.resetsAt === "number" && Number.isFinite(info.resetsAt) ? info.resetsAt : undefined;
+}
+
+function claudeFailure(obj: any, error: string, now: Date, resetsAt: number | undefined): FailureInfo {
+  const failure = classifyFailure(error, obj.exit_code, undefined, { now });
+  // Versions without `api_error` report the limit as a failed "success"
+  // result right after the rejected event.
+  const limited =
+    obj.api_error === "usage_limit_reached" ||
+    (obj.api_error == null && obj.subtype === "success" && resetsAt !== undefined);
+  if (!limited) return failure;
+  return {
+    code: "USAGE_LIMIT",
+    blame: "infra",
+    retryable: true,
+    ...(failure.detail !== undefined ? { detail: failure.detail } : {}),
+    ...(resetsAt !== undefined ? { resetsAt: new Date(resetsAt * 1000).toISOString() } : {}),
+  };
+}
+
+function parseLine(line: string, sessionId: string, rejectedResets?: RejectedResets): AgentEvent[] {
   let obj: any;
   try {
     obj = JSON.parse(line);
@@ -12,8 +53,16 @@ export function parseClaudeLine(line: string, sessionId: string): AgentEvent[] {
   const ts = obj.timestamp ? new Date(obj.timestamp).toISOString() : new Date().toISOString();
   const raw = obj;
 
+  if (obj.type === "rate_limit_event") {
+    const resetsAt = rejectedReset(obj.rate_limit_info);
+    if (resetsAt === undefined) rejectedResets?.delete(sessionId);
+    else rejectedResets?.set(sessionId, resetsAt);
+    return events;
+  }
+
   // system.init
   if (obj.type === "system" && obj.subtype === "init") {
+    rejectedResets?.delete(sessionId);
     events.push({
       type: "session.started",
       sessionId,
@@ -95,6 +144,8 @@ export function parseClaudeLine(line: string, sessionId: string): AgentEvent[] {
 
   // result - final
   if (obj.type === "result") {
+    const resetsAt = rejectedResets?.get(sessionId);
+    rejectedResets?.delete(sessionId);
     const isError = obj.is_error || obj.subtype === "error" || obj.subtype === "failure";
     if (isError) {
       const rawError = obj.result || obj.error || "Claude execution failed";
@@ -105,7 +156,7 @@ export function parseClaudeLine(line: string, sessionId: string): AgentEvent[] {
         timestamp: ts,
         error,
         exitCode: obj.exit_code,
-        failure: classifyFailure(error, obj.exit_code, undefined, { now: new Date(ts) }),
+        failure: claudeFailure(obj, error, new Date(ts), resetsAt),
         raw,
       } as AgentEvent);
     } else {

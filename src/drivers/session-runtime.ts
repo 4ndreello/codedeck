@@ -35,6 +35,8 @@ export interface RuntimeHooks {
     stderr: string;
     // Last non-usage event is turn.completed (see synthesizeTerminalEvent).
     endedOnTurnCompleted: boolean;
+    // The process ended together with the daemon (see ReattachRequest).
+    lostToShutdown: boolean;
   }) => AgentEvent[];
 }
 
@@ -71,9 +73,17 @@ export function rotateSessionLogs(sessionId: string, archiveIndex: number): void
   }
 }
 
-export function readSessionProcessMetadata(sessionId: string): { pid: number; pidStartTime?: string } | undefined {
+export interface SessionProcessMetadata {
+  pid: number;
+  pidStartTime?: string;
+  /** When the process was spawned, give or take the write. */
+  recordedAt: Date;
+}
+
+export function readSessionProcessMetadata(sessionId: string): SessionProcessMetadata | undefined {
   try {
-    const value = JSON.parse(fs.readFileSync(sessionLogPaths(sessionId).metadataPath, "utf8")) as {
+    const { metadataPath } = sessionLogPaths(sessionId);
+    const value = JSON.parse(fs.readFileSync(metadataPath, "utf8")) as {
       pid?: unknown;
       pidStartTime?: unknown;
     };
@@ -81,10 +91,20 @@ export function readSessionProcessMetadata(sessionId: string): { pid: number; pi
     return {
       pid: value.pid,
       pidStartTime: typeof value.pidStartTime === "string" ? value.pidStartTime : undefined,
+      recordedAt: fs.statSync(metadataPath).mtime,
     };
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Drop the record of a process this daemon saw exit, so a later daemon does
+ * not mistake whoever holds its PID by then for the harness.
+ */
+export function forgetSessionProcess(sessionId: string, pid: number | undefined): void {
+  if (pid === undefined || readSessionProcessMetadata(sessionId)?.pid !== pid) return;
+  try { fs.rmSync(sessionLogPaths(sessionId).metadataPath, { force: true }); } catch {}
 }
 
 type StreamName = "log" | "stderr";
@@ -126,6 +146,7 @@ export class SessionRuntime {
   private stderrBuf = "";
   private exitWatch: NodeJS.Timeout | null = null;
   private expectedStartTime?: string;
+  private lostToShutdown = false;
   private stopRequested = false;
   private shutdownRequested = false;
   private safeLogOffset = 0;
@@ -220,11 +241,13 @@ export class SessionRuntime {
     logOffset?: number;
     stderrOffset?: number;
     logGeneration?: number;
+    lostToShutdown?: boolean;
     hooks: RuntimeHooks;
   }): SessionRuntime {
     const rt = new SessionRuntime(opts.sessionId, opts.hooks, opts.logGeneration ?? 0);
     rt.pid = opts.pid;
     rt.expectedStartTime = opts.pidStartTime;
+    rt.lostToShutdown = opts.lostToShutdown === true;
     if (opts.nativeSessionId) rt.nativeSessionId = opts.nativeSessionId;
     const paths = sessionLogPaths(opts.sessionId);
     rt.wire(paths, opts.logOffset ?? 0, opts.stderrOffset ?? 0);
@@ -270,6 +293,7 @@ export class SessionRuntime {
   }
 
   private processMatches(): boolean {
+    if (this.lostToShutdown) return false;
     if (!processAlive(this.pid)) return processGroupAlive(this.pid);
     if (this.expectedStartTime === undefined) return true;
     const current = processStartTime(this.pid);
@@ -384,6 +408,7 @@ export class SessionRuntime {
         hasMessage: this.sawMessage,
         stderr: this.stderrBuf,
         endedOnTurnCompleted: this.lastFrameType === "turn.completed",
+        lostToShutdown: this.lostToShutdown,
       })) {
         this.push(ev);
       }

@@ -1,3 +1,4 @@
+import path from "node:path";
 import { git } from "./exec.js";
 
 export interface GitInfo {
@@ -9,7 +10,8 @@ export interface GitInfo {
 
 export async function getGitInfo(cwd: string): Promise<GitInfo | null> {
   try {
-    const repoRoot = (await git(["rev-parse", "--show-toplevel"], cwd)).trim();
+    // git prints C:/repo on Windows; every other path here is C:\repo.
+    const repoRoot = path.resolve((await git(["rev-parse", "--show-toplevel"], cwd)).trim());
 
     const [head, branch] = await Promise.all([
       git(["rev-parse", "HEAD"], cwd).then((out) => out.trim(), () => null),

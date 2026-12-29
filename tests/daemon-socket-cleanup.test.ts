@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { getPaths } from "../src/config/paths.js";
 import { Daemon } from "../src/daemon/daemon.js";
 import { makeDaemonTestContext, registerDaemonTestHooks, seam } from "./helpers/daemon-seam.js";
 
@@ -15,7 +17,7 @@ describe("daemon socket cleanup", () => {
     daemon = new Daemon();
     await daemon.start();
 
-    const replacementDir = fs.mkdtempSync(path.join("/tmp", "cdk-sock-b-"));
+    const replacementDir = fs.mkdtempSync(path.join(os.tmpdir(), "cdk-sock-b-"));
     try {
       const replacementSocket = path.join(replacementDir, "daemon.sock");
       const replacementPid = path.join(replacementDir, "daemon.pid");
@@ -38,7 +40,7 @@ describe("daemon socket cleanup", () => {
     daemon = new Daemon();
     await daemon.start();
 
-    const client = net.createConnection(path.join(testContext.codedeckDir, "daemon.sock"));
+    const client = net.createConnection(getPaths().daemonSock);
     await new Promise<void>((resolve, reject) => {
       client.once("connect", resolve);
       client.once("error", reject);

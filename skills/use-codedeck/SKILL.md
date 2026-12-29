@@ -1,11 +1,18 @@
 ---
 name: use-codedeck
-description: Use when an agent needs to start, monitor, wait for, stop, or inspect CodeDeck sessions, especially background runs, dispatching workers by role, parallel work, or session status automation.
+description: Use when an agent needs to orchestrate work with CodeDeck or start, monitor, wait for, stop, or inspect CodeDeck worker sessions, especially background runs, dispatching workers by role, parallel work, or session status automation.
 ---
 
 # Use CodeDeck
 
-CodeDeck runs coding-agent sessions and persists their state. The session ID is the durable handle. `run --bg` confirms a session started, `wait` confirms it finished. Dispatch a worker with `--role`, never a bare prompt.
+CodeDeck runs coding-agent worker sessions and persists their state. The session ID is the durable handle. `run --bg` confirms a session started, `wait` confirms it finished. Dispatch workers with `--role`, never a bare prompt.
+
+## Modes: Worker Dispatch vs. Orchestrator Mode
+
+- **Worker Dispatch Mode (default):** When the user asks to run, wait for, inspect, or review a specific worker task, use the commands below directly without restricting your own file/shell tools.
+- **Orchestrator Mode:** When the user invokes `/use-codedeck` asking you to **orchestrate, coordinate, or deliver a task end-to-end** with CodeDeck (e.g., `/use-codedeck quero que você orquestre...`):
+  1. Run `codedeck context --json` immediately to load the configured `orchestrator` policy (`investigate`, `selfWork`, `tools`, `parallelism`, `guidance`) and worker `roles`.
+  2. Read `references/orchestrator.md` (alongside this skill) and bind your behavior to every axis of that policy throughout the run.
 
 ## Custom CLI name
 
@@ -13,18 +20,18 @@ Examples here use `codedeck`. If the checkout runs under another name (for examp
 
 ## Dispatch: always `--role`
 
-`codedeck run --role <role> "<briefing>"` is the shape. The role picks the harness and model the human bound in `codedeck setup`, and it prepends that role's contract to the worker prompt for every harness, codex and opencode included. Without `--role`, run falls back to the default harness and sends a loose prompt, so you pay for a pricier worker and give it less direction. That is the cost lever. Choose the role, and its binding chooses the model.
+`codedeck run --role <role> "<briefing>"` is the shape. The role picks the harness, model, and effort the human bound in `codedeck setup`, and it prepends that role's contract to the worker prompt for every harness, codex and opencode included. Without `--role`, run falls back to the default harness and sends a loose prompt, so you pay for a pricier worker and give it less direction. That is the cost lever. Choose the role, and its binding chooses the model.
 
 | Role | Writes files? | Dispatches? | For |
 |------|------|------|------|
 | `general` | yes | yes | ordinary work, done in place |
-| `orchestrator` | no | yes | spreading work across workers, proving it with `codedeck diff` |
-| `auditor` | no | yes | reviewing a scope too large for one pass, sliced by dimension |
 | `reviewer` | no | no | one review pass, no fan-out |
+| `auditor` | no | yes | reviewing a scope too large for one pass, sliced by dimension |
+| `orchestrator` | no | yes | optional headless sub-orchestrator (`run --role orchestrator`) |
 
 Three-letter prefixes work (`--role gen`). The role owns the harness and the model: `--agent` and `--model` are ignored for a role that carries a binding (run warns and keeps the binding), so a worker cannot move itself onto another harness. Change the pairing in `codedeck setup`, not on the dispatch line.
-An unbound role warns and falls back to the default harness, same as no `--role`. `codedeck doctor` shows every binding under Roles; that is the only binding check. Never probe `dist/`, `~/.config`, `daemon.sock`, or `setup --help` to discover it.
-Workers always go through `run --role ... --bg --json`. `open <role>` is an interactive human TUI, never a dispatch path.
+An unbound worker role warns and falls back to the default harness, same as no `--role`. Run `codedeck context --json` (fast, daemon-free) to check bindings and orchestrator policy, or `codedeck doctor` for full environment/daemon health. Never probe `dist/`, `~/.config`, `daemon.sock`, or `setup --help` to discover them.
+Workers always go through `run --role ... --bg --json`. (`codedeck open` is deprecated; orchestrate from your host app via `/use-codedeck`.)
 
 ## Worktree is a choice, not a default
 
@@ -63,7 +70,7 @@ How you wait depends on whether your harness can wake you:
 
 ## Completion contract
 
-Five statuses are terminal: `completed`, `failed`, `stopped`, `orphaned`, `interrupted`. `starting`, `working`, `needs_input`, and `idle` are still active. Only `completed` is success. The other four are failures, so carry their detail into your report.
+Five statuses are terminal: `completed`, `failed`, `stopped`, `orphaned`, `interrupted`. `starting`, `working`, `needs_input`, and `idle` are still active. `idle` with a `retryAt` (`⏸ limit 05:12` in `ps`) means the account ran out of quota: the session continues by itself at that time and `wait` keeps blocking, so leave it alone and never dispatch the same task again. Only `completed` is success. The other four are failures, so carry their detail into your report.
 
 The exit code alone is not enough. It is the process status of `codedeck wait`, not a field in the JSON, and it flattens distinct outcomes, since `stopped` reports exit 0. Read `.status` from the `--json` output and decide from that.
 
@@ -72,9 +79,9 @@ The exit code alone is not enough. It is the process status of `codedeck wait`, 
 | 0 | completed or stopped |
 | 1 | task failed, rerunning the same prompt will not help |
 | 2 | harness crashed, retryable |
-| 3 | infra error (`USAGE_LIMIT` when no fallback remains), or `interrupted` by power loss |
+| 3 | infra error (`USAGE_LIMIT` when no fallback remains and the reset is too far to wait for), or `interrupted` by power loss |
 
-When `agents.<role>.fallbacks` is configured (capped at 3 tiers per role: the primary binding plus up to 2 fallbacks), the daemon handles `USAGE_LIMIT` automatically: it keeps the same session ID, emits a `session.fallback` event, and continues on the next tier in the same working directory. A harness that hits `USAGE_LIMIT` enters cooldown until `resetsAt` (when reported) or for `tiers.cooldownMinutes` (default `60`), so subsequent role runs skip it and report the skip on stderr. Usage-limit detection currently covers `codex`, `antigravity`, and `opencode` only.
+When `agents.<role>.fallbacks` is configured (capped at 3 tiers per role: the primary binding plus up to 2 fallbacks), the daemon handles `USAGE_LIMIT` automatically: it keeps the same session ID, emits a `session.fallback` event, and continues on the next tier in the same working directory. A harness that hits `USAGE_LIMIT` enters cooldown until `resetsAt` (when reported) or for `tiers.cooldownMinutes` (default `60`), so subsequent role runs skip it and report the skip on stderr. On `opencode` only the provider that ran out (the part of the model before the first `/`) is on cooldown. With no tier left, the session emits `session.waiting` (`until`, `attempt`), waits for the reset and then continues the same conversation, unless the config sets `limitRetry.enabled` to `false` or the reset is more than `limitRetry.maxWaitHours` (default `12`) away. Usage-limit detection covers `claude`, `codex`, `antigravity`, and `opencode`.
 
 An `interrupted` session was cut off by a shutdown, not finished. Resume it with `codedeck send <id> "continue"`.
 
@@ -101,6 +108,7 @@ A success message is a claim, the diff is the fact. `codedeck diff <id> --stat` 
 
 | Command | Use |
 |------|------|
+| `codedeck context --json` | fast read of bindings, effort, and orchestrator policy |
 | `codedeck run --role <r> "<brief>" --bg --json` | start a worker, capture `.id` |
 | `codedeck wait <id> --json` | block until terminal, then read `.status` |
 | `codedeck ps` | one snapshot of every session |
@@ -119,9 +127,12 @@ A success message is a claim, the diff is the fact. `codedeck diff <id> --stat` 
 | `codedeck board note <id> "<text>"` | append a note to the log |
 | `codedeck board archive <id>` | hide a finished card (`--undo` restores it) |
 | `codedeck run --role <r> --card <id>` | dispatch a worker onto a card |
+| `codedeck night "<goal>" --until 07:00` | keep an orchestrator working until a time, only when the human asks for it |
+| `codedeck night status` | the last night of the project and its report |
 
 ## Red flags
 
+- Entering Orchestrator Mode without running `codedeck context --json` and loading `references/orchestrator.md`.
 - Dispatching a worker with no `--role`, paying more for less direction.
 - `--worktree` on a task that needs uncommitted edits or a different repo.
 - Waiting in the foreground when other workers or orchestration work can make progress, or polling `ps` or `show` in a `while` loop.
@@ -130,7 +141,7 @@ A success message is a claim, the diff is the fact. `codedeck diff <id> --stat` 
 - Reading terminal state from the exit code instead of `.status`.
 - Forgetting `interrupted`, or letting a worker parked on `needs_input` hang the waiter.
 - Believing a worker's success message without reading `codedeck diff --stat`.
-- Probing `dist/`, `~/.config`, `daemon.sock`, or `setup --help` to discover bindings instead of reading `codedeck doctor`.
+- Probing `dist/`, `~/.config`, `daemon.sock`, or `setup --help` to discover bindings instead of reading `codedeck context --json`.
 - Dispatching via `open <role>` instead of `run --role ... --bg --json`.
 - `--worktree` on a briefing that names gitignored/untracked files.
 - `--no-worktree` for a spec that lives on a card, or pasting a spec into a briefing instead of naming the card.
