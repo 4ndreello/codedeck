@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.0](https://github.com/4ndreello/codedeck/compare/v0.12.0...v0.13.0) (2026-12-29)
+
+
+### Features
+
+* **web:** Make Runs the console home and fold finished workers ([#218](https://github.com/4ndreello/codedeck/issues/218)) ([6a1938b](https://github.com/4ndreello/codedeck/commit/6a1938b2722084ae31995655944ded2a027eaea1))
+
 ## [0.12.0](https://github.com/4ndreello/codedeck/compare/v0.11.1...v0.12.0) (2026-12-28)
 
 
