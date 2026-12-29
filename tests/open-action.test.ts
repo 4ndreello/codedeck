@@ -405,7 +405,8 @@ describe("opencode effort", () => {
 
     expect(spawnedModel()).toBe("prov/m#high");
     expect(adoptParams()).toHaveProperty("effort", "high");
-    expect(err).not.toHaveBeenCalled();
+    expect(err).toHaveBeenCalledTimes(1);
+    expect(err.mock.calls[0]?.[0]).toContain("open` is deprecated");
   });
 
   it("EFF-14: opens without an effort, unchanged and silent", async () => {
@@ -416,7 +417,8 @@ describe("opencode effort", () => {
     expect(spawnedModel()).toBe("prov/m");
     expect(adoptParams()).not.toHaveProperty("effort");
     expect(vi.mocked(runtime.renderBanner)).toHaveBeenCalledWith("reviewer", "prov/m", "default");
-    expect(err).not.toHaveBeenCalled();
+    expect(err).toHaveBeenCalledTimes(1);
+    expect(err.mock.calls[0]?.[0]).toContain("open` is deprecated");
   });
 
   it("EFF-13: keeps a model that names a variant, drops the effort with one warning", async () => {
@@ -427,8 +429,59 @@ describe("opencode effort", () => {
 
     expect(spawnedModel()).toBe("prov/m#low");
     expect(adoptParams()).not.toHaveProperty("effort");
+    expect(err).toHaveBeenCalledTimes(2);
+    expect(String(err.mock.calls[1][0])).toContain('"prov/m#low"');
+  });
+  it("forwards explicit --effort as #variant, updates banner, and persists it", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await runOpen(["reviewer", "--no-theme", "--effort", "high"]);
+
     expect(err).toHaveBeenCalledTimes(1);
-    expect(String(err.mock.calls[0][0])).toContain('"prov/m#low"');
+    expect(err.mock.calls[0]?.[0]).toContain("open` is deprecated");
+    const [, args, opts] = vi.mocked(runtime.spawnHarness).mock.calls[0];
+    expect(args.slice(0, 5)).toEqual(["--agent", "codedeck-reviewer", "--model", "prov/m#high", "--auto"]);
+    const inline = JSON.parse((opts.envExtra as Record<string, string>).OPENCODE_CONFIG_CONTENT);
+    expect(inline.agent["codedeck-reviewer"].model).toBe("prov/m#high");
+    expect(vi.mocked(runtime.renderBanner)).toHaveBeenCalledWith(
+      "reviewer",
+      "prov/m",
+      "high",
+    );
+    const adopt = vi.mocked(IpcClient.prototype.request).mock.calls.find(([method]) => method === "session.adopt");
+    expect(adopt?.[1]).toMatchObject({ effort: "high" });
+  });
+
+  it("stays silent and keeps default without --effort or bound effort", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await runOpen(["reviewer", "--no-theme"]);
+
+    expect(err).toHaveBeenCalledTimes(1);
+    expect(err.mock.calls[0]?.[0]).toContain("open` is deprecated");
+    expect(vi.mocked(runtime.renderBanner)).toHaveBeenCalledWith(
+      "reviewer",
+      "prov/m",
+      "default",
+    );
+    const adopt = vi.mocked(IpcClient.prototype.request).mock.calls.find(([method]) => method === "session.adopt");
+    expect(adopt?.[1]).not.toHaveProperty("effort");
+  });
+
+  it("forwards a role-bound effort as #variant and persists it", async () => {
+    writeConfig({ agents: { reviewer: { harness: "opencode", model: "prov/m", effort: "high" } } });
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await runOpen(["reviewer", "--no-theme"]);
+
+    expect(err).toHaveBeenCalledTimes(1);
+    expect(err.mock.calls[0]?.[0]).toContain("open` is deprecated");
+    const [, args, opts] = vi.mocked(runtime.spawnHarness).mock.calls[0];
+    expect(args.slice(0, 5)).toEqual(["--agent", "codedeck-reviewer", "--model", "prov/m#high", "--auto"]);
+    const inline = JSON.parse((opts.envExtra as Record<string, string>).OPENCODE_CONFIG_CONTENT);
+    expect(inline.agent["codedeck-reviewer"].model).toBe("prov/m#high");
+    const adopt = vi.mocked(IpcClient.prototype.request).mock.calls.find(([method]) => method === "session.adopt");
+    expect(adopt?.[1]).toMatchObject({ effort: "high" });
   });
 });
 
@@ -560,7 +613,8 @@ describe("claude dispatch", () => {
 });
 
 describe("currentWorkingDirectory", () => {
-  it("throws when the cwd was deleted underneath", () => {
+  // Windows refuses to delete a directory that is a process's cwd.
+  it.skipIf(process.platform === "win32")("throws when the cwd was deleted underneath", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "codedeck-dead-cwd-"));
     process.chdir(dir);
     fs.rmdirSync(dir);

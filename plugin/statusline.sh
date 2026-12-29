@@ -77,6 +77,7 @@ if (!branch) {
   try {
     branch = text(execFileSync("git", ["-C", cwd, "branch", "--show-current"], {
       encoding: "utf8",
+      windowsHide: true,
       stdio: ["ignore", "pipe", "ignore"],
     }));
   } catch {
@@ -159,6 +160,14 @@ const localCost = () => {
 
 const runId = text(process.env.CODEDECK_RUN_ID);
 
+/**
+ * On Windows npm installs codedeck as a .cmd file, which execFile cannot start.
+ * `codedeck open` exports the paths that shim would run, on Windows only.
+ */
+const { CODEDECK_NODE: codedeckNode, CODEDECK_ENTRY: codedeckEntry } = process.env;
+const [codedeckCommand, codedeckPrefix] =
+  codedeckNode && codedeckEntry ? [codedeckNode, [codedeckEntry]] : ["codedeck", []];
+
 const getRunUsage = () => {
   if (!runId) return undefined;
 
@@ -173,10 +182,12 @@ const getRunUsage = () => {
   }
 
   try {
-    const output = execFileSync("codedeck", args, {
+    const output = execFileSync(codedeckCommand, [...codedeckPrefix, ...args], {
       encoding: "utf8",
+      windowsHide: true,
       stdio: ["ignore", "pipe", "ignore"],
-      timeout: 1000,
+      // Starting node costs several times more on Windows.
+      timeout: process.platform === "win32" ? 2000 : 1000,
       maxBuffer: 1024 * 1024,
     });
     const usage = JSON.parse(output);

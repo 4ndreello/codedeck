@@ -36,6 +36,14 @@ function harness(overrides: Partial<Parameters<typeof createPaneTicker>[0]> = {}
 }
 
 describe("createPaneTicker", () => {
+  it("keeps the clock running for a session waiting out a usage limit", () => {
+    vi.useFakeTimers();
+    const h = harness();
+    h.ticker.update(true, snapshot("idle"));
+    expect(h.setInterval).toHaveBeenCalledTimes(1);
+    h.ticker.update(false, snapshot("idle"));
+  });
+
   it("starts one timer only for an open pane with a live row and stops it on close or completion", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-09-19T12:00:00.000Z"));

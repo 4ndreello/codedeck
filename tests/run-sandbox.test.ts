@@ -238,4 +238,27 @@ describe("codedeck run effort resolution", () => {
     expect(params.effort).toBe("max");
     expect(errors.join("\n")).not.toContain("has no effect on opencode");
   });
+
+  it("prefers explicit --effort over role binding for opencode", async () => {
+    writeConfig({
+      defaultAgent: "opencode",
+      agents: { reviewer: { harness: "opencode", model: "prov/m", effort: "max" } },
+    });
+
+    const params = await createdRaw(["do the thing", "--agent", "opencode", "--role", "reviewer", "--effort", "high"]);
+
+    expect(params.effort).toBe("high");
+    expect(errors.join("\n")).not.toContain("has no effect on opencode");
+  });
+
+  it("allows omitting effort for opencode", async () => {
+    writeConfig({
+      defaultAgent: "opencode",
+      agents: { reviewer: { harness: "opencode", model: "prov/m" } },
+    });
+
+    const params = await createdRaw(["do the thing", "--agent", "opencode", "--role", "reviewer"]);
+
+    expect(params.effort).toBeUndefined();
+  });
 });

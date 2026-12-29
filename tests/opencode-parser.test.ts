@@ -225,6 +225,46 @@ describe("Opencode parser (real --format json schema)", () => {
     });
   });
 
+  // The frame shape, responseHeaders included, is the one opencode 1.19.6
+  // printed for a provider answering the Go limit error.
+  const limitFrame = (responseHeaders: unknown, message = "OpenCode Go weekly usage limit reached.") =>
+    JSON.stringify({
+      type: "error",
+      timestamp: "2026-12-19T14:00:00.000Z",
+      sessionID: "ses_x",
+      error: { name: "APIError", data: { message, statusCode: 401, isRetryable: false, responseHeaders } },
+    });
+  const failureOf = (line: string) =>
+    (parseOpencodeLine(line, "s1").find((e) => e.type === "session.failed") as any).failure;
+
+  it.each([
+    ["seconds", { "retry-after": "7200" }, "2026-12-19T16:00:00.000Z"],
+    ["an HTTP date", { "Retry-After": "Sat, 19 Dec 2026 15:30:00 GMT" }, "2026-12-19T15:30:00.000Z"],
+  ])("dates the usage limit from a retry-after in %s", (_name, headers, resetsAt) => {
+    expect(failureOf(limitFrame(headers))).toMatchObject({ code: "USAGE_LIMIT", resetsAt });
+  });
+
+  it.each([
+    ["missing", {}],
+    ["unreadable", { "retry-after": "soon" }],
+    ["empty", { "retry-after": " " }],
+    ["zero", { "retry-after": "0" }],
+    ["negative", { "retry-after": "-5" }],
+    ["in the past", { "retry-after": "Sat, 19 Dec 2026 13:00:00 GMT" }],
+    ["out of range", { "retry-after": "1e300" }],
+    ["not an object", "retry-after: 60"],
+  ])("leaves the usage limit undated when retry-after is %s", (_name, headers) => {
+    const failure = failureOf(limitFrame(headers));
+    expect(failure.code).toBe("USAGE_LIMIT");
+    expect("resetsAt" in failure).toBe(false);
+  });
+
+  it("does not date another failure from retry-after, nor override the message", () => {
+    expect("resetsAt" in failureOf(limitFrame({ "retry-after": "60" }, "Provider overloaded"))).toBe(false);
+    expect(failureOf(limitFrame({ "retry-after": "60" }, "Individual quota reached. Resets in 1h.")).resetsAt)
+      .toBe("2026-12-19T15:00:00.000Z");
+  });
+
   it("does not emit session.failed when a text event mentions the weekly usage limit", () => {
     const line = JSON.stringify({
       type: "text",

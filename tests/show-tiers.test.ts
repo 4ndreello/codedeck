@@ -113,3 +113,18 @@ describe("codedeck show tiers (TIER-17)", () => {
     expect(text).toContain("Agent         claude");
   });
 });
+
+describe("codedeck show usage limit wait (LIMIT-19)", () => {
+  const retryAt = "2026-12-20T04:00:01.000Z";
+
+  it("prints when a waiting session goes on, and only then", async () => {
+    request.mockResolvedValue({ session: { ...baseSession, status: "idle", retryAt }, events: [], eventCount: 0 });
+    await runShow([baseSession.id]);
+    expect(output).toContain(`Retry at      ${new Date(retryAt).toLocaleString()} (usage limit)`);
+
+    output.length = 0;
+    request.mockResolvedValue({ session: baseSession, events: [], eventCount: 0 });
+    await runShow([baseSession.id]);
+    expect(output.join("\n")).not.toContain("Retry at");
+  });
+});

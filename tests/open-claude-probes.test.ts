@@ -9,6 +9,7 @@ vi.mock("../src/drivers/helpers.js", async (importOriginal) => {
 });
 
 import { detectBinary } from "../src/drivers/helpers.js";
+import { onWindows } from "./helpers/platform.js";
 import { CLAUDE_NOT_FOUND, assertSupport, resolveBinary } from "../src/open/launchers/claude.js";
 
 const mockedDetect = vi.mocked(detectBinary);
@@ -30,6 +31,7 @@ function writeClaude(kind: "supported" | "unknown" | "unrelated" = "supported"):
       : "fatal: boom";
   fs.writeFileSync(
     claudeFile,
+    onWindows ? `@echo off\r\necho run>>"${counterFile}"\r\necho ${message.replace(/[<>]/g, "^$&")} 1>&2\r\nexit /b 1\r\n` :
     `#!/bin/sh\nprintf '%s\\n' run >> '${counterFile}'\nprintf '%s\\n' '${message}' >&2\nexit 1\n`,
     { mode: 0o755 },
   );
@@ -46,7 +48,7 @@ beforeEach(() => {
   binDir = path.join(root, "bin");
   fs.mkdirSync(binDir);
   counterFile = path.join(root, "counter.txt");
-  claudeFile = path.join(binDir, "claude");
+  claudeFile = path.join(binDir, onWindows ? "claude.cmd" : "claude");
   process.env.PATH = binDir;
   process.env.CODEDECK_DIR = path.join(root, "codedeck");
   process.env.CODEDECK_CONFIG_DIR = path.join(root, "config");
@@ -137,8 +139,12 @@ describe("Claude launcher probes", () => {
     expect(runCount()).toBe(2);
     expect(fs.existsSync(path.join(process.env.CODEDECK_DIR!, "claude-support.json"))).toBe(false);
 
-    fs.writeFileSync(claudeFile, "#!/no/such/codedeck-interpreter\n", { mode: 0o755 });
-    fs.chmodSync(claudeFile, 0o755);
+    if (onWindows) {
+      fs.rmSync(claudeFile);
+    } else {
+      fs.writeFileSync(claudeFile, "#!/no/such/codedeck-interpreter\n", { mode: 0o755 });
+      fs.chmodSync(claudeFile, 0o755);
+    }
     await expect(assertSupport(claudeFile, root)).rejects.toThrow(CLAUDE_NOT_FOUND);
     expect(runCount()).toBe(2);
     await expect(assertSupport(claudeFile, root)).rejects.toThrow(CLAUDE_NOT_FOUND);

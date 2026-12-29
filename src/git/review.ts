@@ -1,10 +1,7 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
+import { execFileAsync } from "../utils/exec.js";
 import { isOutputOverflow } from "./exec.js";
-
-const execFileAsync = promisify(execFile);
 
 export type ReviewLineType = "context" | "add" | "del";
 

@@ -211,7 +211,12 @@ export class IpcClient {
     // fileURLToPath, not URL.pathname: on Windows pathname is "/C:/...".
     const daemonScript = fileURLToPath(new URL("./daemon.js", import.meta.url));
     // Use current node to run daemon
+    // Not the caller's cwd: Windows refuses to delete a folder that is any
+    // process's cwd, so the daemon kept the project it was first used from
+    // undeletable for as long as it ran.
+    fs.mkdirSync(paths.base, { recursive: true });
     const child = spawn(process.execPath, [daemonScript, "--daemon"], {
+      cwd: paths.base,
       detached: true,
       windowsHide: true,
       stdio: ["ignore", "ignore", "ignore"],

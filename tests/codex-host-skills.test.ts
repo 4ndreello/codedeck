@@ -40,7 +40,7 @@ describe("discoverCodexHostSkills", () => {
     const agentSkills = path.join(homeDir, ".agents", "skills");
     const nestedSkill = path.join(codexSkills, "nested", "SKILL.md");
     const dotSkill = path.join(codexSkills, ".system", "builtin", "SKILL.md");
-    const uppercaseSkill = path.join(codexSkills, "Alpha", "SKILL.md");
+    const uppercaseSkill = path.join(codexSkills, "Zeta", "SKILL.md");
     const lowercaseSkill = path.join(codexSkills, "alpha", "SKILL.md");
     const agentSkill = path.join(agentSkills, "agent", "SKILL.md");
     const linkedSkill = path.join(temporary, "external", "linked", "SKILL.md");
@@ -57,8 +57,8 @@ describe("discoverCodexHostSkills", () => {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, "skill");
     }
-    fs.symlinkSync(linkedDir, path.join(codexSkills, "linked"), "dir");
-    fs.symlinkSync(codexSkills, path.join(codexSkills, "cycle"), "dir");
+    fs.symlinkSync(linkedDir, path.join(codexSkills, "linked"), "junction");
+    fs.symlinkSync(codexSkills, path.join(codexSkills, "cycle"), "junction");
 
     expect(discoverCodexHostSkills({ codexHome, homeDir })).toEqual(
       [

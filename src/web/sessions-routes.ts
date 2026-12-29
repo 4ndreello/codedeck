@@ -1,6 +1,6 @@
 import type { ServerResponse } from "node:http";
 import type { AgentEvent } from "../core/events.js";
-import { isActiveStatus, type Session, type SessionStatus } from "../core/session.js";
+import { formatRetryAt, isActiveStatus, isWaitingOnLimit, type Session, type SessionStatus } from "../core/session.js";
 import { IpcClient } from "../daemon/ipc.js";
 import type { WebPageLink } from "./brand.js";
 import type { NeedKind, NowSnapshot } from "./now-routes.js";
@@ -123,7 +123,7 @@ export function toolArgument(input: unknown): string {
 }
 
 /** What a session is doing, read from its latest events (oldest first). */
-export function describeActivity(session: Pick<SessionLike, "status" | "lastEvent" | "failure">, events: readonly AgentEvent[]): string {
+export function describeActivity(session: Pick<SessionLike, "status" | "lastEvent" | "failure" | "retryAt">, events: readonly AgentEvent[]): string {
   const status = session.status as SessionStatus;
   if (!isActiveStatus(status)) {
     if (session.failure?.code === "USAGE_LIMIT") {
@@ -135,6 +135,7 @@ export function describeActivity(session: Pick<SessionLike, "status" | "lastEven
     return clip(session.lastEvent ?? status);
   }
   if (status === "needs_input") return "waiting for input";
+  if (isWaitingOnLimit(session)) return `usage limit, retrying at ${formatRetryAt(session.retryAt)}`;
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
     switch (event.type) {
@@ -188,6 +189,7 @@ export function describeEvent(event: AgentEvent): EventLine | null {
     case "session.completed": return line("completed", event.reason ?? "");
     case "session.failed": return line("failed", event.failure?.code ? `${event.failure.code}: ${event.error}` : event.error);
     case "session.fallback": return line("fallback", `${event.from.harness}/${event.from.model} -> ${event.to.harness}/${event.to.model} (${event.reason})`);
+    case "session.waiting": return line("usage limit", `retrying at ${formatRetryAt(event.until, new Date(event.timestamp))} (attempt ${event.attempt})`);
     case "error": return line("error", event.error);
     default: return null;
   }

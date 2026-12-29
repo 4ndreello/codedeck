@@ -42,6 +42,16 @@ function fallbackEvent(timestamp = T) {
 }
 
 describe("describeActivity", () => {
+  it("says a session waits for its usage limit and until when, whatever it did last", () => {
+    const at = new Date(Date.now() + 60 * 60 * 1000);
+    const time = `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+    const events = [ev({ type: "tool.started", tool: { name: "Bash" } })];
+    expect(describeActivity({ status: "idle", retryAt: at.toISOString() }, events)).toBe(`usage limit, retrying at ${time}`);
+    expect(describeActivity({ status: "idle" }, [])).toBe("idle");
+    expect(describeEvent(ev({ type: "session.waiting", reason: "USAGE_LIMIT", until: at.toISOString(), attempt: 2, since: at.toISOString() })))
+      .toMatchObject({ kind: "usage limit", argument: expect.stringMatching(/^retrying at .*\(attempt 2\)$/) });
+  });
+
   it("names the latest tool call with its main argument", () => {
     const events = [
       ev({ type: "message", role: "assistant", text: "hi" }),

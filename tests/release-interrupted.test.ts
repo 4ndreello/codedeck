@@ -1,6 +1,6 @@
 import { describe, expect, it, beforeEach, afterEach } from "vitest";
 import { Daemon } from "../src/daemon/daemon.js";
-import { processStartTime } from "../src/utils/process.js";
+import { processStartTime, startTimeSupported } from "../src/utils/process.js";
 import { makeTempDir, removeTempDir, seam, seed, fakeSocket } from "./helpers/daemon-seam.js";
 let dir: string;
 
@@ -57,7 +57,8 @@ describe("session.release archival", () => {
     expect(stored.pendingMessage).toBeUndefined();
   });
 
-  it("keeps stop-first for interrupted rows with a live process", async () => {
+  // Needs a readable start time to tell the live process from a stranger.
+  it.skipIf(!startTimeSupported())("keeps stop-first for interrupted rows with a live process", async () => {
     const daemon = new Daemon();
     seed(daemon, "s-live", "interrupted", {
       origin: "run",

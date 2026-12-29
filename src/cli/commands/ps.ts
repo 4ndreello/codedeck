@@ -1,6 +1,6 @@
 import os from "node:os";
 import { InvalidArgumentError, type Command } from "commander";
-import { isActiveStatus, shortSessionId, type SessionStatus } from "../../core/session.js";
+import { formatRetryAt, isActiveStatus, isWaitingOnLimit, shortSessionId, type SessionStatus } from "../../core/session.js";
 import { IpcClient } from "../../daemon/ipc.js";
 import { getCliName } from "../cli-name.js";
 import { truncate, visibleWidth, padToWidth, ellipsizeEnd, ellipsizeStart } from "../ui.js";
@@ -30,6 +30,7 @@ type PsSession = {
   createdAt: string | Date;
   updatedAt: string | Date;
   lastEvent?: string;
+  retryAt?: string | null;
 };
 
 const LAST_EVENT_WIDTH = 15;
@@ -302,6 +303,7 @@ function displayStatus(session: PsSession): string {
     return "dead";
   }
   if (session.status === "interrupted") return "⏻ interrupted";
+  if (isWaitingOnLimit(session)) return `⏸ limit ${formatRetryAt(session.retryAt)}`;
   return session.status;
 }
 

@@ -28,6 +28,7 @@ export const AGENT_EVENT_TYPES = [
   "session.completed",
   "session.failed",
   "session.fallback",
+  "session.waiting",
   "error",
 ] as const;
 
@@ -166,6 +167,18 @@ export interface SessionFallbackEvent extends BaseAgentEvent {
   tier: number;
 }
 
+/**
+ * The account hit its usage limit and no other tier is left: the session is
+ * still active and goes on by itself at `until`. Not a terminal event.
+ */
+export interface SessionWaitingEvent extends BaseAgentEvent {
+  type: "session.waiting";
+  reason: "USAGE_LIMIT";
+  until: string; // ISO, the same instant as session.retryAt
+  attempt: number; // 1 for the first wait since the session last made progress
+  since: string; // ISO, when that run of waits began; bounds how long it may last
+}
+
 export interface ErrorEvent extends BaseAgentEvent {
   type: "error";
   error: string;
@@ -187,6 +200,7 @@ export type AgentEvent =
   | SessionCompletedEvent
   | SessionFailedEvent
   | SessionFallbackEvent
+  | SessionWaitingEvent
   | ErrorEvent;
 
 export function createEvent<T extends AgentEvent>(
@@ -224,6 +238,7 @@ export const EVENT_REQUIRED_FIELDS = {
   "session.completed": [],
   "session.failed": ["error"],
   "session.fallback": ["from", "to", "reason", "tier"],
+  "session.waiting": ["reason", "until", "attempt", "since"],
   error: ["error"],
 } as const satisfies Record<AgentEventType, readonly string[]>;
 

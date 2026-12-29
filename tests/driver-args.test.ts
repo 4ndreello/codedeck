@@ -96,13 +96,18 @@ describe("buildCodexArgs", () => {
 });
 
 describe("buildClaudeArgs", () => {
-  it("disables slash commands on a new run", () => {
-    expect(buildClaudeArgs(base)).toContain("--disable-slash-commands");
+  it("isolates user settings while keeping Skill and project sources on a new run", () => {
+    const args = buildClaudeArgs(base);
+    expect(hasPair(args, "--setting-sources", "project,local")).toBe(true);
+    expect(args.indexOf("--setting-sources")).toBeLessThan(args.indexOf(base.prompt));
+    expect(args).not.toContain("--disable-slash-commands");
   });
 
-  it("disables slash commands on a resume turn", () => {
+  it("isolates user settings while keeping Skill and project sources on a resume turn", () => {
     const args = buildClaudeArgs({ ...base, resumeSessionId: "session-2" });
-    expect(args).toContain("--disable-slash-commands");
+    expect(hasPair(args, "--setting-sources", "project,local")).toBe(true);
+    expect(args.indexOf("--setting-sources")).toBeLessThan(args.indexOf(base.prompt));
+    expect(args).not.toContain("--disable-slash-commands");
     expect(hasPair(args, "--resume", "session-2")).toBe(true);
   });
 

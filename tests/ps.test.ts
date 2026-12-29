@@ -46,6 +46,16 @@ function sessions(...ids: string[]) {
 }
 
 describe("ps table liveness", () => {
+  it("shows when a session waiting out a usage limit goes on, untruncated in the default column", () => {
+    const at = new Date(Date.now() + 60 * 60 * 1000);
+    const time = `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+    const waiting = session({ status: "idle", pid: null, retryAt: at.toISOString() });
+    expect(renderPsTable([waiting])).toContain(`⏸ limit ${time}`);
+    expect(renderPsTable([waiting], 80)).toContain(`⏸ limit ${time}`);
+    expect(renderPsTable([session({ status: "idle", pid: null })])).toContain("idle");
+    expect(renderPsTable([session({ retryAt: at.toISOString() })])).toContain("working");
+  });
+
   it("shows dead and uses updatedAt for an inactive process", () => {
     const output = renderPsTable([
       session({

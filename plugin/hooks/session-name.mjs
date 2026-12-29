@@ -57,6 +57,7 @@ try {
   const child = spawn(process.execPath, [worker, jobDir], {
     detached: true,
     stdio: "ignore",
+    windowsHide: true,
   });
   child.unref();
   process.exit(0);

@@ -171,11 +171,37 @@ export class Database {
         data TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_card_events_card ON card_events(card_id, id);
+
+      -- One row per \`codedeck night\`; ended_at is NULL while it goes on.
+      CREATE TABLE IF NOT EXISTS nights (
+        session_id TEXT PRIMARY KEY,
+        project TEXT NOT NULL,
+        card_id INTEGER NOT NULL,
+        goal TEXT,
+        until TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        turn_at TEXT NOT NULL,
+        turns INTEGER NOT NULL DEFAULT 0,
+        idle_turns INTEGER NOT NULL DEFAULT 0,
+        closing_at TEXT,
+        ended_at TEXT,
+        outcome TEXT
+      );
       CREATE TABLE IF NOT EXISTS harness_cooldowns (
         harness TEXT PRIMARY KEY,
         until TEXT NOT NULL,
         reason TEXT,
         updated_at TEXT NOT NULL
+      );
+      -- Successor of harness_cooldowns, which keyed on the harness alone.
+      -- provider is '' when the limit covers the whole harness.
+      CREATE TABLE IF NOT EXISTS provider_cooldowns (
+        harness TEXT NOT NULL,
+        provider TEXT NOT NULL DEFAULT '',
+        until TEXT NOT NULL,
+        reason TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (harness, provider)
       );
 
       CREATE INDEX IF NOT EXISTS idx_events_session_seq ON events(session_id, sequence);
@@ -191,6 +217,29 @@ export class Database {
     `);
 
     this.addMissingColumns();
+    this.moveHarnessCooldowns();
+  }
+
+  // Moved, not copied: a row left behind would bring a cleared cooldown back
+  // on the next open. The old table stays, because a daemon from before the
+  // upgrade may still be writing to it.
+  private moveHarnessCooldowns(): void {
+    if (this.db.prepare(`SELECT 1 FROM harness_cooldowns LIMIT 1`).get() === undefined) return;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.exec(`
+        INSERT INTO provider_cooldowns (harness, provider, until, reason, updated_at)
+          SELECT harness, '', until, reason, updated_at FROM harness_cooldowns WHERE true
+          ON CONFLICT(harness, provider) DO UPDATE SET
+            until = excluded.until, reason = excluded.reason, updated_at = excluded.updated_at
+          WHERE excluded.until > provider_cooldowns.until;
+        DELETE FROM harness_cooldowns;
+      `);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      try { this.db.exec("ROLLBACK"); } catch {}
+      throw error;
+    }
   }
 
   // CREATE TABLE IF NOT EXISTS is a no-op on databases that already exist, so
@@ -217,6 +266,7 @@ export class Database {
       ["parent_id", "TEXT"],
       ["role", "TEXT"],
       ["card_id", "INTEGER"],
+      ["retry_at", "TEXT"],
     ];
     for (const [name, type] of additions) {
       if (!existing.has(name)) this.db.exec(`ALTER TABLE sessions ADD COLUMN ${name} ${type}`);

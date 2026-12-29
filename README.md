@@ -6,7 +6,7 @@ The local runtime another agent calls to run coding agents. An orchestrator hand
 
 CodeDeck is not an agent. It supervises the harnesses you already use (Claude Code, Codex, OpenCode, OMP, Antigravity and Grok) and gives the agent on top of them four guarantees:
 
-- **Quota fallback.** Each role has up to three tiers. A `run --role` worker that hits `USAGE_LIMIT` continues on the next tier under the same session ID, and the exhausted harness goes on cooldown until the reset time it reported, or for `tiers.cooldownMinutes`. Detection covers codex, antigravity and opencode today. See [Role tiers and cooldowns](#role-tiers-and-cooldowns).
+- **Quota fallback.** Each role has up to three tiers. A `run --role` worker that hits `USAGE_LIMIT` continues on the next tier under the same session ID, and the exhausted harness goes on cooldown until the reset time it reported, or for `tiers.cooldownMinutes`. With no tier left, the session waits and continues by itself when the quota is back. Detection covers claude, codex, antigravity and opencode today. See [Role tiers and cooldowns](#role-tiers-and-cooldowns) and [Waiting out a usage limit](#waiting-out-a-usage-limit).
 - **A failure contract.** A failed run ends with `session.failed` carrying `failure { code, blame, retryable }`, and `run`/`wait` exit with `0` to `3`, so the caller branches on facts instead of parsing error text. A harness that dies without a terminal frame is reported as a failure, never as a silent `completed`. See [Agent contract](#agent-contract).
 - **One event stream.** Every harness's output is normalized to the same `AgentEvent` types, with the original payload kept as `raw`. See [Normalized events](#normalized-events).
 - **Recovery.** Harnesses run detached from the daemon, so a daemon restart reattaches to running sessions, and a reboot or logout leaves them `interrupted` with `code: SHUTDOWN`, ready to resume with `send`. See [Daemon restart resilience](#daemon-restart-resilience) and [Power loss and resume](#power-loss-and-resume).
@@ -45,12 +45,13 @@ A blocking `codedeck run --json` prints every event as NDJSON on stdout, one eve
 - **Antigravity** (`agy -p --output-format stream-json`)
 - **Grok** (`grok -p --output-format streaming-messages-json`)
 
-The `codedeck` CLI gives all of them one interface:
+The `codedeck` CLI gives all of them one interface — plus `codedeck context` and the `/use-codedeck` skill so host apps (Claude Desktop, Antigravity, Claude Code, Codex, OpenCode) can orchestrate workers without wrapping TUIs:
 
 ```bash
+npx codedeck context --json
 npx codedeck run "implement authentication" --agent claude --effort medium
 npx codedeck run "fix the tests" --agent codex --effort medium
-npx codedeck run "investigate this bug" --agent opencode
+npx codedeck run "investigate this bug" --agent opencode --effort high
 npx codedeck run "refactor this module" --agent omp --effort medium
 npx codedeck run "summarize this module" --agent grok --effort high
 
@@ -62,6 +63,10 @@ npx codedeck stop a83f
 npx codedeck diff a83f
 npx codedeck doctor
 ```
+
+### Using `/use-codedeck` across host apps
+
+Run `codedeck skill install` (interactive multi-select TUI, or `--target claude,antigravity,codex,opencode` / `--all`) to symlink `skills/use-codedeck` into your host skills directories (`~/.claude/skills/`, `~/.agents/skills/`, `~/.codex/skills/`, `~/.config/opencode/skills/`). When asked to orchestrate, `/use-codedeck` runs `codedeck context --json` to read your configured `setup` policy (`dispatcher`, `balanced`, `explorer`, `custom`, and `parallelism`) and coordinates headless workers via `codedeck run --role ... --bg --json`.
 
 ## Installation
 
@@ -102,8 +107,8 @@ Codedeck is consumed by agents as a subprocess, so failures are machine-readable
   work (`task` → fix the code) from a setup problem (`infra`).
 - Account usage limits emit `failure.code = "USAGE_LIMIT"` with `blame: "infra"`,
   `retryable: true`, and an optional ISO 8601 `resetsAt` when the harness reports a
-  reset countdown. Usage-limit detection currently covers `codex`, `antigravity`,
-  and `opencode` only; `claude`, `grok`, and `omp` have no captured samples yet.
+  reset time. Usage-limit detection currently covers `claude`, `codex`,
+  `antigravity`, and `opencode`; `grok` and `omp` have no captured samples yet.
 - The same object is hydrated on the session row: `codedeck show <id> --json`
   → `session.failure`.
 - A harness death without a terminal frame is reported as `session.failed`
@@ -117,7 +122,7 @@ AgentEvent =
   | tool.started | tool.completed | file.changed
   | permission.requested | permission.resolved
   | usage.updated | turn.completed
-  | session.completed | session.failed | session.fallback | error
+  | session.completed | session.failed | session.fallback | session.waiting | error
 ```
 
 This is event schema v1, frozen: every event carries `schemaVersion: 1`, and [docs/events.md](docs/events.md) lists each type's fields, the failure codes, the exit codes and which changes would need a v2.
@@ -142,6 +147,8 @@ continues on the next tier.
 A harness that hits `USAGE_LIMIT` enters a persistent cooldown until `resetsAt`, or
 for `tiers.cooldownMinutes` (default `60`) when no reset time is reported. New role
 runs skip harnesses on cooldown and emit `session.fallback` with `reason: "COOLDOWN"`.
+On opencode the cooldown covers only the provider that ran out (the part of the model
+before the first `/`), so a limit on `opencode-go/*` leaves `openrouter/*` available.
 
 ```json
 {
@@ -161,6 +168,73 @@ runs skip harnesses on cooldown and emit `session.fallback` with `reason: "COOLD
 }
 ```
 
+### Waiting out a usage limit
+
+When a `run` session hits `USAGE_LIMIT` and has no tier left (or no role), it does not
+fail. It goes `idle` with a `retryAt`, writes a `session.waiting` event, and continues
+the same conversation one second after the reset, or after `tiers.cooldownMinutes` when
+the harness named no reset. `run` and `wait` keep blocking meanwhile.
+
+- `codedeck ps` shows `⏸ limit 05:12`, `codedeck show <id>` prints `Retry at`, and the
+  Runs page shows the time.
+- If another tier of the role opens first, the session moves to it.
+- A limit that comes back before the agent ran any tool waits 1, 2, 4… up to 60 minutes
+  more each time.
+- The wait survives a daemon restart and a suspend. The machine has to be awake to
+  continue: after a suspend it does so within 30 seconds.
+- `codedeck stop <id>` cancels the wait. `codedeck send <id>` queues the message for
+  after the retried turn; to go now, `stop` and then `send`.
+- When the reset is further than `limitRetry.maxWaitHours` (default `12`) from the first
+  wait, the session fails with `USAGE_LIMIT` and exit code 3.
+
+To fail at once instead of waiting, turn it off:
+
+```json
+{
+  "limitRetry": { "enabled": false, "maxWaitHours": 12 }
+}
+```
+
+`open` sessions are not covered, since the harness runs in your terminal. On a temporary
+`429` opencode itself sleeps without printing anything, so the session stays `working`.
+
+### Working through the night
+
+`codedeck night` keeps an orchestrator finding work and delegating it until a given time.
+The daemon opens a new turn for it whenever it stops, so nobody has to answer anything:
+
+```bash
+codedeck night "finish the export feature" --until 07:00
+codedeck night status    # state, workers, cards and the report
+codedeck night stop      # close now, with the report
+```
+
+It works on the goal first, then on the project's board, and then looks through the
+repository for bugs, missing tests and the like, with a card for each finding.
+
+- What is finished, tested and reviewed arrives as a **draft** pull request, with small
+  fixes grouped in one. The rest stays on the board.
+- It may push branches named `feat/`, `fix/`, `refactor/`, `perf/`, `test/`, `docs/` or
+  `chore/`, open draft pull requests, and install what the lockfile pins. For the sessions
+  of the night, `git push` refuses any other branch, tags, deletions and rewritten history,
+  `gh` only reads, opens drafts and edits pull requests, and `npm`, `pnpm`, `yarn` and
+  `bun` do not publish.
+- That guard sits in front of the `PATH` and stops a mistake, not an agent set on getting
+  around it: the workers run without permission prompts. A git alias or hook of yours that
+  pushes skips it, and so may codex under zsh, the default on macOS. There is no guard on
+  Windows. So protect the default branch on GitHub too. Adding a dependency, deploying and
+  the like are forbidden by the prompt only.
+- At the start it checks that a push and `gh` work from the daemon, and warns you if not.
+- Workers that write do it in worktrees of their own, never in your checkout.
+- The only brake is the time. When it comes, the orchestrator gets one last turn for the
+  report, and 30 minutes later everything still running is stopped. `codedeck stop <id>`
+  on the orchestrator cuts it all at once.
+- The report is the notes of the night card, which ends up in `review`.
+- It uses the `orchestrator` role chosen in `codedeck setup`, with its fallbacks, and
+  waits out usage limits as described above.
+- The night survives a daemon restart, but a daemon that dies stays down until a command
+  starts it. `codedeck service install` brings it back on Linux. Keep the machine awake.
+
 ### Exit codes (`codedeck run`, `codedeck wait` and `codedeck logs --follow`)
 
 | Code | Meaning |
@@ -168,7 +242,7 @@ runs skip harnesses on cooldown and emit `session.fallback` with `reason: "COOLD
 | 0 | session completed or stopped |
 | 1 | task failed — the agent's work failed; retrying unchanged won't help |
 | 2 | harness crashed (EPIPE, signal, unhandled rejection) — retryable |
-| 3 | infra — `USAGE_LIMIT` (when no fallback remains), daemon, worktree, spawn, or usage errors; `interrupted` sessions after power loss |
+| 3 | infra — `USAGE_LIMIT` (when no fallback remains and the wait is off or too long), daemon, worktree, spawn, or usage errors; `interrupted` sessions after power loss |
 
 Every command exits 3 on a usage error (bad option, missing argument, unknown
 command) or an unexpected error.
@@ -283,6 +357,16 @@ Global config: `~/.config/codedeck/config.json` or `~/.codedeck/` (fallback)
 
 A worktree session's path is matched without the `~/.codedeck/worktrees/` root, so its `<repo-hash>` segment can be a `match` string too.
 
+## Windows
+
+CodeDeck runs natively on Windows, next to the harnesses installed there. `codedeck open claude` also needs Git for Windows, because Claude Code runs its hooks and status line in Git Bash.
+
+Three things differ from Linux and macOS:
+
+- Windows ends every process at logoff or shutdown without a warning, so CodeDeck finds out at the next start. A run that was cut off then shows as `interrupted`, and `codedeck send <id> "<msg>"` or auto-resume continues it.
+- `codedeck stop` ends the harness and everything it started at once. There is no graceful step.
+- If the daemon alone dies while an agent is still working, the new daemon cannot follow that agent again, and the session shows as `orphaned`.
+
 ## Web console
 
 The console supervises what the runtime is doing: it shows runs started by any caller, agent or person, and lets you answer or stop them. It adds nothing a caller needs; everything on it goes through the same daemon protocol the CLI uses.
@@ -360,7 +444,9 @@ Auto-resume is off by default. Set this at `~/.config/codedeck/config.json` and 
 }
 ```
 
-## Open
+## Open (Deprecated)
+
+> **Deprecated:** Prefer orchestrating directly from your host app (Claude Desktop, Antigravity, Claude Code) via `/use-codedeck` + `codedeck context` and dispatching workers with `codedeck run --role <role>`. `codedeck open` remains available temporarily during migration.
 
 `open` is for a person working in a terminal, not for a calling agent: it starts an interactive harness session with a role contract loaded. Runs that another agent drives go through `codedeck run`.
 

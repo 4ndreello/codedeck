@@ -274,24 +274,26 @@ export function buildAutocompactScreen(
 
 /**
  * One follow-up screen per bound role, shown after the shared screens so the
- * triple harness:model:effort is chosen in a single setup pass. Opencode has
- * no effort channel and gets no screen: its bindings keep no effort.
+ * triple harness:model:effort is chosen in a single setup pass.
  */
 export function buildRoleEffortScreen(
   role: Role,
   binding: RoleBinding,
   index = 0,
   total = 1,
+  supportedEfforts?: readonly ReasoningEffort[],
 ): Screen {
+  const pool = supportedEfforts && supportedEfforts.length > 0 ? supportedEfforts : REASONING_EFFORTS;
   let selected: ReasoningEffort | undefined;
   try {
-    selected = typeof binding.effort === "string" ? parseEffort(binding.effort) : undefined;
+    const parsed = typeof binding.effort === "string" ? parseEffort(binding.effort) : undefined;
+    selected = parsed !== undefined && pool.includes(parsed) ? parsed : undefined;
   } catch {
     selected = undefined;
   }
   const values = selected === undefined
-    ? [...REASONING_EFFORTS]
-    : [selected, ...REASONING_EFFORTS.filter((level) => level !== selected)];
+    ? [...pool]
+    : [selected, ...pool.filter((level) => level !== selected)];
   const items = values.map((value) => ({
     id: value,
     label: value,
@@ -664,7 +666,16 @@ export async function runModelSetupWizard(options: ModelWizardOptions = {}): Pro
     (screen, roleIndex) => ({
       ...screen,
       next: (result: ScreenResult): Screen[] => {
-        if (result.kind !== "picked" || result.harness === "opencode") return [];
+        if (result.kind !== "picked") return [];
+        const pickedModel = harnesses
+          .find((entry) => entry.agent === result.harness)
+          ?.providers.flatMap((provider) => provider.models)
+          .find((model) => model.id === result.id);
+        const supported = Array.isArray(pickedModel?.reasoningEfforts)
+          ? pickedModel.reasoningEfforts.filter((level): level is ReasoningEffort =>
+            (REASONING_EFFORTS as readonly string[]).includes(level))
+          : undefined;
+        if (supported !== undefined && supported.length === 0) return [];
         const role = screen.role as Role;
         const prev = config.agents?.[role];
         const sameTarget = prev?.harness === result.harness && prev?.model === result.id;
@@ -678,6 +689,7 @@ export async function runModelSetupWizard(options: ModelWizardOptions = {}): Pro
             },
             roleIndex,
             ROLES.length,
+            supported,
           ),
         ];
       },

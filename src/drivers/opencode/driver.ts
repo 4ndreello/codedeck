@@ -59,6 +59,50 @@ export function parseOpencodeVariants(stdout: string): Map<string, ReasoningEffo
   return levels;
 }
 
+interface OpencodeModelDetails {
+  name?: string;
+  contextWindow?: number;
+  maxOutputTokens?: number;
+  reasoningEfforts?: ReasoningEffort[];
+  supportsThinking?: boolean;
+  cost?: { input: number; output: number };
+}
+
+/**
+ * Fetches rich model metadata (including supported reasoning `variants`) from
+ * `opencode api model.list`. Best-effort: returns an empty map when the
+ * background server is not running or an older opencode binary lacks the route.
+ */
+async function fetchOpencodeModelDetails(binaryPath: string): Promise<Map<string, OpencodeModelDetails>> {
+  const details = new Map<string, OpencodeModelDetails>();
+  try {
+    const raw = await runCommandWithTimeout(binaryPath, ["api", "model.list"], { timeoutMs: 10000 });
+    const levels = parseOpencodeVariants(raw);
+    const parsed = JSON.parse(raw) as { data?: unknown };
+    if (!parsed || !Array.isArray(parsed.data)) return details;
+
+    for (const entry of parsed.data as any[]) {
+      if (!entry || typeof entry.providerID !== "string" || typeof entry.id !== "string") continue;
+      const fullId = `${entry.providerID}/${entry.id}`;
+      const variants = levels.get(fullId);
+      const costEntry = Array.isArray(entry.cost) ? entry.cost[0] : entry.cost;
+      const cost =
+        costEntry && typeof costEntry.input === "number" && typeof costEntry.output === "number"
+          ? { input: costEntry.input, output: costEntry.output }
+          : undefined;
+
+      details.set(fullId, {
+        ...(typeof entry.name === "string" && entry.name.trim() ? { name: entry.name } : {}),
+        ...(typeof entry.limit?.context === "number" ? { contextWindow: entry.limit.context } : {}),
+        ...(typeof entry.limit?.output === "number" ? { maxOutputTokens: entry.limit.output } : {}),
+        ...(variants !== undefined ? { reasoningEfforts: variants, supportsThinking: variants.length > 0 } : {}),
+        ...(cost !== undefined ? { cost } : {}),
+      });
+    }
+  } catch {}
+  return details;
+}
+
 export class OpencodeDriver extends SessionDriver {
   readonly id = "opencode" as const;
   private detectedPath?: string;
@@ -120,12 +164,11 @@ export class OpencodeDriver extends SessionDriver {
       const list = (args: string[]) => runCommandWithTimeout(install.path!, args, { timeoutMs: 10000 });
       // OpenCode v2 dropped `models --refresh` and exits with its usage text,
       // so a refresh falls back to the plain listing instead of an empty catalog.
-      const listing = options?.refresh
+      const modelsPromise = options?.refresh
         ? list(["models", "--refresh"]).catch(() => list(["models"]))
         : list(["models"]);
-      // `opencode models` prints bare ids; the variants live in the api listing.
-      const variants = list(["api", "model.list"]).then(parseOpencodeVariants, () => new Map<string, ReasoningEffort[]>());
-      const [stdout, levelsById] = await Promise.all([listing, variants]);
+      const detailsPromise = fetchOpencodeModelDetails(install.path!);
+      const [stdout, detailsById] = await Promise.all([modelsPromise, detailsPromise]);
       const lines = stdout.split("\n");
 
       const providerMap = new Map<string, ModelInfo[]>();
@@ -139,6 +182,7 @@ export class OpencodeDriver extends SessionDriver {
 
         const provider = match[1];
         const modelName = match[2];
+        const meta = detailsById.get(line);
 
         if (!providerMap.has(provider)) {
           providerMap.set(provider, []);
@@ -146,9 +190,13 @@ export class OpencodeDriver extends SessionDriver {
 
         providerMap.get(provider)!.push({
           id: line, // e.g. "opencode/gemini-3.8-flash"
-          name: modelName,
+          name: meta?.name ?? modelName,
           provider,
-          ...(levelsById.has(line) ? { reasoningEfforts: levelsById.get(line) } : {}),
+          ...(meta?.contextWindow !== undefined ? { contextWindow: meta.contextWindow } : {}),
+          ...(meta?.maxOutputTokens !== undefined ? { maxOutputTokens: meta.maxOutputTokens } : {}),
+          ...(meta?.reasoningEfforts !== undefined ? { reasoningEfforts: meta.reasoningEfforts } : {}),
+          ...(meta?.supportsThinking !== undefined ? { supportsThinking: meta.supportsThinking } : {}),
+          ...(meta?.cost !== undefined ? { cost: meta.cost } : {}),
         });
       }
 

@@ -2,7 +2,7 @@ import { describe, expect, it, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { processStartTime } from "../src/utils/process.js";
+import { processStartTime, startTimeSupported } from "../src/utils/process.js";
 import { defaultCapabilities } from "../src/core/capabilities.js";
 import { Daemon } from "../src/daemon/daemon.js";
 import type { Session, SessionStatus } from "../src/core/session.js";
@@ -58,6 +58,8 @@ interface SendCase {
   error?: string;
   sent: number;
   queued?: boolean;
+  /** Needs a readable start time to tell the live process from a stranger. */
+  needsStartTime?: boolean;
   then?: (daemon: Daemon, sent: SentCall[]) => void;
 }
 
@@ -86,6 +88,7 @@ const cases: SendCase[] = [
   },
   {
     title: "rejects a live identical process as SESSION_BUSY",
+    needsStartTime: true,
     id: "s-busy",
     resume: true,
     extra: { nativeSessionId: "n-2", ...livePid },
@@ -122,7 +125,7 @@ const cases: SendCase[] = [
 ];
 
 describe("power send admission for interrupted", () => {
-  it.each(cases)("$title", async (c) => {
+  it.each(cases.filter((c) => !c.needsStartTime || startTimeSupported()))("$title", async (c) => {
     const daemon = new Daemon();
     const sent: SentCall[] = [];
     installSendDriver(daemon, c.resume, sent);

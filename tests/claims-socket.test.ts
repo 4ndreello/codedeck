@@ -3,6 +3,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { getPaths } from "../src/config/paths.js";
 import { Daemon } from "../src/daemon/daemon.js";
 import { createIpcServer, IpcClient } from "../src/daemon/ipc.js";
 import type { ClaimAddResult, ClaimQueryResult, IpcRequest } from "../src/daemon/protocol.js";
@@ -38,8 +39,8 @@ async function closeServer(serverToClose: net.Server): Promise<void> {
 
 beforeEach(async () => {
   codedeckDir = fs.mkdtempSync(path.join(os.tmpdir(), "codedeck-claims-socket-"));
-  socketPath = path.join(codedeckDir, "daemon.sock");
   process.env.CODEDECK_DIR = codedeckDir;
+  socketPath = getPaths().daemonSock;
 
   daemon = new Daemon();
   seed(daemon, "owner", "working", { cwd: codedeckDir, repository: codedeckDir });

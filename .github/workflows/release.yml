@@ -1,0 +1,118 @@
+# The trusted publisher on npmjs.com names this file. Renaming it breaks
+# `npm publish` until the publisher is recreated there.
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+# Each job asks for what it uses and gets nothing else.
+permissions: {}
+
+# Never cancelled: stopping a run between the tag and the publish would leave a
+# release that npm does not have.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    # Keeps one release PR open with the version bump and the changelog. The
+    # push that merges it takes the other path: this job creates the tag and the
+    # GitHub Release, and release_created turns the jobs below on.
+    #
+    # Those jobs live here, not in an `on: release` workflow, because a release
+    # created with GITHUB_TOKEN does not start other workflows.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+    steps:
+      # Reads release-please-config.json and .release-please-manifest.json
+      # through the API, so it needs no checkout. Pinned by commit because it is
+      # third-party code that can write to the repo, and a tag can be moved.
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
+        id: release
+
+  verify:
+    # The gate for the exact commit that ships. CI on the release PR only runs
+    # if someone approves it there, and CI on main does not block this workflow.
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      # The tag, not the pushed commit: a later merge can be the run that ends
+      # up creating the release.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
+
+      # No npm cache in the jobs that produce the package: a poisoned cache
+      # entry would end up inside it.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Check the tag against package.json
+        env:
+          TAG: ${{ needs.release-please.outputs.tag_name }}
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error title=Version mismatch::The tag is $TAG but package.json says $version."
+            exit 1
+          fi
+
+      - run: npm ci --ignore-scripts
+
+      - run: npm run build
+
+      - run: npm test
+
+      - run: ./scripts/pty-gate.sh
+
+      # What was tested is what ships: the next job publishes this file and
+      # builds nothing.
+      - run: npm pack
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm-package
+          path: codedeck-*.tgz
+          if-no-files-found: error
+
+  publish:
+    # The only job that can get an npm credential, so it runs no code from the
+    # repo or its dependencies. npm trades the OIDC token for a short-lived one
+    # (trusted publishing), which is why there is no NPM_TOKEN, and it attaches
+    # provenance on its own.
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+    steps:
+      # Trusted publishing needs npm >= 11.5.1, which Node 24 ships.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm-package
+
+      # npm runs prepublishOnly only when it publishes a directory. Given a
+      # tarball it skips the script, so the build and the tests that `verify`
+      # already ran do not run again.
+      - run: npm publish ./codedeck-*.tgz

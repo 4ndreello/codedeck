@@ -175,7 +175,9 @@ function generateAgents() {
   }
   mkdirSync(AGENTS, { recursive: true });
   for (const [role, content] of pending) {
-    writeFileSync(join(AGENTS, `${role}.md`), content);
+    const file = join(AGENTS, `${role}.md`);
+    // A write truncates first, so a reader could catch the file empty.
+    if (!existsSync(file) || readFileSync(file, "utf8") !== content) writeFileSync(file, content);
   }
 }
 

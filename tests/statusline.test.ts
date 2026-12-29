@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { BASH, onWindows } from "./helpers/platform.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const statusline = path.join(root, "plugin", "statusline.sh");
@@ -19,6 +20,8 @@ interface RenderOptions {
   shimDelaySeconds?: number;
   sessionId?: string;
   taskName?: string;
+  /** Run codedeck as `codedeck open` hands it over on Windows: node + entry. */
+  throughNode?: boolean;
 }
 
 async function render({
@@ -30,6 +33,7 @@ async function render({
   shimDelaySeconds,
   sessionId,
   taskName,
+  throughNode = onWindows,
 }: RenderOptions): Promise<{
   output: string;
   args: string[];
@@ -37,26 +41,39 @@ async function render({
 }> {
   const tempDir = mkdtempSync(path.join(os.tmpdir(), "codedeck-statusline-"));
   const argsPath = path.join(tempDir, "args");
-  const shim = path.join(tempDir, "codedeck");
+  const shim = path.join(tempDir, throughNode ? "codedeck.cjs" : "codedeck");
+  const shimOutput = usageOutput ?? JSON.stringify(usage ?? {});
   writeFileSync(argsPath, "");
   writeFileSync(
     shim,
-    [
+    throughNode ? [
+      `require("node:fs").writeFileSync(process.env.CODEDECK_SHIM_ARGS, process.argv.slice(2).join("\\n") + "\\n");`,
+      `setTimeout(() => {`,
+      `  process.stdout.write(${JSON.stringify(`${shimOutput}\n`)});`,
+      `  process.exitCode = ${shimExitCode};`,
+      `}, ${(shimDelaySeconds ?? 0) * 1000});`,
+    ].join("\n") : [
       "#!/bin/sh",
       'printf "%s\\n" "$@" > "$CODEDECK_SHIM_ARGS"',
       ...(shimDelaySeconds === undefined ? [] : [`sleep ${shimDelaySeconds}`]),
-      `printf '%s\\n' '${usageOutput ?? JSON.stringify(usage ?? {})}'`,
+      `printf '%s\\n' '${shimOutput}'`,
       `exit ${shimExitCode}`,
       "",
     ].join("\n"),
   );
   chmodSync(shim, 0o700);
 
-  const env = {
+  const env: NodeJS.ProcessEnv = {
     ...process.env,
-    PATH: `${tempDir}${path.delimiter}${process.env.PATH ?? ""}`,
+    PATH: throughNode ? process.env.PATH : `${tempDir}${path.delimiter}${process.env.PATH ?? ""}`,
     CODEDECK_SHIM_ARGS: argsPath,
   };
+  delete env.CODEDECK_NODE;
+  delete env.CODEDECK_ENTRY;
+  if (throughNode) {
+    env.CODEDECK_NODE = process.execPath;
+    env.CODEDECK_ENTRY = shim;
+  }
   if (sessionId !== undefined) {
     const sessionFile = path.join(tempDir, "session");
     env.CODEDECK_SESSION_FILE = sessionFile;
@@ -69,7 +86,7 @@ async function render({
 
   try {
     const result = await new Promise<{ output: string; exitCode: number | null }>((resolve, reject) => {
-      const child = spawn("bash", [statusline], {
+      const child = spawn(BASH, [statusline], {
         cwd: root,
         env,
         stdio: ["pipe", "pipe", "pipe"],
@@ -137,6 +154,30 @@ describe("Claude statusline", () => {
     expect(result.args).toEqual(["usage", "run-example", "--json"]);
     expect(result.output).not.toContain("▌RAGE");
     expect(result.output).not.toContain("claude-sonnet-4");
+  });
+
+  // npm installs codedeck as a .cmd on Windows, which execFile cannot start.
+  it("runs codedeck through the node and entry a Windows open exports", async () => {
+    const result = await render({
+      payload: payload(0.25),
+      runId: "run-example",
+      throughNode: true,
+      usage: {
+        runId: "run-example",
+        inputTokens: 1200,
+        outputTokens: 800,
+        cachedTokens: 300,
+        totalTokens: 2300,
+        costUsd: 0.4,
+        sessionCount: 2,
+        activeSessionCount: 2,
+        costComplete: true,
+        sessionsWithoutCost: 0,
+      },
+    });
+
+    expect(stripAnsi(result.output)).toContain("run $0.65");
+    expect(result.args).toEqual(["usage", "run-example", "--json"]);
   });
 
   it("reports the local orchestrator cost without counting its live source twice", async () => {
@@ -321,7 +362,7 @@ describe("Claude statusline", () => {
     const result = await render({
       payload: payload(1, { total_input_tokens: 1_200, total_output_tokens: 800 }),
       runId: "run-timeout",
-      shimDelaySeconds: 2,
+      shimDelaySeconds: onWindows ? 4 : 2,
     });
 
     expect(stripAnsi(result.output)).toBe(`builder · ${project}/main · ctx 68% · $1.00`);

@@ -294,7 +294,7 @@ export const SHELL_SCRIPT = `
     if (item.cooldown) {
       var until = Date.parse(item.cooldown.until);
       var back = isFinite(until) ? compactDuration((until - now) / 1000) : "";
-      cooldown = '<div class="quota-cooldown">Usage limit' + (back ? ' \\u00b7 back in ' + esc(back) : '') + (item.cooldown.reason ? ' \\u00b7 ' + esc(item.cooldown.reason) : '') + '</div>';
+      cooldown = '<div class="quota-cooldown">Usage limit' + (item.cooldown.provider ? ' on ' + esc(item.cooldown.provider) : '') + (back ? ' \\u00b7 back in ' + esc(back) : '') + (item.cooldown.reason ? ' \\u00b7 ' + esc(item.cooldown.reason) : '') + '</div>';
     }
     var updated = item.capturedAt ? age(item.capturedAt, now) : "";
     var foot = updated ? '<div class="quota-foot">updated ' + esc(updated) + ' ago</div>' : "";

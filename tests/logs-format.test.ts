@@ -29,6 +29,16 @@ describe("formatEvent", () => {
     expect(formatted).not.toContain(output);
   });
 
+  it("formats session.waiting with the local retry time and the attempt", () => {
+    const at = new Date(Date.now() + 60 * 60 * 1000);
+    const formatted = formatEvent({
+      type: "session.waiting", timestamp: new Date().toISOString(),
+      reason: "USAGE_LIMIT", until: at.toISOString(), attempt: 2, since: new Date().toISOString(),
+    });
+    const time = `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+    expect(formatted).toContain(`Usage limit: retrying at ${time} (attempt 2)`);
+  });
+
   it("formats session.fallback with tier, from, to and reason", () => {
     for (const reason of ["USAGE_LIMIT", "COOLDOWN"] as const) {
       const formatted = formatEvent({

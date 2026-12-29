@@ -2,11 +2,11 @@ import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { acquireInstanceLock, type InstanceLock } from "../src/daemon/instance-lock.js";
 
-const lockModule = fileURLToPath(new URL("../src/daemon/instance-lock.ts", import.meta.url));
+// A URL, not a path: import() reads "C:\\..." as a URL with the scheme "c:".
+const lockModule = new URL("../src/daemon/instance-lock.ts", import.meta.url).href;
 
 // Runs `script` in a separate OS process and resolves once it prints "held".
 function spawnHolder(script: string, nodeFlags: string[] = []): Promise<ChildProcess> {

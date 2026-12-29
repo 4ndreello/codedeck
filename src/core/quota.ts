@@ -20,6 +20,8 @@ export interface QuotaCooldown {
   /** ISO timestamp when the cooldown ends. */
   until: string;
   reason?: string;
+  /** Set when only this provider of the harness is limited. */
+  provider?: string;
 }
 
 export interface HarnessQuota {
@@ -174,6 +176,19 @@ export function applyExpiredResets(quota: HarnessQuota, nowMs: number): HarnessQ
   if (fiveHour) windows.fiveHour = fiveHour;
   if (weekly) windows.weekly = weekly;
   return { ...quota, windows };
+}
+
+/**
+ * When a usage limit ends, as an ISO instant, read from the windows: the
+ * latest reset still ahead among the windows with nothing left. Undefined
+ * when no window is spent, so a limit is never dated by a healthy window.
+ */
+export function spentWindowReset(quota: HarnessQuota | undefined, nowMs: number): string | undefined {
+  const resets = [quota?.windows.fiveHour, quota?.windows.weekly]
+    .filter((window): window is QuotaWindow => window !== undefined && window.usedPercent >= 100)
+    .map((window) => window.resetsAt * 1000)
+    .filter((resetMs) => resetMs > nowMs && resetMs < 8.64e15);
+  return resets.length > 0 ? new Date(Math.max(...resets)).toISOString() : undefined;
 }
 
 interface CodexFileCandidate {
@@ -338,8 +353,11 @@ export function buildHarnessQuotas(options: BuildHarnessQuotasOptions = {}): Har
     const entry: QuotaCooldown = {
       until: cooldown.until,
       ...(cooldown.reason !== undefined ? { reason: cooldown.reason } : {}),
+      ...(cooldown.provider !== undefined ? { provider: cooldown.provider } : {}),
     };
     const existing = byHarness.get(cooldown.harness);
+    // One card per harness: with several providers out, show the last to return.
+    if (existing?.cooldown && Date.parse(existing.cooldown.until) >= Date.parse(entry.until)) continue;
     if (existing) byHarness.set(cooldown.harness, { ...existing, cooldown: entry });
     else byHarness.set(cooldown.harness, { harness: cooldown.harness, windows: {}, cooldown: entry });
   }

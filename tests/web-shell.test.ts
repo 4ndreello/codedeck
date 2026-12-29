@@ -213,6 +213,7 @@ describe("shell script", () => {
           cooldown: {
             until: new Date(now + ((1 * 3600 + 12 * 60 + 5) * 1000)).toISOString(),
             reason: "USAGE_LIMIT",
+            provider: "opencode-go",
           },
         },
         {

@@ -160,9 +160,12 @@ export async function getDiff(options: {
   if (!options.filesOnly && !timedOut) {
     try {
       if (base) {
-        const stdout = await run(["diff", "--stat", `${base}...HEAD`]);
-        const wdStat = await run(["diff", "--stat"]);
-        const stagedStat = await run(["diff", "--cached", "--stat"]);
+        // Asked at once: starting a process is slow on Windows.
+        const [stdout, wdStat, stagedStat] = await Promise.all([
+          run(["diff", "--stat", `${base}...HEAD`]),
+          run(["diff", "--stat"]),
+          run(["diff", "--cached", "--stat"]),
+        ]);
         const untrackedStat = untrackedPaths.map((file) => `${file} | untracked`).join("\n");
         stat = [stdout, wdStat, stagedStat, untrackedStat].filter(Boolean).join("\n");
       } else {
@@ -174,9 +177,11 @@ export async function getDiff(options: {
 
   try {
     if (base) {
-      const stdout = await run(["diff", "--name-only", "-z", `${base}...HEAD`]);
-      const wd = await run(["diff", "--name-only", "-z"]);
-      const staged = await run(["diff", "--cached", "--name-only", "-z"]);
+      const [stdout, wd, staged] = await Promise.all([
+        run(["diff", "--name-only", "-z", `${base}...HEAD`]),
+        run(["diff", "--name-only", "-z"]),
+        run(["diff", "--cached", "--name-only", "-z"]),
+      ]);
       const all = new Set([
         ...stdout.split("\0").filter(Boolean),
         ...wd.split("\0").filter(Boolean),
