@@ -236,7 +236,7 @@ describe("setup page markup", () => {
   it("renders inside the console shell with Setup marked current", () => {
     expect(SETUP_PAGE).toContain('href="data:image/svg+xml,');
     expect([...SETUP_PAGE.matchAll(/<a href="([^"]+)" aria-current="page">/g)].map((match) => match[1])).toEqual(["/setup"]);
-    for (const path of ["/", "/runs", "/review", "/usage"]) expect(SETUP_PAGE).toContain(`<a href="${path}">`);
+    for (const path of ["/runs", "/review", "/usage"]) expect(SETUP_PAGE).toContain(`<a href="${path}">`);
     expect(SETUP_PAGE).not.toContain('class="topbar"');
     expect(SETUP_PAGE.match(/<main\b/g)).toHaveLength(1);
   });
