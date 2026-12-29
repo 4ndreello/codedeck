@@ -48,6 +48,16 @@ export const RUNS_PAGE_SCRIPT = `${CONSOLE_CLIENT_JS}
   function select() {
     var runs = state.data.runs;
     var run = state.run ? findRun(state.run) : null;
+    // The run may be listed under another id (an old link): follow the worker.
+    if (!run && state.session) {
+      run = runs.filter(function (candidate) {
+        return flatten(candidate.roots).some(function (node) { return node.id === state.session; });
+      })[0] || null;
+      if (run) {
+        state.run = run.runId;
+        remember();
+      }
+    }
     if (!run) {
       state.missing = !!state.run;
       // The first run of an open group; a folded group's rows cannot show the selection.

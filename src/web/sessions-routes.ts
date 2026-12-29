@@ -44,6 +44,7 @@ export interface SessionNode {
 }
 
 export interface SessionRun {
+  /** The run id, or `dir:<directory>` for a directory group. The same on every listing. */
   runId: string;
   /** Set when the run groups unlinked sessions by working directory. */
   directory: string | null;
@@ -291,7 +292,9 @@ export function buildSessionTree(sessions: readonly SessionLike[], activities: R
   const result: SessionRun[] = [];
   for (const [key, roots] of runs) {
     const directory = key.startsWith("dir:") ? key.slice(4) : null;
-    const runId = directory === null ? key.slice(4) : roots[0].runId;
+    // The first root changes whenever a worker starts or ends, so a directory
+    // group is identified by its directory: a selected run stays selected.
+    const runId = directory === null ? key.slice(4) : key;
     sortTree(roots);
     const all = flatten(roots);
     result.push({

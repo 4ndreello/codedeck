@@ -107,7 +107,7 @@ describe("buildSessionTree", () => {
     ]);
 
     expect(snapshot.active).toBe(3);
-    expect(snapshot.runs.map((run) => run.runId)).toEqual(["open1", "solo"]);
+    expect(snapshot.runs.map((run) => run.runId)).toEqual(["open1", "dir:/repo"]);
     const [root] = snapshot.runs[0].roots;
     expect(root.id).toBe("open1");
     expect(root.children.map((child) => child.id).sort()).toEqual(["w1", "w3"]);
@@ -126,6 +126,15 @@ describe("buildSessionTree", () => {
     const group = snapshot.runs.find((run) => run.directory === "/wt/adoring-goldberg")!;
     expect(group.roots.map((node) => node.id)).toEqual(["a", "b"]);
     expect(group).toMatchObject({ active: 1, total: 2 });
+  });
+
+  it("keeps a directory group's run id when a newer worker takes the top of the list", () => {
+    const first = session({ id: "a", worktree: "/wt/lab" });
+    const newer = session({ id: "b", worktree: "/wt/lab", createdAt: new Date("2026-12-18T18:00:00.000Z") });
+    const before = buildSessionTree([first]).runs[0];
+    const after = buildSessionTree([first, newer]).runs[0];
+    expect(after.roots[0].id).toBe("b");
+    expect(after.runId).toBe(before.runId);
   });
 
   it("does not loop on a parent cycle", () => {

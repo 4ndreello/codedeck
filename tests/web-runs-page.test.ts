@@ -183,6 +183,15 @@ describe("Runs page script", () => {
     expect(page.detail.text).toContain("That run is no longer listed.");
   });
 
+  it("follows the selected worker when its run is listed under another id", async () => {
+    const page = open(TWO_RUNS(), { search: "?run=gone&session=solo" });
+    await page.settle();
+    expect(page.selectedRun()).toBe("B");
+    expect(page.selectedWorker()).toBe("solo");
+    expect(page.detail.text).not.toContain("That run is no longer listed.");
+    expect(page.history.replaced).toEqual(["/runs?run=B&session=solo"]);
+  });
+
   it("does not say a run is missing when none was asked for", async () => {
     const page = open(TWO_RUNS());
     await page.settle();

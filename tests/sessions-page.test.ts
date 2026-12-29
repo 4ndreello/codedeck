@@ -71,7 +71,7 @@ describe("buildSessionTree", () => {
     ]);
 
     expect(snapshot.active).toBe(3);
-    expect(snapshot.runs.map((run) => run.runId)).toEqual(["open1", "solo"]);
+    expect(snapshot.runs.map((run) => run.runId)).toEqual(["open1", "dir:/repo"]);
     const [root] = snapshot.runs[0].roots;
     expect(root.id).toBe("open1");
     expect(root.children.map((child) => child.id).sort()).toEqual(["w1", "w3"]);
