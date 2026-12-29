@@ -19,3 +19,4 @@ Now went unused. On Runs a run with many workers buried the active ones among th
 7. A poll SHALL rebuild only the part of the page whose content changed.
 8. Role and harness SHALL show on a worker's row only when they differ between the workers of the run.
 9. `/api/now` stays as the source of the needs; no page polls it.
+10. The search box of `web-console-redesign/spec.md` (Runs, criterion 10) SHALL filter every group, Needs you included.
