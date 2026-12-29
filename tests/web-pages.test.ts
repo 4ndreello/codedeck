@@ -16,7 +16,7 @@ vi.mock("../src/daemon/ipc.js", () => ({
   },
 }));
 
-const PAGES = ["/", "/runs", "/review", "/usage", "/setup"] as const;
+const PAGES = ["/runs", "/review", "/usage", "/setup"] as const;
 const COLOR = /#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/g;
 /** XML namespace names are identifiers, never fetched. */
 const NAMESPACE = /http:\/\/www\.w3\.org\/[\w/.-]+/g;

@@ -3,7 +3,6 @@ import { icon, type IconName } from "./icons.js";
 import { renderHarnessSprite } from "./setup-icons.js";
 
 export const SHELL_DESTINATIONS = [
-  { label: "Now", path: "/", icon: "inbox", count: "needsYou" },
   { label: "Runs", path: "/runs", icon: "layers", count: "runningRuns" },
   { label: "Review", path: "/review", icon: "review", count: null },
   { label: "Usage", path: "/usage", icon: "chart", count: null },
@@ -433,7 +432,6 @@ export const SHELL_SCRIPT = `
         return response.json();
       })
       .then(function (state) {
-        set('[data-count="needsYou"]', String(state.needsYou));
         set('[data-count="runningRuns"]', String(state.runningRuns));
         if (quotaEl && quotaPop) updateQuota(state.quota);
         // The harness count comes a few seconds after the first answer.

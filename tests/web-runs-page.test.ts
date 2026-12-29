@@ -32,6 +32,7 @@ interface Options {
   events?: Record<string, { message: string | null; events: { time: string; kind: string; argument: string }[] }>;
   post?: (url: string, body: any) => FakeResponse | Promise<FakeResponse>;
   storage?: Map<string, string>;
+  confirm?: (message: string) => boolean;
 }
 
 function open(initial: SessionsSnapshot | Error, options: Options = {}) {
@@ -43,6 +44,7 @@ function open(initial: SessionsSnapshot | Error, options: Options = {}) {
     selectors: ["#runs-list", "#runs-detail", "#runs-sub"],
     search: options.search,
     storage: options.storage,
+    confirm: options.confirm,
     fetch: async (url, init) => {
       if (init?.method === "POST") {
         const body = JSON.parse(init.body ?? "{}");
@@ -70,8 +72,11 @@ function open(initial: SessionsSnapshot | Error, options: Options = {}) {
     workerRow: (id: string) => detail.find((element) => element.getAttribute("data-session") === id)!,
     selectedRun: () => list.find((element) => element.getAttribute("aria-selected") === "true")?.getAttribute("data-run"),
     selectedWorker: () => detail.find((element) => element.getAttribute("data-session") !== null && element.getAttribute("aria-selected") === "true")?.getAttribute("data-session"),
-    button: (label: string) => detail.find((element) => element.tagName === "button" && element.getAttribute("data-session") === null && element.text.includes(label)),
+    button: (label: string) => detail.find((element) => element.tagName === "button" && element.getAttribute("data-session") === null && element.text.trim() === label),
     field: () => detail.find((element) => element.tagName === "textarea"),
+    pane: (name: string) => detail.find((element) => element.className === name)!,
+    finished: () => detail.find((element) => element.getAttribute("data-finished") !== null),
+    stack: () => list.find((element) => element.getAttribute("data-stack") !== null),
     fold: (key: string) => [list, detail].map((pane) => pane.find((element) => element.getAttribute("data-fold") === key)).find(Boolean),
     poll: async () => { result.timers[0].fn(); await result.settle(); },
   };
@@ -116,10 +121,10 @@ describe("Runs page script", () => {
     await page.settle();
     expect(page.selectedRun()).toBe("A");
     const text = page.detail.text;
-    for (const part of ["Running", "orch", "feat/x", "4 workers", "Started ", "1h", "$2.00"]) expect(text).toContain(part);
+    for (const part of ["orch", "feat/x", "4 workers", "Started ", "1h", "$2.00", "3 working", "1 done", "Show 1 finished"]) expect(text).toContain(part);
     const tree = page.detail.find((element) => element.getAttribute("data-tree") === "1")!;
     expect(tree.children.map((row) => [row.getAttribute("data-session"), row.getAttribute("style")])).toEqual([
-      ["orch", "padding-left: 12px"], ["w1", "padding-left: 32px"], ["w1a", "padding-left: 52px"], ["w2", "padding-left: 32px"],
+      ["orch", "padding-left: 12px"], ["w1", "padding-left: 32px"], ["w1a", "padding-left: 52px"],
     ]);
   });
 
@@ -130,7 +135,7 @@ describe("Runs page script", () => {
     await page.settle();
     expect(page.selectedWorker()).toBe("w1");
     expect(page.gets).toContain("/api/sessions/events?id=w1");
-    const after = page.detail.text.slice(page.detail.text.lastIndexOf("w2"));
+    const after = page.pane("worker").text;
     for (const part of ["general", "claude", "sonnet", "high", "12,345 tokens", "$0.50", "Last events", "Read", "…/src/web/x.ts", "reply", "Done."]) {
       expect(after).toContain(part);
     }
@@ -181,6 +186,15 @@ describe("Runs page script", () => {
     await page.settle();
     expect(page.selectedRun()).toBe("A");
     expect(page.detail.text).toContain("That run is no longer listed.");
+  });
+
+  it("follows the selected worker when its run is listed under another id", async () => {
+    const page = open(TWO_RUNS(), { search: "?run=gone&session=solo" });
+    await page.settle();
+    expect(page.selectedRun()).toBe("B");
+    expect(page.selectedWorker()).toBe("solo");
+    expect(page.detail.text).not.toContain("That run is no longer listed.");
+    expect(page.history.replaced).toEqual(["/runs?run=B&session=solo"]);
   });
 
   it("does not say a run is missing when none was asked for", async () => {
@@ -243,6 +257,7 @@ describe("Runs page script", () => {
     await page.settle();
     expect(page.selectedWorker()).toBe("head");
     expect(page.button("Stop")).toBeUndefined();
+    page.finished()!.click();
     page.workerRow("w2").click();
     await page.settle();
     expect(page.button("Stop")).toBeUndefined();
@@ -288,10 +303,12 @@ describe("Runs page script", () => {
     expect(kinds).toEqual({ F: "Question", R: "Ready to review", D: "Done", W: "Running" });
     page.runRow("D").click();
     await page.settle();
-    expect(page.detail.text).toContain("Done");
+    expect(page.pane("worker").text).toContain("Done");
     page.runRow("F").click();
     await page.settle();
-    expect(page.detail.text).toMatch(/^\s*Question/);
+    expect(page.selectedWorker()).toBe("ask");
+    expect(page.pane("run-head").text).toContain("1 waiting for you");
+    expect(page.list.text).toMatch(/Needs you.*\borch\b.*Running.*\bw\b.*Finished today/s);
   });
 
   it("leaves the rows in place when a poll brings nothing new", async () => {
@@ -306,7 +323,7 @@ describe("Runs page script", () => {
     page.page.sessions = changed;
     await page.poll();
     expect(page.runRow("A")).not.toBe(row);
-    expect(page.runRow("A").text).toContain("of 9 working");
+    expect(page.runRow("A").text).toContain("6 finished");
   });
 
   it("offers no Reply and no Retry on an interactive session", async () => {
@@ -398,10 +415,10 @@ describe("Runs page script", () => {
   it("marks a working tile as spinning, in step with the clock, and no other", async () => {
     const page = open(TWO_RUNS());
     await page.settle();
-    const spinning = page.runRow("A").find((element) => element.className.includes("tile"))!;
-    expect(spinning.className).toBe("tile blue spin");
+    const spinning = page.runRow("A").find((element) => element.className.startsWith("mark"))!;
+    expect(spinning.className).toBe("mark blue spin");
     expect(spinning.getAttribute("style")).toMatch(/^--spin-at: -\d+ms$/);
-    const still = page.runRow("B").find((element) => element.className.includes("tile"))!;
+    const still = page.runRow("B").find((element) => element.className.startsWith("mark"))!;
     expect(still.className).not.toContain("spin");
     expect(still.getAttribute("style")).toBeNull();
   });
@@ -409,23 +426,25 @@ describe("Runs page script", () => {
   it("brings the pane in when a run is chosen and leaves it still on a poll", async () => {
     const page = open(TWO_RUNS(), { events: { orch: { message: null, events: [{ time: NOW, kind: "Read", argument: "a.ts" }] } } });
     await page.settle();
-    expect(page.detail.children.every((child) => child.className.includes("enter"))).toBe(true);
+    const panes = () => ["run-head", "workers", "worker"].flatMap((name) => page.pane(name).children);
+    expect(panes().every((child) => child.className.includes("enter"))).toBe(true);
     page.page.sessions = snapshot([run("A", [node({ id: "orch", role: "orchestrator", activity: "Edit y.ts" })])]);
     await new Promise((resolve) => setTimeout(resolve, 260));
     await page.poll();
     expect(page.detail.text).toContain("Edit y.ts");
-    expect(page.detail.children.some((child) => child.className.includes("enter"))).toBe(false);
+    expect(panes().some((child) => child.className.includes("enter"))).toBe(false);
   });
 
   it("brings in only the worker part when another worker of the same run is chosen", async () => {
     const page = open(TWO_RUNS());
     await page.settle();
+    const head = page.pane("run-head").children[0];
+    await new Promise((resolve) => setTimeout(resolve, 260));
     page.workerRow("w1").click();
     await page.settle();
-    const entered = page.detail.children.map((child) => child.className.includes("enter"));
-    expect(entered[0]).toBe(false);
-    expect(entered.indexOf(true)).toBeGreaterThan(0);
-    expect(entered.slice(entered.indexOf(true)).every(Boolean)).toBe(true);
+    expect(page.pane("run-head").children[0]).toBe(head);
+    expect(page.pane("workers").children.some((child) => child.className.includes("enter"))).toBe(false);
+    expect(page.pane("worker").children.every((child) => child.className.includes("enter"))).toBe(true);
   });
 
   it("marks as fresh only an event that arrived after the first paint", async () => {
@@ -522,6 +541,108 @@ describe("Runs page script", () => {
     expect(marks("odd")[1]).toContain(ICON_PATHS.shield);
     expect(marks("odd")[3]).toContain(ICON_PATHS.box);
     expect(renderRunsPage()).toContain('<symbol id="hi-codex"');
+  });
+
+  it("folds the finished workers of a working run, and keeps the choice in the link", async () => {
+    const page = open(TWO_RUNS());
+    await page.settle();
+    expect(page.workerRow("w2")).toBeUndefined();
+    page.finished()!.click();
+    expect(page.workerRow("w2")).toBeDefined();
+    expect(page.finished()!.text).toContain("Hide 1 finished");
+    expect(page.history.replaced.at(-1)).toBe("/runs?run=A&session=orch&finished=1");
+    await page.poll();
+    expect(page.workerRow("w2")).toBeDefined();
+    const again = open(TWO_RUNS(), { search: "?run=A&session=orch&finished=1" });
+    await again.settle();
+    expect(again.workerRow("w2")).toBeDefined();
+  });
+
+  it("shows the finished workers at once when nothing is left working", async () => {
+    const page = open(TWO_RUNS(), { search: "?run=B" });
+    await page.settle();
+    expect(page.selectedWorker()).toBe("solo");
+  });
+
+  it("keeps a finished parent in the tree while a worker under it still works", async () => {
+    const page = open(snapshot([run("A", [done("orch", { children: [node({ id: "w1", parentId: "orch" }), done("w2", { parentId: "orch" })] })])]));
+    await page.settle();
+    expect(page.workerRow("orch").getAttribute("style")).toBe("padding-left: 12px");
+    expect(page.workerRow("w1").getAttribute("style")).toBe("padding-left: 32px");
+    expect(page.finished()!.text).toContain("Show 1 finished");
+  });
+
+  it("keeps failed workers in sight and counts the ones to review on the fold", async () => {
+    const page = open(snapshot([run("A", [node({ id: "w1" }), done("bad", { status: "failed", need: "failed", needDetail: "CRASH: out of memory" }), done("r1", { need: "review" }), done("d1")])]));
+    await page.settle();
+    expect(page.workerRow("bad").text).toContain("CRASH: out of memory");
+    expect(page.finished()!.text).toMatch(/Show 2 finished.*1 to review/);
+  });
+
+  it("gathers finished runs with the same name in one row that opens on them", async () => {
+    const same = (id: string) => run(id, [done(id, { runId: id, name: "read-the-spec", branch: `feat/${id}` })]);
+    const page = open(snapshot([run("A", [node({ id: "a" })]), same("S1"), same("S2"), run("D", [done("d", { runId: "D" })])]));
+    await page.settle();
+    expect(page.stack()!.text).toMatch(/read-the-spec.*\u00d72/);
+    expect(page.runRow("S1")).toBeUndefined();
+    page.stack()!.click();
+    expect(page.runRow("S2").text).toContain("feat/S2");
+    page.runRow("S2").click();
+    await page.settle();
+    expect(page.selectedRun()).toBe("S2");
+    page.stack()!.click();
+    expect(page.runRow("S2")).toBeUndefined();
+  });
+
+  it("names a shared project folder after the folder, and a worktree after its oldest session", async () => {
+    const shared = (directory: string) => ({ ...run("X", [node({ id: "newer", createdAt: "2026-12-19T14:10:00.000Z" }), node({ id: "oldest" })]), directory });
+    for (const [directory, title] of [["C:\\dev\\esp-lab", "esp-lab"], ["/home/me/.codedeck/worktrees/ab12/9f3c", "oldest"]]) {
+      const page = open(snapshot([shared(directory)]));
+      await page.settle();
+      expect(page.pane("run-head").find((element) => element.tagName === "h2")!.text).toBe(title);
+    }
+  });
+
+  it("dismisses a worker that waits for the user", async () => {
+    const page = open(snapshot([run("A", [done("bad", { origin: "open", status: "failed", need: "failed" })])]));
+    await page.settle();
+    expect(page.detail.text).toContain("Interactive session: answer it in its terminal.");
+    page.button("Dismiss")!.click();
+    await page.settle();
+    expect(page.posts).toEqual([{ url: "/api/sessions/dismiss", body: { id: "bad" } }]);
+  });
+
+  it("links a worker to review to its changes since the commit it started from", async () => {
+    const page = open(snapshot([run("A", [done("w1", { need: "review", path: "/repo/my app", baseCommit: "abc123" })])]));
+    await page.settle();
+    const link = page.detail.find((element) => element.tagName === "a")!;
+    expect(link.getAttribute("href")).toBe("/review?repo=%2Frepo%2Fmy%20app&ref=abc123");
+  });
+
+  it("stops every active worker of a run once confirmed, sparing the interactive session", async () => {
+    let answer = false;
+    const asked: string[] = [];
+    const page = open(snapshot([run("A", [node({ id: "head", origin: "open", children: [node({ id: "w1", parentId: "head" }), node({ id: "w2", parentId: "head" })] })])]), {
+      confirm: (message) => { asked.push(message); return answer; },
+    });
+    await page.settle();
+    page.button("Stop run")!.click();
+    await page.settle();
+    expect(page.posts).toEqual([]);
+    answer = true;
+    page.button("Stop run")!.click();
+    await page.settle();
+    expect(asked[0]).toBe("Stop head and its 2 active workers?");
+    expect(page.posts.map((post) => post.body.id)).toEqual(["w1", "w2"]);
+    expect(page.pane("run-head").text).toContain("Stopped.");
+  });
+
+  it("names role and harness on the rows only when they differ between workers", async () => {
+    const page = open(TWO_RUNS(), { search: "?run=A&session=w1" });
+    await page.settle();
+    expect(page.workerRow("w1").find((element) => element.getAttribute("data-agent") !== null)).toBeUndefined();
+    expect(page.workerRow("w1").find((element) => element.getAttribute("data-role") !== null)).toBeDefined();
+    expect(page.pane("worker").find((element) => element.getAttribute("data-agent") !== null)!.text).toContain("claude");
   });
 
   it("draws Retry with its own icon, not the spinner", async () => {
@@ -630,14 +751,12 @@ describe("Runs page script", () => {
     expect(page.detail.text).toContain("seen.ts");
     page.fold("runs:events")!.click();
     expect(page.detail.text).not.toContain("seen.ts");
-    page.fold("runs:workers")!.click();
-    expect(page.workerRow("w1")).toBeUndefined();
-    expect(JSON.parse(storage.get("codedeck.folded")!)).toEqual({ "runs:today": 1, "runs:events": 1, "runs:workers": 1 });
+    expect(JSON.parse(storage.get("codedeck.folded")!)).toEqual({ "runs:today": 1, "runs:events": 1 });
 
     const again = open(TWO_RUNS(), { storage });
     await again.settle();
     expect(again.list.findAll((element) => element.getAttribute("data-run") !== null).map((element) => element.getAttribute("data-run"))).toEqual(["A"]);
-    expect(again.fold("runs:workers")!.getAttribute("aria-expanded")).toBe("false");
+    expect(again.fold("runs:events")!.getAttribute("aria-expanded")).toBe("false");
   });
 
   it("selects the first run of an open group when Running is folded", async () => {

@@ -254,9 +254,15 @@ function flatten(nodes) {
   (nodes || []).forEach(function (node) { out.push(node); out = out.concat(flatten(node.children)); });
   return out;
 }
+// Unlinked sessions that share a project folder take the folder's name. The
+// folder of a worktree is a bare id, so there, and for a session on its own,
+// the oldest session names the run: a newer one never renames it.
 function runTitle(run) {
-  var root = run.roots[0];
-  if (root && root.name) return root.name;
+  var shared = run.directory && run.total > 1 && !/[\\/]\.codedeck[\\/]worktrees[\\/]/.test(run.directory);
+  var root = run.directory
+    ? run.roots.slice().sort(function (a, b) { return a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0; })[0]
+    : run.roots[0];
+  if (!shared && root && root.name) return root.name;
   var path = run.directory || (root && root.path) || run.runId;
   var parts = String(path).split(/[\\\\/]/).filter(Boolean);
   return parts.length ? parts[parts.length - 1] : run.runId;
@@ -270,10 +276,11 @@ var KINDS = {
   done: { label: "Done", icon: "check", color: "grey" }
 };
 // On a phone the detail sits under the list, so picking a row brings it into
-// view. On a wide screen both columns show and nothing moves.
-function revealDetail(element) {
+// view. On a wide screen both columns show and nothing moves. A pane that
+// stacks at another width passes its own query.
+function revealDetail(element, stacked) {
   if (!element || !element.scrollIntoView || !window.matchMedia) return;
-  if (!window.matchMedia("(max-width: 767px)").matches) return;
+  if (!window.matchMedia(stacked || "(max-width: 767px)").matches) return;
   var still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   element.scrollIntoView({ block: "start", behavior: still ? "auto" : "smooth" });
 }

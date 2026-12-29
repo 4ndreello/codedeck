@@ -40,10 +40,15 @@ export interface SessionNode {
   activity: string;
   /** Why this session waits for the user, when it does. */
   need: NeedKind | null;
+  /** The question or the failure behind `need`, in words. */
+  needDetail?: string | null;
+  /** Commit the session started from; its changes are read against it. */
+  baseCommit?: string | null;
   children: SessionNode[];
 }
 
 export interface SessionRun {
+  /** The run id, or `dir:<directory>` for a directory group. The same on every listing. */
   runId: string;
   /** Set when the run groups unlinked sessions by working directory. */
   directory: string | null;
@@ -229,6 +234,7 @@ function toNode(session: SessionLike, activity: string): SessionNode {
       : null,
     path: session.worktree || session.cwd || null,
     branch: session.branch ?? null,
+    baseCommit: session.baseCommit ?? null,
     createdAt: iso(session.createdAt),
     updatedAt: iso(session.updatedAt),
     completedAt: session.completedAt ? iso(session.completedAt) : null,
@@ -291,7 +297,9 @@ export function buildSessionTree(sessions: readonly SessionLike[], activities: R
   const result: SessionRun[] = [];
   for (const [key, roots] of runs) {
     const directory = key.startsWith("dir:") ? key.slice(4) : null;
-    const runId = directory === null ? key.slice(4) : roots[0].runId;
+    // The first root changes whenever a worker starts or ends, so a directory
+    // group is identified by its directory: a selected run stays selected.
+    const runId = directory === null ? key.slice(4) : key;
     sortTree(roots);
     const all = flatten(roots);
     result.push({
@@ -441,7 +449,7 @@ export function createSessionsRoutes(options: SessionsRoutesOptions = {}): WebRo
             nowSnapshot(options.loadNow),
             all || !options.loadNow ? listSessions(all, limit + 1) : undefined,
           ]);
-          const needs = new Map((current?.needsYou ?? []).map((item) => [item.id, item.kind]));
+          const needs = new Map((current?.needsYou ?? []).map((item) => [item.id, item]));
           // The Now snapshot was built from the same default listing: answer
           // from its tree instead of listing and reading events again. With
           // all=1 only the sessions it did not cover are read.
@@ -455,7 +463,11 @@ export function createSessionsRoutes(options: SessionsRoutesOptions = {}): WebRo
             const sessions = more ? page.slice(0, limit) : page;
             snapshot = { ...await snapshotFromSessions(sessions, recentEvents, now, shared ? activeActivities(shared) : undefined), more, limit };
           }
-          for (const node of snapshot.runs.flatMap((run) => flatten(run.roots))) node.need = needs.get(node.id) ?? null;
+          for (const node of snapshot.runs.flatMap((run) => flatten(run.roots))) {
+            const need = needs.get(node.id);
+            node.need = need?.kind ?? null;
+            node.needDetail = need?.detail ?? null;
+          }
           writeJson(response, 200, snapshot);
         } catch (error) {
           writeJson(response, 500, { error: error instanceof Error ? error.message : String(error) });

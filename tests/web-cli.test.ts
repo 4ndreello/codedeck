@@ -155,7 +155,7 @@ describe("ui CLI command", () => {
 });
 
 describe("ui route table", () => {
-  it("opens on Now and serves Runs, Review, Setup and Usage inside the shell", async () => {
+  it("opens on Runs and serves Review, Setup and Usage inside the shell", async () => {
     const started = await startEphemeralServer({ routes: createUiRoutes(), initialPath: "/", open: false, log: vi.fn() });
     const get = sessionFetch(started);
     const current = (html: string) => [...html.matchAll(/<a href="([^"]+)" aria-current="page"/g)].map((match) => match[1]);
@@ -163,9 +163,9 @@ describe("ui route table", () => {
     const rootResponse = await get(`${started.baseUrl}/`);
     const rootHtml = await rootResponse.text();
     expect(rootResponse.status).toBe(200);
-    expect(current(rootHtml)).toEqual(["/"]);
-    for (const path of ["/runs", "/review", "/usage", "/setup"]) expect(rootHtml).toContain(`<a href="${path}">`);
-    expect(rootHtml).toContain("/api/now");
+    expect(current(rootHtml)).toEqual(["/runs"]);
+    for (const path of ["/review", "/usage", "/setup"]) expect(rootHtml).toContain(`<a href="${path}">`);
+    expect(rootHtml).toContain("/api/sessions");
 
     const runsResponse = await get(`${started.baseUrl}/runs?run=A&session=B`);
     expect(runsResponse.status).toBe(200);
@@ -193,7 +193,7 @@ describe("ui route table", () => {
     expect(response.headers.get("location")).toBe("/runs");
   });
 
-  it("registers the five pages, the Sessions redirect and the routes the pages call", () => {
+  it("registers the four pages, the redirects to Runs and the routes the pages call", () => {
     const routes = createUiRoutes();
     const paths = (kind: string) => routes.filter((route) => route.kind === kind).map((route) => route.path).sort();
     expect(paths("page")).toEqual(["/", "/review", "/runs", "/sessions", "/setup", "/usage"]);
@@ -230,7 +230,7 @@ describe("ui route table", () => {
     const now = await (await get(`${started.baseUrl}/api/now`)).json();
     expect(now.needsYou.map((item: { id: string; kind: string }) => [item.id, item.kind])).toEqual([["w1", "failed"]]);
     const sessions = await (await get(`${started.baseUrl}/api/sessions?all=1`)).json();
-    expect(sessions.runs[0].roots[0]).toMatchObject({ id: "w1", need: "failed" });
+    expect(sessions.runs[0].roots[0]).toMatchObject({ id: "w1", need: "failed", needDetail: expect.any(String) });
   });
 
   it("serves setup state, catalog, actions, and usage query routes", async () => {
